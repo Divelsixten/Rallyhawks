@@ -51,9 +51,14 @@ function gzipGlbs(): Plugin {
   };
 }
 
-// GitHub Pages serves the site at /backroad-rally/; dev serves it at /.
+// Serve the app at / in both dev and build for AI Studio hosting.
 export default defineConfig(({ command }) => ({
-  base: command === 'build' ? '/backroad-rally/' : '/',
+  base: '/',
+  server: {
+    host: '0.0.0.0',
+    port: 3000,
+    allowedHosts: true,
+  },
   define: { __PUBLIC_HASHES__: JSON.stringify(command === 'build' ? publicHashes() : {}), __GLB_GZ__: JSON.stringify(command === 'build') },
   plugins: [gzipGlbs()],
   build: {
