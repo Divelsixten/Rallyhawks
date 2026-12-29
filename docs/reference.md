@@ -8,6 +8,8 @@ The drivable terrain covers 1,800 m on each side. The heights come from public e
 
 One grid of 901 × 901 heights (2 m apart) feeds the mesh, the Rapier height field and the plants, all with the same triangle split. The mesh is drawn in 15 × 15 chunks with three levels of detail. Skirts hide the seams. In the coverage map, red records the road and the bare shore, green stores the signed offset from the centre of the road, blue controls dryness and alpha drives the poppy patches. The offset is relative to a 10.8 m road: inside the road it scales with the local width, outside it counts metres from the edge.
 
+Between the two distances in `rough` (the forest descent) the road is a worked-in rally track (`src/world/track.ts`): a finer ribbon mesh with ruts, thrown-up lips, outer banks, ditches and leaning bends. It lies over the lowered terrain and is both the picture and the surface the wheels touch. `SHAPE` holds every depth and height in one place.
+
 The outer hills follow a coarser survey of the region. The ranges on the skyline are procedural. These distant meshes are scenery only. Yellow posts mark the crests. Direction boards sit outside bends.
 
 The forest and the village are placeholders (`src/world/placeholders.ts`). Their size, position and collision are meant to stay; their models are not.

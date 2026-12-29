@@ -1,6 +1,6 @@
 // The same air mass moves the instanced plants and the colour on distant slopes.
 import * as THREE from 'three/webgpu';
-import { cameraPosition, dot, float, uniform, length, mix, positionWorld, saturate, sin, smoothstep, texture, time, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, dot, float, uniform, length, mix, positionWorld, saturate, sin, smoothstep, texture, time, vec2, vec3 } from 'three/tsl';
 import { buildCoverMap } from './relief';
 import { U } from '../look/uniforms';
 
@@ -51,7 +51,8 @@ export function poppyCover(mask: N, patch: N) {
 /** Reach of the grass layers relative to full quality: nearer in, the ground takes over earlier. */
 export const plantReach = uniform(1);
 
-export function terrainMaterial(maskTex: THREE.DataTexture, detail: THREE.DataTexture, size: number) {
+/** `track`: for the rally track's ribbon, which has real ruts (aWear) in place of the painted ones. */
+export function terrainMaterial(maskTex: THREE.DataTexture, detail: THREE.DataTexture, size: number, track = false) {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0 });
   const p = vec2(positionWorld.x,positionWorld.z);
   const n = maskTex.image.width;
@@ -77,7 +78,7 @@ export function terrainMaterial(maskTex: THREE.DataTexture, detail: THREE.DataTe
   const dust = mix(vec3(.221,.133,.073),vec3(.395,.267,.154),dirt.r.mul(.54).add(stone.r.mul(.21)).add(.12));
   const grit = stone.b.sub(.5).mul(.13).add(stone.a.sub(.5).mul(.19)).add(dirt.b.sub(.5).mul(.13));
   const chips = smoothstep(.685,.836,stone.b.add(stone.a.sub(.5).mul(.115)));
-  const wear = worn.mul(dirt.g.mul(1.35).add(.52));
+  const wear = (track ? attribute('aWear','float').mul(.3) as unknown as N : worn).mul(dirt.g.mul(1.35).add(.52));
   const gravel = dust.mul(float(1).sub(wear).add(grit).sub(chips.mul(.25)))
     .add(vec3(.084,.065,.044).mul(smoothstep(.76,.925,stone.a)));
   const shoulder = mix(vec3(.157,.093,.045),gravel,stone.g.mul(.8)).mul(float(1).sub(chips.mul(.31)));
