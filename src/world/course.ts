@@ -10,6 +10,8 @@ export interface CourseData {
   width: [number, number][];
   /** Jumps: [distance, height, lead-in, drop-off] in metres. */
   crests: [number, number, number, number][];
+  /** The stretch with a worked-in road surface (track.ts), between two lap distances. */
+  rough: [number, number];
   /** The village street between two lap distances. */
   village: [number, number];
   /** Rough alternatives that leave the road at `from` and rejoin it at `to`. */
@@ -123,6 +125,8 @@ export interface Nearest {
   half: number;
   /** +1 right of the direction of travel, -1 left. */
   side: number;
+  /** Distance along the path (m). */
+  s: number;
 }
 
 /** Finds the nearest piece of a path, up to CELL metres away. */
@@ -146,7 +150,7 @@ export class PathIndex {
   }
 
   nearest(x: number, z: number): Nearest {
-    const best: Nearest = { dist: Infinity, y: 0, half: 0, side: 1 };
+    const best: Nearest = { dist: Infinity, y: 0, half: 0, side: 1, s: 0 };
     let d2 = Infinity;
     for (const [a, b] of this.cells.get(Math.floor(x / PathIndex.CELL) * 4096 + Math.floor(z / PathIndex.CELL)) ?? []) {
       const ux = b.x - a.x, uz = b.z - a.z;
@@ -155,6 +159,7 @@ export class PathIndex {
       if (d >= d2) continue;
       d2 = d;
       best.y = a.y + (b.y - a.y) * t;
+      best.s = a.s + Math.hypot(ux, uz) * t;
       best.half = a.half + (b.half - a.half) * t;
       best.side = ux * dz - uz * dx >= 0 ? 1 : -1;
     }

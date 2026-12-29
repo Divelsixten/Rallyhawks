@@ -68,6 +68,8 @@ describe('Altai ground', () => {
     const r = () => (state = (state * 16807) % 2147483647) / 2147483647;
     for (let i = 0; i < 400; i++) {
       const x = (r() - .5) * (WORLD_SIZE - 4), z = (r() - .5) * (WORLD_SIZE - 4), y = pg.heightAt(x, z);
+      const near = pg.road.project(new THREE.Vector3(x, y, z));
+      if (near.s > pg.track.range[0] - 5 && near.s < pg.track.range[1] + 5 && Math.abs(near.lateral) < near.halfWidth + 5) continue; // lies under the track
       const ray = new rapier.Ray({ x, y: y + .4, z }, { x: 0, y: -1, z: 0 });
       const hit = world.castRay(ray, 2, true, undefined, undefined, undefined, undefined, (c) => c.shapeType() === rapier.ShapeType.HeightField);
       expect(hit!.timeOfImpact).toBeCloseTo(.4, 2);
@@ -76,6 +78,28 @@ describe('Altai ground', () => {
       expect(decoded).toBeCloseTo(pg.heightAt(gridToWorld(u), gridToWorld(v)), 1);
     }
     expect(pg.heightTex.magFilter).toBe(THREE.NearestFilter);
+  });
+
+  it('lays the rally track over the terrain without holes, spikes or ledges at its rim', () => {
+    const drop = (x: number, z: number) => {
+      const y = pg.heightAt(x, z) + 1.5;
+      const hit = world.castRay(new rapier.Ray({ x, y, z }, { x: 0, y: -1, z: 0 }), 4, true, undefined, undefined, undefined, undefined,
+        (c) => !c.parent() && (c.shapeType() === rapier.ShapeType.TriMesh || c.shapeType() === rapier.ShapeType.HeightField));
+      return hit ? y - hit.timeOfImpact : -Infinity;
+    };
+    let deepest = 0;
+    for (const r of pg.track.rows.filter((_, i) => i % 7 === 0)) {
+      let before = NaN;
+      for (let l = -r.half - 6; l <= r.half + 6; l += .1) {
+        const x = r.x - r.tz * l, z = r.z + r.tx * l, y = drop(x, z), plain = pg.heightAt(x, z);
+        expect(y - plain).toBeGreaterThan(-.46); // a hole would show the lowered terrain at -.55
+        expect(y - plain).toBeLessThan(.65);
+        expect(Math.abs(y - before) || 0).toBeLessThan(.16);
+        if (Math.abs(l) < r.half) deepest = Math.max(deepest, plain - y);
+        before = y;
+      }
+    }
+    expect(deepest).toBeGreaterThan(.1); // there are ruts to feel
   });
 
   it('shows exactly one level of detail per chunk, fine ones near the camera', () => {
