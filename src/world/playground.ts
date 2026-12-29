@@ -5,9 +5,10 @@
 //  - Exact 16-bit RG heightmap DataTexture (NearestFilter) + RGBA8 road/biome/poppy mask for GPU grass & poppies
 //  - Steppe sandstone outcrops, subtle rally corner markers, start/finish gate — zero houses, zero pine forests
 import * as THREE from 'three/webgpu';
-import {
-  dot, float, fract, mix, normalWorldGeometry, positionWorld, saturate, sin, smoothstep, texture, vec2, vec3,
-} from 'three/tsl';
+import { courseMarks } from './courseMarks';
+import { terrainMaterial } from './meadow';
+import { buildPanorama } from './panorama';
+import { buildDetailMap, noise, sat } from './relief';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { Road } from '../sim/road';
 import type { Surface } from '../sim/tuning';
@@ -16,8 +17,8 @@ import type { SurfaceQuery } from '../sim/vehicle';
 export const WORLD_SIZE = 1040;
 export const HALF_WORLD = WORLD_SIZE / 2;
 export const HEIGHT_RES = 512;
-const DEM_RES = 256;
-const HORIZON_RES = 128;
+export const DEM_RES = 256;
+
 const HORIZON_SIZE = 11500;
 const ROAD_HALF_WIDTH = 5.4; // 10.8 m wide for side-by-side multiplayer racing
 const SHOULDER_WIDTH = 2.8;
@@ -70,8 +71,10 @@ function sampleDem(grid: Uint16Array, res: number, halfSize: number, scaleM: num
 export function meadowDryness(x: number, z: number, h: number): number {
   const n1 = Math.sin(x * 0.015 + 0.7) * Math.cos(z * 0.014 - 0.4) * 0.5 + 0.5;
   const n2 = Math.sin((x * 0.75 - z * 0.65) * 0.036 + 1.8) * 0.5 + 0.5;
-  const elev = Math.min(Math.max(h / 34, 0), 1);
-  return Math.min(Math.max(n1 * 0.45 + n2 * 0.25 + elev * 0.35 - 0.03, 0), 1);
+  const elev = sat(h / 34);
+  const hummocks = noise(x / 81 + n1*.7,z / 64 + n2*.4);
+  return sat(.5 + (n1-.5)*.85 + (n2-.5)*.5 + (elev-.35)*.51 +
+    (hummocks-.5)*.49 + (noise(x/23,z/18)-.5)*.16);
 }
 
 /** Natural clustered 0..1 wild red poppy meadow mask (organic sweeping carpets, never uniform confetti). */
@@ -83,8 +86,24 @@ export function poppyPatchAt(x: number, z: number): number {
   const p2 = Math.sin((wx * 0.6 + wz * 0.8) * 0.043 + 2.2) * 0.45;
   const p3 = Math.cos((wx * 0.8 - wz * 0.5) * 0.075) * 0.2;
   const raw = (p1 + p2 + p3) * 0.5 + 0.42;
-  return Math.min(Math.max(raw, 0), 1);
+  // Shorter ribbons break up the large low-frequency patches. One drift frames the start.
+  const drift = (cx:number,cz:number,sx:number,sz:number) => {
+    const dx=x-cx, dz=z-cz;
+    return sat(1.05 - ((dx*.85-dz*.53)/sx)**2 - ((dz*.85+dx*.53)/sz)**2);
+  };
+  const start = Math.max(drift(415,17,14,26),drift(395,35,11,20),drift(401,1,9,13));
+  const flecks = noise(wx/17,wz/12)*.44 + noise(x/6,z/6)*.23 - .335;
+  return sat(Math.max(raw,start)+flecks);
 }
+
+// Sculpt 4 asymmetric rally jump crests ("yumps") along fast sections so you genuinely catch air at 90-140 km/h!
+// Each yump: [fraction along lap, height (m), lead-in ramp (m), drop-off landing (m)]
+const YUMPS: [number, number, number, number][] = [
+  [0.09, 3.3, 30, 17], // signature crest shortly after Start/Finish!
+  [0.34, 3.8, 34, 18], // big back-straight steppe yump
+  [0.61, 3.1, 28, 16], // fast blind sweeper crest
+  [0.85, 3.6, 32, 18], // final-sector jump heading back toward start
+];
 
 /**
  * Flowing ~2.14 km closed Kazakh Steppe rally loop with sweeping fast corners, S-bends,
@@ -119,17 +138,9 @@ function buildSteppeCircuit(dem: SteppeDem, count = 320): RoadSample[] {
     smoothY[i] = sum / (win * 2 + 1);
   }
 
-  // Sculpt 4 asymmetric rally jump crests ("yumps") along fast sections so you genuinely catch air at 90-140 km/h!
-  // Each yump: [fraction along lap, height (m), lead-in ramp (m), drop-off landing (m)]
-  const yumps: [number, number, number, number][] = [
-    [0.09, 3.3, 30, 17], // signature crest shortly after Start/Finish!
-    [0.34, 3.8, 34, 18], // big back-straight steppe yump
-    [0.61, 3.1, 28, 16], // fast blind sweeper crest
-    [0.85, 3.6, 32, 18], // final-sector jump heading back toward start
-  ];
   for (let i = 0; i < count; i++) {
     let bump = 0;
-    for (const [frac, h, lead, drop] of yumps) {
+    for (const [frac, h, lead, drop] of YUMPS) {
       let ds = sArr[i] - frac * totalLen;
       if (ds > totalLen * 0.5) ds -= totalLen;
       if (ds < -totalLen * 0.5) ds += totalLen;
@@ -160,6 +171,7 @@ function buildSteppeCircuit(dem: SteppeDem, count = 320): RoadSample[] {
 
 /** Spatial grid for fast nearest-road queries when baking 512x512 DEM + mask textures. */
 interface RoadQuery {
+  side: number;
   dist: number;
   roadY: number;
 }
@@ -191,9 +203,9 @@ class CircuitIndex {
     const cx = Math.floor(x / this.cellSize);
     const cz = Math.floor(z / this.cellSize);
     const list = this.cells.get(`${cx},${cz}`);
-    if (!list) return { dist: 999, roadY: 0 };
+    if (!list) return { dist: 999, roadY: 0, side: 1 };
     let bestD2 = Infinity;
-    let bestY = 0;
+    let bestY = 0, side = 1;
     const n = this.loop.length;
     for (const i of list) {
       const a = this.loop[i];
@@ -207,10 +219,11 @@ class CircuitIndex {
       const d2 = dx * dx + dz * dz;
       if (d2 < bestD2) {
         bestD2 = d2;
+        side = abx * dz - abz * dx >= 0 ? 1 : -1;
         bestY = a.y + (b.y - a.y) * t;
       }
     }
-    return { dist: Math.sqrt(bestD2), roadY: bestY };
+    return { dist: Math.sqrt(bestD2), roadY: bestY, side };
   }
 }
 
@@ -255,32 +268,35 @@ function bakeField(dem: SteppeDem, index: CircuitIndex): BakedField {
       // Road & shoulder masks
       const road = 1 - Math.min(Math.max((d - ROAD_HALF_WIDTH) / SHOULDER_WIDTH, 0), 1);
       const roadSmooth = road * road * (3 - 2 * road);
-      // Double tyre tracks on the wide steppe rally piste
-      const rut = Math.exp(-Math.pow((Math.abs(d - 1.9)) / 0.78, 2)) * roadSmooth;
+      // Interpolate lateral distance first, then shade sub-metre ruts in the fragment shader.
+      const lateral = sat(.5 + q.side * d / 32);
       const dry = meadowDryness(x, z, h);
       // Wild red poppies grow in sweeping patches across the steppe, never on the gravel piste
       const poppy = poppyPatchAt(x, z) * (1 - roadSmooth);
 
       const idx = (j * n + i) * 4;
       maskData[idx] = Math.round(roadSmooth * 255);
-      maskData[idx + 1] = Math.round(rut * 255);
+      maskData[idx + 1] = Math.round(lateral * 255);
       maskData[idx + 2] = Math.round(dry * 255);
       maskData[idx + 3] = Math.round(poppy * 255);
     }
   }
 
-  // Encode exact height in 16-bit RG (NearestFilter + manual bilinear in TSL = zero contour glitches on WebGPU & WebGL2)
-  const span = Math.max(maxY - minY, 0.01);
-  const heightData = new Uint8Array(n * n * 4);
-  for (let k = 0; k < n * n; k++) {
-    const q16 = Math.min(65535, Math.max(0, Math.round(((heightGrid[k] - minY) / span) * 65535)));
-    heightData[k * 4] = q16 >> 8;
-    heightData[k * 4 + 1] = q16 & 255;
-    heightData[k * 4 + 2] = 0;
-    heightData[k * 4 + 3] = 255;
+  // Store the actual ground vertices, including both borders. A 16-bit
+  // coordinate and the same triangle split as PlaneGeometry pin the plants to Rapier.
+  const span = Math.max(maxY - minY, .01);
+  const stride = DEM_RES + 1;
+  const heightData = new Uint8Array(stride * stride * 4);
+  for (let j=0;j<stride;j++) for (let i=0;i<stride;i++) {
+    const k = i + stride*j;
+    const y = sampleBaked(heightGrid, WORLD_SIZE * (i/DEM_RES-.5), WORLD_SIZE * (j/DEM_RES-.5));
+    const q = Math.round(65535*sat((y-minY)/span));
+    heightData[4*k] = q >> 8;
+    heightData[4*k+1] = q & 255;
+    heightData[4*k+3] = 255;
   }
 
-  const heightTex = new THREE.DataTexture(heightData, n, n, THREE.RGBAFormat, THREE.UnsignedByteType);
+  const heightTex = new THREE.DataTexture(heightData, stride, stride, THREE.RGBAFormat, THREE.UnsignedByteType);
   heightTex.magFilter = THREE.NearestFilter;
   heightTex.minFilter = THREE.NearestFilter;
   heightTex.wrapS = THREE.ClampToEdgeWrapping;
@@ -310,178 +326,116 @@ function sampleBaked(grid: Float32Array, x: number, z: number): number {
   return a * (1 - ty) + b * ty;
 }
 
-function buildTerrainMaterial(maskTex: THREE.DataTexture): THREE.MeshStandardNodeMaterial {
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.94, metalness: 0 });
-  const uvWorld = vec2(positionWorld.x.add(HALF_WORLD), positionWorld.z.add(HALF_WORLD)).div(WORLD_SIZE);
-  const m = texture(maskTex, uvWorld);
-  const road = m.r;
-  const rut = m.g;
-  const dry = m.b;
-  const poppy = m.a;
-
-  const gCell = vec2(positionWorld.x, positionWorld.z).mul(3.0).floor();
-  const grain = fract(sin(dot(gCell, vec2(127.1, 311.7))).mul(43758.5453)).sub(0.5).mul(0.048);
-
-  // Kazakh Steppe palette (linear RGB): sage-olive lows -> golden straw ridges + subtle red-earth hint under poppy drifts
-  const sageEarth = vec3(0.11, 0.12, 0.048);
-  const strawEarth = vec3(0.24, 0.195, 0.078);
-  const poppyHint = vec3(0.26, 0.12, 0.055);
-  const meadow = mix(mix(sageEarth, strawEarth, dry), poppyHint, smoothstep(0.58, 0.92, poppy).mul(0.25));
-
-  // Kazakh Silk-Way ochre-clay gravel piste with dusty ruts
-  const verge = vec3(0.21, 0.165, 0.088);
-  const gravel = vec3(0.28, 0.22, 0.145);
-  const rutDark = vec3(0.17, 0.132, 0.086);
-
-  const vergeMix = smoothstep(0.05, 0.44, road);
-  const roadMix = smoothstep(0.42, 0.84, road);
-  const roadCol = mix(gravel, rutDark, rut.mul(0.75));
-  const baseCol = mix(mix(meadow, verge, vergeMix), roadCol, roadMix);
-
-  mat.colorNode = saturate(baseCol.add(grain.mul(mix(float(0.55), float(1.15), roadMix))));
-  return mat;
-}
-
-/** Distant snow-dusted Tian Shan / Trans-Ili Alatau mountain ring built from real z=9 Kazakhstan DEM. */
-function buildHorizonMountains(dem: SteppeDem, baseOffsetY: number): THREE.Mesh {
-  const segs = HORIZON_RES - 1;
-  const geo = new THREE.PlaneGeometry(HORIZON_SIZE, HORIZON_SIZE, segs, segs);
-  geo.rotateX(-Math.PI / 2);
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const halfH = HORIZON_SIZE / 2;
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const dist = Math.hypot(x, z);
-    // Keep the central driveable valley cleanly recessed underneath so it never z-fights with the playable terrain
-    const outerW = Math.min(Math.max((dist - (HALF_WORLD + 120)) / 1400, 0), 1);
-    const smooth = outerW * outerW * (3 - 2 * outerW);
-    const mtn = sampleDem(dem.horizon, dem.meta.horizon.res, halfH, dem.meta.horizon.scaleM, x, z);
-    const rimLift = Math.min(Math.max((dist - HALF_WORLD) / 3800, 0), 1) * 160;
-    const y = smooth > 0.001 ? baseOffsetY - 8 + smooth * (mtn + rimLift) : baseOffsetY - 35;
-    pos.setY(i, y);
-  }
-  geo.computeVertexNormals();
-
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.96, metalness: 0 });
-  const h = positionWorld.y.sub(baseOffsetY);
-  const slopeUp = saturate(normalWorldGeometry.y);
-
-  // Warm steppe foothills -> slate blue-gray Tian Shan rock -> matte snow-capped ridges
-  const foothill = vec3(0.24, 0.21, 0.12);
-  const slateRock = vec3(0.18, 0.21, 0.26);
-  const snowCap = vec3(0.66, 0.69, 0.74);
-
-  const rockMix = smoothstep(float(45), float(210), h);
-  const snowMix = smoothstep(float(330), float(560), h).mul(smoothstep(float(0.45), float(0.76), slopeUp));
-  mat.colorNode = mix(mix(foothill, slateRock, rockMix), snowCap, snowMix);
-
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'tian-shan-horizon';
-  mesh.castShadow = false;
-  mesh.receiveShadow = false;
-  return mesh;
-}
-
 /** Steppe scenery: Start/Finish gate, subtle rally corner chevrons, weathered sandstone outcrops & sparse sagebrush. */
-function buildSteppeScenery(loop: RoadSample[], baked: BakedField, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
+function buildSteppeScenery(loop: RoadSample[], baked: BakedField, lapLengthM: number, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
   const group = new THREE.Group();
   group.name = 'steppe-scenery';
   const rng = mulberry32(7875);
 
-  // 1) Minimalist Start/Finish rally gate at loop[0] (matte slate posts + rally-yellow top banner)
-  const s0 = loop[0];
-  const gateY = sampleBaked(baked.heightGrid, s0.x, s0.z);
-  const gate = new THREE.Group();
-  gate.position.set(s0.x, gateY, s0.z);
-  gate.rotation.y = Math.atan2(-s0.tz, s0.tx); // local +X along road, +Z across road
+  group.add(courseMarks(loop,(x,z)=>sampleBaked(baked.heightGrid,x,z),ROAD_HALF_WIDTH,
+    YUMPS.map(([fraction]) => fraction*lapLengthM)));
 
-  const postMat = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color('#2c2e32'), roughness: 0.88, metalness: 0.05 });
-  const bannerMat = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color('#e8be32'), roughness: 0.82, metalness: 0 });
-  const postGeo = new THREE.BoxGeometry(0.32, 6.2, 0.32);
-  const barGeo = new THREE.BoxGeometry(0.36, 0.9, ROAD_HALF_WIDTH * 2 + 2.8);
-
-  const leftPost = new THREE.Mesh(postGeo, postMat);
-  leftPost.position.set(0, 3.0, -(ROAD_HALF_WIDTH + 1.3));
-  leftPost.castShadow = true;
-  const rightPost = new THREE.Mesh(postGeo, postMat);
-  rightPost.position.set(0, 3.0, ROAD_HALF_WIDTH + 1.3);
-  rightPost.castShadow = true;
-  const topBar = new THREE.Mesh(barGeo, bannerMat);
-  topBar.position.set(0, 5.7, 0);
-  topBar.castShadow = true;
-  gate.add(leftPost, rightPost, topBar);
-  group.add(gate);
-
-  // 2) Subtle rally corner markers along outside of sharper bends so players read corners at 130 km/h
-  const markerPostGeo = new THREE.BoxGeometry(0.14, 1.35, 0.14);
-  const markerSignGeo = new THREE.BoxGeometry(0.1, 0.55, 0.65);
-  for (let i = 6; i < loop.length; i += 4) {
-    const s = loop[i];
-    if (Math.abs(s.curvature) < 0.095) continue;
-    // Place on the outside of the bend
-    const side = s.curvature > 0 ? -1 : 1;
-    const nx = -s.tz * side;
-    const nz = s.tx * side;
-    const mx = s.x + nx * (ROAD_HALF_WIDTH + 1.8);
-    const mz = s.z + nz * (ROAD_HALF_WIDTH + 1.8);
-    const my = sampleBaked(baked.heightGrid, mx, mz);
-    const mk = new THREE.Group();
-    mk.position.set(mx, my, mz);
-    mk.rotation.y = Math.atan2(-s.tz, s.tx);
-    const p = new THREE.Mesh(markerPostGeo, postMat);
-    p.position.y = 0.65;
-    p.castShadow = true;
-    const sign = new THREE.Mesh(markerSignGeo, bannerMat);
-    sign.position.y = 1.15;
-    sign.castShadow = true;
-    mk.add(p, sign);
-    group.add(mk);
+  // Keep the physical rock positions on the original PRNG stream. Small scree
+  // and leaf variations use an independent stream and never add colliders.
+  const variation = mulberry32(28561);
+  const transform = new THREE.Object3D();
+  const place = (mesh: THREE.InstancedMesh, colour: THREE.Color) => {
+    transform.updateMatrix();
+    mesh.setMatrixAt(mesh.count,transform.matrix);
+    mesh.setColorAt(mesh.count,colour);
+    mesh.count++;
+  };
+  const batch = (name:string, geometry:THREE.BufferGeometry, count:number, shadows=true) => {
+    const material = new THREE.MeshStandardNodeMaterial({roughness:.98,flatShading:true});
+    const mesh = new THREE.InstancedMesh(geometry,material,count);
+    mesh.name = name;
+    mesh.count = 0;
+    mesh.castShadow = shadows;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    return mesh;
+  };
+  const slab = new THREE.IcosahedronGeometry(1,1);
+  const vertices = slab.getAttribute('position');
+  for (let k=0;k<vertices.count;k++) {
+    const x=vertices.getX(k), y=vertices.getY(k), z=vertices.getZ(k);
+    vertices.setXYZ(k,x+.16*y,Math.min(y,.7+.17*x-.08*z),z+.09*x);
   }
-
-  // 3) Flat weathered steppe sandstone outcrops (kept >= 14 m from the road centreline)
-  const rockGeo = new THREE.DodecahedronGeometry(1, 1);
-  const rockMat = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color('#7a6f5e'), roughness: 0.95, metalness: 0, flatShading: true });
-  let placedRocks = 0;
-  for (let attempt = 0; attempt < 260 && placedRocks < 42; attempt++) {
+  slab.computeVertexNormals();
+  const rocks = batch('sandstone',slab,42);
+  const fragments = batch('scree',new THREE.IcosahedronGeometry(1,0),42*4,false);
+  const rust = new THREE.Color('#877561'), grey = new THREE.Color('#686662');
+  const tone = new THREE.Color();
+  for (let attempt = 0; attempt < 260 && rocks.count < 42; attempt++) {
     const rx = (rng() - 0.5) * (WORLD_SIZE - 90);
     const rz = (rng() - 0.5) * (WORLD_SIZE - 90);
     if (sampleBaked(baked.roadGrid, rx, rz) < ROAD_HALF_WIDTH + 10) continue;
-    placedRocks++;
     const ry = sampleBaked(baked.heightGrid, rx, rz);
     const sx = 1.8 + rng() * 3.8;
     const sy = 0.65 + rng() * 1.4;
     const sz = 1.5 + rng() * 3.4;
-    const m = new THREE.Mesh(rockGeo, rockMat);
-    m.position.set(rx, ry + sy * 0.18, rz);
-    m.scale.set(sx, sy, sz);
-    m.rotation.set((rng() - 0.5) * 0.25, rng() * Math.PI * 2, (rng() - 0.5) * 0.25);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    group.add(m);
+    transform.position.set(rx,ry+sy*.18,rz);
+    transform.scale.set(sx,sy,sz);
+    transform.rotation.set((rng() - 0.5) * 0.25, rng() * Math.PI * 2, (rng() - 0.5) * 0.25);
+    place(rocks,tone.copy(grey).lerp(rust,variation()));
     const col = rapier.ColliderDesc.ball(Math.min(sx, sz) * 0.68).setTranslation(rx, ry + sy * 0.18, rz);
     world.createCollider(col);
+    // Exposed edges split along a common bedding plane.
+    const yaw = transform.rotation.y;
+    for (let i=0;i<4;i++) {
+      const along = sx * (i%2===0 ? -1 : 1) * (.7+variation()*.65);
+      const x = rx + Math.cos(yaw)*along + variation()-.5;
+      const z = rz - Math.sin(yaw)*along + variation()-.5;
+      const scale = .16 + variation()*.27;
+      transform.position.set(x,sampleBaked(baked.heightGrid,x,z),z);
+      transform.scale.set(sx*scale,sy*scale,sz*scale);
+      transform.rotation.set(variation()*.3,yaw+variation()*.5,variation()*.25);
+      place(fragments,tone.copy(grey).lerp(rust,variation()));
+    }
   }
 
-  // 4) Sparse low matte steppe sagebrush / saxaul shrubs (zero collision frustration, pure atmosphere)
-  const bushGeo = new THREE.IcosahedronGeometry(0.65, 1);
-  const bushMat = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color('#5a5f3b'), roughness: 0.95, metalness: 0, flatShading: true });
-  let placedBushes = 0;
-  for (let attempt = 0; attempt < 400 && placedBushes < 95; attempt++) {
-    const bx = (rng() - 0.5) * (WORLD_SIZE - 70);
-    const bz = (rng() - 0.5) * (WORLD_SIZE - 70);
-    if (sampleBaked(baked.roadGrid, bx, bz) < ROAD_HALF_WIDTH + 4.5) continue;
-    placedBushes++;
-    const by = sampleBaked(baked.heightGrid, bx, bz);
-    const s = 0.7 + rng() * 1.15;
-    const m = new THREE.Mesh(bushGeo, bushMat);
-    m.position.set(bx, by + 0.22 * s, bz);
-    m.scale.set(s * 1.35, s * 0.65, s * 1.25);
-    m.rotation.y = rng() * Math.PI * 2;
-    m.castShadow = true;
-    m.receiveShadow = true;
-    group.add(m);
+  // Irregular cushions of low sage. Vary the light on each branch.
+  const sage = batch('sagebrush',new THREE.IcosahedronGeometry(1,0),95*7);
+  const dark = new THREE.Color('#505434'), pale = new THREE.Color('#919065');
+  for (let attempt = 0; attempt < 400 && sage.count < 95*7; attempt++) {
+    const x = (rng() - 0.5) * (WORLD_SIZE - 70);
+    const z = (rng() - 0.5) * (WORLD_SIZE - 70);
+    if (sampleBaked(baked.roadGrid, x, z) < ROAD_HALF_WIDTH + 4.5) continue;
+    const y = sampleBaked(baked.heightGrid,x,z);
+    const size = .7 + rng()*1.15;
+    const angle = rng()*Math.PI*2;
+    for (let i=0;i<7;i++) {
+      const a=angle + i*2.4, spread = Math.sqrt(i/6);
+      transform.position.set(x+.66*size*spread*Math.cos(a), y+.22*size, z+.55*size*spread*Math.sin(a));
+      transform.scale.set(.32*size,(.6-.25*spread+variation()*.2)*size,.29*size);
+      transform.rotation.set(0,-a,-spread*.85);
+      place(sage,tone.copy(dark).lerp(pale,variation()*.7));
+    }
+  }
+
+  // A few fans of loose gravel on the verges. Use true triangular ground
+  // heights even for these small decorations to avoid hovering on a bank.
+  const pebbles = batch('roadside-grit',new THREE.OctahedronGeometry(1),loop.length*12,false);
+  const h = baked.heightTex.image.data as Uint8Array;
+  const height = (i:number) => baked.minY+(baked.maxY-baked.minY)*(h[i*4]*256+h[i*4+1])/65535;
+  for (const s of loop) for (const side of [-1,1]) {
+    if (variation() < .34) continue;
+    const radius = ROAD_HALF_WIDTH + variation()*1.45;
+    for (let j=0;j<6;j++) {
+      const l = side * (radius + variation()*.65-.3), a = variation()*4-2;
+      const x=s.x+s.tx*a-s.tz*l, z=s.z+s.tz*a+s.tx*l;
+      const u=(x/WORLD_SIZE+.5)*DEM_RES, v=(z/WORLD_SIZE+.5)*DEM_RES;
+      const i=Math.floor(u), k=Math.floor(v), idx=i+k*(DEM_RES+1);
+      const f=u-i, g=v-k;
+      const y = f+g<=1
+        ? (1-f-g)*height(idx)+f*height(idx+1)+g*height(idx+DEM_RES+1)
+        : (f+g-1)*height(idx+DEM_RES+2)+(1-g)*height(idx+1)+(1-f)*height(idx+DEM_RES+1);
+      const r=.028+.126*variation()**2;
+      transform.position.set(x,y,z);
+      transform.rotation.set(0,variation()*Math.PI,variation()*.36);
+      transform.scale.set(1.2*r,.61*r,.86*r);
+      place(pebbles,tone.copy(grey).lerp(rust,variation()).multiplyScalar(.82+variation()*.8));
+    }
   }
 
   return group;
@@ -516,7 +470,8 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   }
   geo.computeVertexNormals();
 
-  const terrain = new THREE.Mesh(geo, buildTerrainMaterial(baked.maskTex));
+  const detail = buildDetailMap();
+  const terrain = new THREE.Mesh(geo, terrainMaterial(baked.maskTex, detail, WORLD_SIZE));
   terrain.name = 'steppe-terrain';
   terrain.receiveShadow = true;
   group.add(terrain);
@@ -527,10 +482,10 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   world.createCollider(rapier.ColliderDesc.trimesh(verts, indices));
 
   // Distant real Kazakhstan Tian Shan mountain panorama
-  group.add(buildHorizonMountains(dem, baked.minY));
-
-  // Start/Finish gate, corner markers, steppe sandstone outcrops & sparse sagebrush
-  group.add(buildSteppeScenery(loop, baked, rapier, world));
+  group.add(buildPanorama(HALF_WORLD, DEM_RES,
+    (x,z) => sampleBaked(baked.heightGrid,x,z),
+    (x,z) => sampleDem(dem.horizon, dem.meta.horizon.res, HORIZON_SIZE / 2, dem.meta.horizon.scaleM, x,z),
+    detail));
 
   // Road centerline for lap tracking & multiplayer progress sync
   const pFlat: number[] = [];
@@ -545,6 +500,8 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   }
   const last = loop[loop.length - 1];
   const lapLengthM = last.s + Math.hypot(loop[0].x - last.x, loop[0].z - last.z);
+
+  group.add(buildSteppeScenery(loop, baked, lapLengthM, rapier, world));
 
   // Repeat the start at the full distance so interpolation covers the final segment too.
   pFlat.push(pFlat[0], pFlat[1], pFlat[2]);

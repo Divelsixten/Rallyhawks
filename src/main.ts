@@ -24,6 +24,7 @@ import { events as fxEvents } from './game/events';
 import { createRenderer, dofOptions, gpuName, lookOverrides, type DofJson } from './boot';
 import { attachCircuit } from './game/circuit';
 import { buildPlayground, type DemMeta, type SteppeDem } from './world/playground';
+import { carAxis } from './world/meadow';
 import { GrassField } from './world/grass';
 import { PoppyField } from './world/poppies';
 import { startPlaygroundAudio } from './audio';
@@ -129,6 +130,7 @@ async function main() {
 
   // Warm shaders once before hiding the boot screen
   camState.forward.set(1, 0, 0).applyQuaternion(sim.renderRot);
+  carAxis.value.set(camState.forward.x,camState.forward.z).normalize();
   chase.update(0, camState);
   chase.camera.getWorldDirection(camDir).setY(0).normalize();
   grass.update(sim.renderPos, camDir);
@@ -214,6 +216,7 @@ async function main() {
     camState.yawRateDeg = vehicle.yawRateDeg;
     camState.bodySlipDeg = vehicle.bodySlipDeg;
 
+    carAxis.value.set(camState.forward.x,camState.forward.z).normalize();
     chase.update(dt, camState);
     chase.camera.getWorldDirection(camDir).setY(0).normalize();
     grass.update(sim.renderPos, camDir);

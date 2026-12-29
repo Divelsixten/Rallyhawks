@@ -23,7 +23,7 @@ export class PlaygroundHud {
     this.root.innerHTML = `
       <div class="pg-badge">
         <span class="pg-title">RALLYHAWKS</span>
-        <span class="pg-tag">KAZAKH STEPPE</span>
+        <span class="pg-tag">ASSY PLATEAU</span>
       </div>
       <div class="pg-lap">
         <div class="pg-lap-row"><span class="pg-lap-lbl">LAP <span class="pg-lap-num">1</span></span><span class="pg-lap-time">0:00.0</span></div>

@@ -200,6 +200,8 @@ export class ChaseCamera {
       this.aim.z - hz * cp * arm,
     );
     this.camera.lookAt(this.aim);
+    // Leave some clear sky above the ridge line without lowering the camera over crests.
+    if (isChase) this.camera.rotateX(.057);
 
     // Apply local camera-space rotational feedback: G-force roll, braking pitch, landing kick, Perlin shake
     this.euler.set(rigOut.pitchRad, rigOut.yawRad, rigOut.rollRad, 'YXZ');

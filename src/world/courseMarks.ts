@@ -1,0 +1,131 @@
+// Matte charcoal wayfinding, yellow painted chevrons and paired crest stakes.
+// X = along the road and Z = to the driver's right in all local coordinates.
+import * as THREE from 'three/webgpu';
+import { float } from 'three/tsl';
+import { occluder } from '../look/materials';
+
+type Station = { x: number; z: number; s: number; tx: number; tz: number; curvature: number };
+type Ground = (x:number, z:number) => number;
+
+const carbon = new THREE.Color('#252b30');
+const yellow = new THREE.Color('#efc32e');
+const linen = new THREE.Color('#e2ddca');
+
+function bannerTexture() {
+  // The course and collision tests also run headlessly, without a canvas.
+  if (typeof document === 'undefined') return;
+  const canvas = document.createElement('canvas');
+  canvas.width = 2048;
+  canvas.height = 160;
+  const ink = canvas.getContext('2d');
+  if (!ink) return;
+  ink.fillStyle = '#24292d';
+  ink.fillRect(0, 0, canvas.width, canvas.height);
+  ink.fillStyle = '#f2c634';
+  for (const side of [0, 1]) {
+    ink.save();
+    if (side) { ink.translate(canvas.width, 0); ink.scale(-1, 1); }
+    ink.fillRect(0,0,256,160);
+    ink.transform(1,0,-.44,1,0,0);
+    for (let x=250;x<480;x+=63) ink.fillRect(x,0,35,160);
+    ink.restore();
+  }
+  ink.fillStyle = '#f6f3e9';
+  ink.textAlign = 'center';
+  ink.textBaseline = 'middle';
+  ink.font = 'italic 800 116px Inter, Arial, sans-serif';
+  ink.fillText('RALLYHAWKS',1024,86);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  return map;
+}
+
+function finishBanner(width: number) {
+  const map = bannerTexture();
+  const shape = new THREE.BoxGeometry(.38,1.12,width);
+  // The driver approaches the -X face. Keep the upper and lower edges plain.
+  const uv = shape.getAttribute('uv');
+  for (let k=0;k<uv.count;k++) if (k<4 || k>7) uv.setXY(k,.34,.95);
+  const mat = new THREE.MeshBasicNodeMaterial({map:map ?? null,color:map ? 0xffffff : carbon, transparent:true,depthWrite:false});
+  mat.opacityNode = float(1).sub(occluder(2.04,.97,1.24));
+  const face = new THREE.Mesh(shape,mat);
+  face.name = 'finish-banner';
+  face.position.y = 6.98;
+  face.castShadow = true;
+  return face;
+}
+
+export function courseMarks(loop: Station[], ground: Ground, halfWidth: number, crests: number[]) {
+  const group = new THREE.Group();
+  group.name = 'course-marks';
+  const posts: THREE.Matrix4[] = [], colours: THREE.Color[] = [];
+  const arrows: number[] = [];
+  const dummy = new THREE.Object3D();
+  const frame = new THREE.Object3D();
+  const station = (s:Station, lateral:number, angle=0) => {
+    const x=s.x-s.tz*lateral, z=s.z+s.tx*lateral;
+    frame.position.set(x,ground(x,z),z);
+    frame.rotation.y = Math.atan2(-s.tz,s.tx) + angle;
+    frame.updateMatrix();
+  };
+  const box = (x:number,y:number,z:number, w:number,h:number,d:number, c:THREE.Color) => {
+    dummy.position.set(x,y,z);
+    dummy.scale.set(w,h,d);
+    dummy.updateMatrix();
+    posts.push(new THREE.Matrix4().multiplyMatrices(frame.matrix,dummy.matrix));
+    colours.push(c);
+  };
+
+  station(loop[0],0);
+  const span = halfWidth + 1.3;
+  for (const sign of [-1,1]) {
+    const z = span * sign;
+    box(0,3.46,z,.36,8.1,.36,carbon);
+    box(0,1.38,z,.38,1.92,.38,yellow);
+    box(0,2.57,z,.38,.135,.38,linen);
+    box(0,2.91,z,.38,.135,.38,linen);
+    box(0,6.12,z,.38,.53,.38,yellow);
+  }
+  const banner = finishBanner(2*span+.42);
+  banner.applyMatrix4(frame.matrix);
+  group.add(banner);
+
+  // One reflective face per marker. Each stripe points into the actual bend.
+  const v = new THREE.Vector3();
+  for (let i=6; i<loop.length; i+=4) {
+    const s=loop[i];
+    if (Math.abs(s.curvature)<.095 || crests.some(crest => Math.abs(crest-s.s)<7)) continue;
+    const turn = Math.sign(s.curvature);
+    station(s,-turn*(halfWidth+1.84),turn*.21);
+    box(.08,.52,0,.104,1.55,.104,carbon);
+    box(.08,.81,0,.108,.12,.108,linen);
+    box(0,1.32,0,.095,.79,.84,carbon);
+    // Triangle pairs avoid the post showing through the face of the sign.
+    const point = (u:number,y:number) => {
+      v.set(-.053,1.32+y,u*turn).applyMatrix4(frame.matrix);
+      arrows.push(v.x,v.y,v.z);
+    };
+    for (const y of [-.323,.323]) {
+      point(-.293,y); point(-.014,y); point(.293,0);
+      point(-.293,y); point(.293,0); point(.014,0);
+    }
+  }
+  for (const distance of crests) {
+    const s = loop.reduce((a,b) => Math.abs(a.s-distance) < Math.abs(b.s-distance) ? a : b);
+    for (const side of [-1,1]) {
+      station(s,side*(halfWidth+1.06));
+      box(0,.57,0,.103,1.56,.103,carbon);
+      box(0,1.47,0,.114,.4,.114,yellow);
+      box(0,1.135,0,.114,.094,.114,linen);
+    }
+  }
+  const fixtures = new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardNodeMaterial({roughness:.94}),posts.length);
+  posts.forEach((m,i)=>{ fixtures.setMatrixAt(i,m); fixtures.setColorAt(i,colours[i]); });
+  fixtures.castShadow = fixtures.receiveShadow = true;
+  group.add(fixtures);
+  const face = new THREE.BufferGeometry();
+  face.setAttribute('position',new THREE.Float32BufferAttribute(arrows,3));
+  group.add(new THREE.Mesh(face,new THREE.MeshBasicMaterial({ color:yellow,side:THREE.DoubleSide })));
+  return group;
+}

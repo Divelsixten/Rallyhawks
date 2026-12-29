@@ -429,8 +429,8 @@ function water(p: TerrainOptions['water'] = {}) {
 // ---------------------------------------------------------------- cars
 /** slot -> roughness, metalness, emissive by day, emissive at night (× NightGlow). */
 const CAR: Record<string, [number, number, number, number]> = {
-  Paint1: [0.48, 0, 0, 0], Paint2: [0.48, 0, 0, 0], Paint3: [0.48, 0, 0, 0], Glass: [0.08, 0, 0, 0],
-  Trim: [0.75, 0, 0, 0], Chrome: [0.22, 1, 0, 0], LightFront: [0.2, 0, 0.15, 25], LightRear: [0.3, 0, 0.05, 12],
+  Paint1: [0.64, 0, 0, 0], Paint2: [0.64, 0, 0, 0], Paint3: [0.64, 0, 0, 0], Glass: [0.28, 0, 0, 0],
+  Trim: [0.75, 0, 0, 0], Chrome: [0.22, 1, 0, 0], LightFront: [0.2, 0, 0.15, 25], LightRear: [0.48, 0, 0.19, 12],
   Tyre: [0.92, 0, 0, 0], Rim: [0.4, 0.35, 0, 0],
 };
 

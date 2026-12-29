@@ -227,7 +227,8 @@ export class Post {
     if (quality.postFog) {
       const view = getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3;
       const world = postU.camWorld.mul(vec4(view, 1)).xyz as unknown as V3;
-      hdr = fogPixel(hdr, world, postU.camPos as unknown as V3);
+      // The sky dome leaves depth at the clear value and already includes atmospheric scattering.
+      hdr = mix(fogPixel(hdr, world, postU.camPos as unknown as V3),hdr,step(.999992, depth.r)) as V3;
     }
 
     // ---- ambient occlusion (strong, 2.5 m)
