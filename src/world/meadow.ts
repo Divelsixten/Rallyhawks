@@ -6,6 +6,8 @@ import { U } from '../look/uniforms';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
+type V3 = THREE.Node<'vec3'>;
+type V4 = THREE.Node<'vec4'>;
 
 export function breeze(xz: V2, phase: N): N {
   const t = time.mul(U.wind);
@@ -28,6 +30,23 @@ export function meadowBase(dry: N) {
 /** Leaves, from sage in the hollows to straw on the crests. */
 export function strawTone(dry: N) {
   return mix(vec3(.142,.165,.056),vec3(.40,.252,.074),dry);
+}
+
+/** 0..1 each: patches of blue fescue, russet brome, fresh couch grass. `s` is the detail map at 43 m, `own` a plant's own offset. */
+export function grassPatches(s: V4, dry: N, own: N | number): V3 {
+  const at = (v: N) => smoothstep(.5,.68,v.add(own));
+  return vec3(at(s.r), at(s.g).mul(smoothstep(.25,.6,dry)), at(float(1).sub(s.r)).mul(float(1).sub(dry.mul(.45)))) as V3;
+}
+
+/** What those patches do to the colour of the leaves. */
+export function grassTint(patches: V3): V3 {
+  const blue = mix(vec3(1),vec3(.66,.98,1.75),patches.x.mul(.85)), rust = mix(vec3(1),vec3(1.05,.62,.6),patches.y.mul(.9)), fresh = mix(vec3(1),vec3(.52,.92,.72),patches.z.mul(.85));
+  return blue.mul(rust).mul(fresh) as V3;
+}
+
+/** Under the trees: brown needles, moss where it stays damp. */
+export function woodFloor(moss: N, grain: N): V3 {
+  return mix(vec3(.105,.066,.038),vec3(.085,.105,.032),moss).mul(grain) as V3;
 }
 
 /** Pale feather-grass plumes (Stipa), the bright strokes of the steppe. */
@@ -62,10 +81,11 @@ export function carShade(p: V2): N {
 }
 
 /** Colour of the plain ground: gravel road, shoulders, litter and the canopy seen from afar. */
-export function terrainTone(maskTex: THREE.DataTexture, detail: THREE.DataTexture, size: number) {
+export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataTexture, detail: THREE.DataTexture, size: number) {
   const p = vec2(positionWorld.x,positionWorld.z);
   const n = maskTex.image.width;
   const m = texture(maskTex,p.div(size).mul((n-1)/n).add(.5));
+  const wood = texture(slopeTex,p.div(size).mul((n-1)/n).add(.5)).a;
   // The gravel grain is filtered independently of the ruts. Only narrow bands on
   // the signed road distance field receive the track marks, even in the hairpins.
   const stone = texture(detail,p.div(12.7));
@@ -103,8 +123,12 @@ export function terrainTone(maskTex: THREE.DataTexture, detail: THREE.DataTextur
   const coverUV = p.sub(vec2(.31,.2).mul(gust)).add(drift.rg.mul(4.6)).div(20.36);
   const cover = texture(buildCoverMap(),coverUV);
   const glints = cover.r.sub(.5).mul(.62).add(dirt.b.sub(.5).mul(.26)).add(strand.g.sub(.5).mul(.3));
-  const litter = meadowBase(dry).mul(glints.add(.62));
-  const canopy = canopyTone(dry,featherCover(drift.r,m.a,m.b),light).mul(glints.add(1));
+  const tint = grassTint(grassPatches(texture(detail,p.div(43)) as unknown as V4,dry as unknown as N,0));
+  const moss = smoothstep(.42,.62,dirt.r.mul(.6).add(dirt.g.mul(.4)));
+  const needles = woodFloor(moss as unknown as N,stone.b.mul(.75).add(stone.a.mul(.55)).add(.35) as unknown as N);
+  const under = smoothstep(.25,.75,wood.add(dirt.g.sub(.5).mul(.6)));
+  const litter = mix(meadowBase(dry).mul(tint).mul(glints.add(.62)),needles,under);
+  const canopy = mix(canopyTone(dry,featherCover(drift.r,m.a,m.b),light).mul(tint).mul(glints.add(1)),needles.mul(1.1),under.mul(.6));
   const grass = mix(litter,canopy,smoothstep(26,95,eye.div(plantReach)));
   const patch = poppyCover(m.a.add(strand.g.sub(.5).mul(.2)),texture(detail,p.div(61)).g);
   const haze = smoothstep(.22,.76,stone.g.mul(.45).add(strand.g.mul(.25)).add(drift.g.mul(.3)));
@@ -115,10 +139,10 @@ export function terrainTone(maskTex: THREE.DataTexture, detail: THREE.DataTextur
   return mix(mix(meadow,shoulder,verge.mul(m.r)),gravel,lane.mul(smoothstep(.08,.5,m.r)));
 }
 
-/** `slopeTex` b: metres inside the living soil, which replaces the terrain there. */
+/** `slopeTex` a: woods, b: metres inside the living soil, which replaces the terrain there. */
 export function terrainMaterial(maskTex: THREE.DataTexture, slopeTex: THREE.DataTexture, detail: THREE.DataTexture, size: number) {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0 });
-  mat.colorNode = terrainTone(maskTex,detail,size).mul(float(1).sub(carShade(vec2(positionWorld.x,positionWorld.z))));
+  mat.colorNode = terrainTone(maskTex,slopeTex,detail,size).mul(float(1).sub(carShade(vec2(positionWorld.x,positionWorld.z))));
   const at = positionWorld.xz.div(size).add(.5).mul(slopeTex.image.width - 1).add(.5).div(slopeTex.image.width);
   mat.maskNode = texture(slopeTex, at).b.lessThan(1.1 / 8);
   return mat;

@@ -1,0 +1,295 @@
+// The forest: where trees stand and what kinds, and how they are drawn. Close trees are full models, the next ones
+// lighter models, everything beyond is one draw call of pictures. They take turns through a fine dither, and all
+// of them bend in the same gusts as the grass.
+import * as THREE from 'three/webgpu';
+import type RAPIER from '@dimforge/rapier3d-compat';
+import {
+  attribute, cameraPosition, cameraViewMatrix, cos, cross, dot, float, interleavedGradientNoise, length, mix, normalLocal, normalize, positionGeometry,
+  pow, saturate, screenCoordinate, sin, smoothstep, step, texture, time, uv, varying, vec2, vec3, vec4,
+} from 'three/tsl';
+import { fogU } from '../look/fog';
+import type { PlantQuality } from '../look/quality';
+import { U } from '../look/uniforms';
+import type { PathIndex } from './course';
+import { foliageAtlas, mipChain, pictureTexture } from './foliage';
+import { mulberry32, noise, sat } from './relief';
+import { HALF_WORLD } from './terrain';
+import { BIRCH, LARCH, SNAG, TREES, frame, portraits, treeGeometry, type Detail } from './trees';
+import { WIND, gustAt, type N, type V2, type V3, type V4 } from './vegetation';
+
+type Height = (x: number, z: number) => number;
+
+/** 0..1: trees on the mountain foot and around the forest descent. */
+export function forestAt(x: number, z: number, h: number): number {
+  const foot = sat((h - 58) / 10) * sat((x - 230) / 60) * sat((330 - z) / 60);
+  const descent = sat((x - 520) / 50) * sat((z + 250) / 40) * sat((330 - z) / 50) * sat((h - 27) / 8);
+  return sat(Math.max(foot, descent) * 1.5 + noise(x / 47, z / 47) * .9 - .75);
+}
+
+export interface Tree {
+  x: number; y: number; z: number;
+  yaw: number;
+  scale: number;
+  /** Extra height. */
+  stretch: number;
+  /** Brightness. */
+  tone: number;
+  /** Tilt of the trunk (m sideways per m up). */
+  lean: number;
+  variant: number;
+}
+
+/** The same trees for every player, with a collider wherever a car can get to. */
+export function plantForest(height: Height, roads: PathIndex[], rng: () => number, rapier: typeof RAPIER, world: RAPIER.World): Tree[] {
+  const trees: Tree[] = [], own = mulberry32(6143);
+  for (let i = 0; i < 36000; i++) {
+    const x = 180 + rng() * (HALF_WORLD - 190), z = -HALF_WORLD + 10 + rng() * (HALF_WORLD + 330);
+    const keep = rng(), size = rng(), yaw = rng() * Math.PI * 2, tone = .82 + rng() * .32;
+    const h = height(x, z), wood = forestAt(x, z, h);
+    if (keep > wood * .75) continue;
+    const gap = Math.min(...roads.map((r) => { const q = r.nearest(x, z); return q.dist - q.half; }));
+    if (gap < 3.2) continue;
+    // birches and young trees like the light at the edges, larches stand in groups, old spruces hold the middle
+    const open = sat(1.25 - wood) * .55 + sat(1 - gap / 14) * .3, group = noise(x / 38 + 9, z / 38), pick = own(), which = own();
+    let variant = which < .5 ? 0 : 1;
+    if (pick < .035) variant = 7;
+    else if (pick < .05 + open * .42) variant = which < .5 ? 5 : 6;
+    else if (pick < .2 + open * .55) variant = 2;
+    else if (group > .56) variant = which < .55 ? 3 : 4;
+    const o = TREES[variant];
+    let scale = .68 + size * .58;
+    if (o.foot < 2 && o.kind !== SNAG) scale = Math.min(scale, (gap + .5) / o.reach); // no boughs in the driver's face
+    const lean = (own() - .5) * (own() < .08 ? .34 : .07);
+    trees.push({ x, y: h - .12, z, yaw, scale, stretch: .9 + keep * .35, tone, lean, variant });
+    if (gap < 40) world.createCollider(rapier.ColliderDesc.cylinder(2, Math.max(.1, o.trunk * scale)).setTranslation(x, h + 1.8, z));
+  }
+  return trees;
+}
+
+/** Per tree: aAt = foot and yaw, aHow = scale, height scale, tone, lean, aKind = kind, picture, half width and height of its frame (m). */
+const FLOATS = { aAt: 4, aHow: 4, aKind: 4 } as const;
+type Slots = Record<keyof typeof FLOATS, THREE.InstancedBufferAttribute>;
+
+class Copies {
+  readonly mesh: THREE.Mesh;
+  private readonly slots: Slots;
+  private readonly geometry = new THREE.InstancedBufferGeometry();
+
+  constructor(name: string, shape: THREE.BufferGeometry, material: THREE.Material, room: number) {
+    this.geometry.setIndex(shape.index);
+    for (const [k, a] of Object.entries(shape.attributes)) this.geometry.setAttribute(k, a);
+    this.slots = Object.fromEntries(Object.entries(FLOATS).map(([k, n]) => {
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, room) * n), n).setUsage(THREE.DynamicDrawUsage);
+      this.geometry.setAttribute(k, a);
+      return [k, a];
+    })) as unknown as Slots;
+    this.mesh = new THREE.Mesh(this.geometry, material);
+    this.mesh.name = name;
+    this.mesh.frustumCulled = false;
+    this.fill([]);
+  }
+
+  fill(trees: readonly Tree[]): void {
+    const { aAt, aHow, aKind } = this.slots;
+    trees.forEach((t, i) => {
+      const f = frame(TREES[t.variant]);
+      aAt.setXYZW(i, t.x, t.y, t.z, t.yaw);
+      aHow.setXYZW(i, t.scale, t.scale * t.stretch, t.tone, t.lean);
+      aKind.setXYZW(i, TREES[t.variant].kind, t.variant, f.half, f.tall);
+    });
+    for (const a of [aAt, aHow, aKind]) {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, trees.length * 4);
+      a.needsUpdate = trees.length > 0;
+    }
+    this.geometry.instanceCount = trees.length;
+    this.mesh.visible = trees.length > 0;
+  }
+
+  dispose(): void {
+    this.geometry.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+  }
+}
+
+const at = attribute('aAt', 'vec4') as unknown as V4, how = attribute('aHow', 'vec4') as unknown as V4, kind = attribute('aKind', 'vec4') as unknown as V4;
+const own = at.x.mul(.731).add(at.z.mul(.417)).fract() as unknown as N;
+const is = (k: number): N => step(.5, float(1).sub(kind.x.sub(k).abs())) as N;
+
+/** How far the wind carries a point of the tree: the trunk bends from the root, boughs bob and twigs rustle. `flex`, `phase`: see aPart. */
+function blown(local: V3, gust: N, flex: N, phase: N): V3 {
+  const t = time.mul(U.wind), beat = own.mul(6.283), p = phase.mul(6.283).add(beat);
+  // the trunk swings slowly around the push of the gust; slim birches give way more, dead wood hardly
+  const supple = is(BIRCH).mul(.75).add(1).sub(is(SNAG).mul(.8));
+  const swing = sin(t.mul(own.mul(.5).add(1.35)).add(beat)).mul(gust.mul(.2).add(.05));
+  const push = WIND.mul(gust.mul(.62).add(.05).add(swing)).add(vec2(WIND.y.negate(), WIND.x).mul(sin(t.mul(1.13).add(beat.mul(1.7))).mul(.09)));
+  const up = max0(local.y).div(13), bend = push.mul(up.mul(up)).mul(supple).mul(1.6);
+  const bob = sin(t.mul(2.7).add(p)).mul(gust.mul(.17).add(.025)).add(sin(t.mul(4.9).add(p.mul(2.3))).mul(gust.mul(.05)));
+  const shiver = gust.mul(gust).mul(.06).add(.008).mul(is(BIRCH).mul(1.2).add(1));
+  const rustle = vec3(
+    sin(t.mul(13).add(local.x.mul(9)).add(p)), sin(t.mul(16.7).add(local.z.mul(11)).add(p.mul(1.9))), sin(t.mul(14.9).add(local.y.mul(8)).add(p.mul(1.3))),
+  ).mul(shiver);
+  const drag = WIND.mul(gust.mul(.28));
+  return vec3(bend.x, dot(bend, bend).mul(-.06), bend.y)
+    .add(vec3(drag.x, bob.sub(gust.mul(.06)), drag.y).add(rustle).mul(flex)) as V3;
+}
+const max0 = (v: unknown): N => (v as N).max(0) as N;
+
+/** Three colours along 0..1. */
+const ramp = (a: V3, b: V3, c: V3, x: N): V3 => mix(mix(a, b, smoothstep(0, .5, x)), c, smoothstep(.5, 1, x)) as V3;
+
+/**
+ * No two trees share a green: spruces run from blue over deep green to olive, larches and birches from fresh green to
+ * gold. Within a crown every bough (`bough` 0..1) drifts from its tree's hue, a few have turned, and the tips are paler.
+ */
+function leaves(tone: N, light: N, bough: N): V3 {
+  const hue = at.x.mul(.377).add(at.z.mul(.619)).fract(), drift = bough.sub(.5);
+  const h = saturate(hue.add(drift.mul(.34))) as unknown as N, turned = smoothstep(.9, .94, bough.mul(7.31).fract()) as unknown as N;
+  const spruce = ramp(vec3(.062, .1, .083), vec3(.066, .108, .052), vec3(.135, .138, .05), h);
+  const larch = ramp(vec3(.118, .152, .064), vec3(.185, .188, .066), vec3(.345, .222, .055), h);
+  const birch = ramp(vec3(.12, .152, .054), vec3(.2, .2, .058), vec3(.4, .262, .052), h);
+  const fresh = mix(mix(vec3(.13, .17, .085), vec3(.25, .25, .1), is(LARCH)), vec3(.3, .28, .085), is(BIRCH));
+  const old = mix(vec3(.155, .098, .05), vec3(.4, .225, .045), is(LARCH).max(is(BIRCH)));
+  const body = mix(mix(spruce, larch, is(LARCH)), birch, is(BIRCH));
+  const tip = mix(mix(body, old, turned.mul(.75)), fresh, smoothstep(.55, 1, tone).mul(light).mul(.5));
+  // each needle stands out against the dark between them
+  return mix(body.mul(.27), tip, light).mul(tone.mul(1.55).add(.42)).mul(drift.mul(.36).add(1)) as V3;
+}
+
+function bark(p: V2): V3 {
+  const plate = vec2(p.x.mul(13), p.y.mul(4.2)), row = plate.x.floor(), hash = (v: N) => v.mul(12.9898).add(own.mul(40)).sin().mul(4375.5).fract();
+  const tile = plate.y.add(hash(row)), cell = tile.fract().sub(.5).abs().mul(2), side = plate.x.fract().sub(.5).abs().mul(2);
+  const scales = hash(tile.floor().add(row.mul(7.7))).mul(.5).add(.5).mul(float(1).sub(smoothstep(.72, 1, cell.max(side)).mul(.75)));
+  const rough = mix(vec3(.05, .036, .028), vec3(.165, .122, .092), scales), dead = mix(vec3(.13, .115, .1), vec3(.33, .3, .265), scales);
+  const band = smoothstep(.62, .8, sin(p.y.mul(11).add(sin(p.x.mul(6.283).add(p.y.mul(3))).mul(1.4))).mul(.5).add(.5)).mul(smoothstep(-.4, .5, sin(p.x.mul(12.566).add(p.y.mul(5)))));
+  const white = mix(vec3(.5, .47, .41), vec3(.06, .05, .045), band.max(float(1).sub(smoothstep(.1, .9, p.y)).mul(.8)));
+  return mix(mix(rough, white, is(BIRCH)), dead, is(SNAG)) as V3;
+}
+
+/** Leaves in front of the sun light up. */
+const glow = (eye: V3): N => pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 4) as N;
+const dither = interleavedGradientNoise(screenCoordinate.xy) as unknown as N;
+const range = (): N => length(at.xz.sub(U.camPos.xz)) as N;
+const facing = (n: V3) => cameraViewMatrix.mul(vec4(n, 0)).xyz;
+
+const about = (v: V3): V3 => { // turned by the tree's yaw
+  const c = cos(at.w), s = sin(at.w);
+  return vec3(v.x.mul(c).sub(v.z.mul(s)), v.y, v.x.mul(s).add(v.z.mul(c))) as V3;
+};
+
+function modelMaterial(atlas: THREE.DataTexture, detail: Detail, from: [number, number] | null, to: [number, number]): THREE.MeshLambertNodeMaterial {
+  const mat = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide }); // no sheen: needles stay matte against the sun
+  const part = attribute('aPart', 'vec4') as unknown as V4;
+  const local = about((positionGeometry as unknown as V3).mul(vec3(how.x, how.y, how.x)) as V3).toVar() as unknown as V3;
+  const gust = gustAt(at.xz as unknown as V2, own.mul(2) as unknown as N).toVar() as unknown as N;
+  const stand = vec3(cos(at.w), 0, sin(at.w)).mul(local.y.max(0).mul(how.w));
+  const placed = at.xyz.add(local).add(stand).add(blown(local, gust, part.z.mul(how.x) as unknown as N, part.w as unknown as N)) as unknown as V3;
+  const picture = texture(atlas, uv()), solid = picture.a.greaterThan(.5).or(part.x.greaterThan(.5));
+  if (detail === 2) {
+    mat.positionNode = vec3(0, -1e5, 0); // only ever seen by the sun
+    mat.castShadowPositionNode = placed;
+    mat.maskShadowNode = solid;
+    return mat;
+  }
+  mat.positionNode = placed;
+  const d = varying(range());
+  let shown = solid.and(dither.greaterThanEqual(smoothstep(to[0], to[1], d)));
+  if (from) shown = shown.and(dither.lessThan(smoothstep(from[0], from[1], d)));
+  mat.maskNode = shown;
+  mat.normalNode = facing(about(normalLocal as unknown as V3)); // both sides of a twig take the light of the crown's outside
+  const light = varying(part.y) as unknown as N, blow = varying(gust) as unknown as N, sun = varying(glow(at.xyz.add(local) as unknown as V3)) as unknown as N;
+  const green = leaves(picture.r as unknown as N, light, varying(part.w.fract()) as unknown as N).mul(sun.mul(light).mul(vec3(.85, .75, .3)).add(1)).mul(blow.mul(light).mul(.22).add(.92));
+  const wood = mix(bark(uv() as unknown as V2), vec3(.075, .055, .038), step(.5, float(1).sub(part.x)));
+  mat.colorNode = mix(green, wood, part.x.max(picture.g)).mul(how.z);
+  return mat;
+}
+
+function pictureMaterial(strip: THREE.DataTexture, from: [number, number]): THREE.MeshLambertNodeMaterial {
+  const mat = new THREE.MeshLambertNodeMaterial();
+  const q = positionGeometry as unknown as V3, wide = kind.z.mul(how.x), h = q.y.mul(kind.w).mul(how.y);
+  const toward = normalize(vec3(U.camPos.x.sub(at.x), 0, U.camPos.z.sub(at.z))), right = cross(vec3(0, 1, 0), toward);
+  const gust = gustAt(at.xz as unknown as V2, own.mul(2) as unknown as N).toVar() as unknown as N;
+  const local = right.mul(q.x.mul(wide)).add(vec3(0, h, 0)) as unknown as V3;
+  mat.positionNode = at.xyz.add(local).add(right.mul(h.mul(how.w))).add(blown(local, gust, q.x.abs().mul(.5) as unknown as N, own));
+  // half of the trees show the mirror image
+  const u = mix(q.x, q.x.negate(), step(.5, own)).mul(.5).add(.5);
+  const picture = texture(strip, vec2(kind.y.add(u).div(TREES.length), float(1).sub(q.y))), d = varying(range());
+  mat.maskNode = picture.a.greaterThan(.5).and(dither.lessThan(smoothstep(from[0], from[1], d)));
+  mat.normalNode = facing(normalize(right.mul(q.x).add(toward.mul(float(1).sub(q.x.mul(q.x)).max(0).sqrt().mul(.8))).add(vec3(0, .65, 0))) as unknown as V3);
+  const light = picture.b as unknown as N, sun = varying(glow(at.xyz as unknown as V3)) as unknown as N;
+  const green = leaves(picture.r as unknown as N, light, sin(q.y.mul(47).add(q.x.sign().mul(1.3)).add(own.mul(30))).mul(.5).add(.5) as unknown as N).mul(sun.mul(light).mul(vec3(.85, .75, .3)).add(1)).mul(varying(gust).mul(.2).add(.92));
+  const wood = mix(mix(vec3(.1, .072, .054), vec3(.4, .37, .32), is(BIRCH)), vec3(.23, .21, .185), is(SNAG));
+  mat.colorNode = mix(green, wood, picture.g).mul(how.z).mul(.86);
+  return mat;
+}
+
+export class Forest {
+  readonly group = new THREE.Group();
+  private near: Copies[] = [];
+  private mid: Copies[] = [];
+  private shade: Copies[] = [];
+  private far!: Copies;
+  private readonly atlas = pictureTexture(foliageAtlas());
+  private readonly strip = pictureTexture(mipChain(portraits(), TREES.length, 1));
+  private readonly shapes = TREES.map((o) => ([0, 1, 2] as const).map((d) => treeGeometry(o, d)));
+  private reach = { near: 0, mid: 0, shade: 0 };
+  private readonly settled = new THREE.Vector3(Infinity, 0, 0);
+  private readonly frustum = new THREE.Frustum();
+  private readonly clip = new THREE.Matrix4();
+  private readonly ball = new THREE.Sphere();
+  /** Trees around the camera, chosen anew every few metres. */
+  private around: Tree[] = [];
+
+  constructor(private readonly trees: Tree[], quality: PlantQuality) {
+    this.group.name = 'forest';
+    this.setQuality(quality);
+  }
+
+  setQuality(q: PlantQuality): void {
+    for (const c of [...this.near, ...this.mid, ...this.shade, this.far]) if (c) { this.group.remove(c.mesh); c.dispose(); }
+    const near: [number, number] = [30 * q.reach, 40 * q.reach], mid: [number, number] = [92 * q.reach, 112 * q.reach];
+    this.reach = { near: near[1], mid: mid[1], shade: 105 * q.reach };
+    const count = TREES.map((_, v) => this.trees.filter((t) => t.variant === v).length);
+    const layer = (name: string, d: Detail, material: THREE.Material) => TREES.map((_, v) => {
+      const c = new Copies(name, this.shapes[v][d], material, count[v]);
+      c.mesh.receiveShadow = d < 2;
+      c.mesh.castShadow = d === 2;
+      this.group.add(c.mesh);
+      return c;
+    });
+    this.near = layer('trees-near', 0, modelMaterial(this.atlas, 0, null, near));
+    this.mid = layer('trees-mid', 1, modelMaterial(this.atlas, 1, near, mid));
+    this.shade = layer('trees-shade', 2, modelMaterial(this.atlas, 2, null, mid));
+    const card = new THREE.PlaneGeometry(2, 1).translate(0, .5, 0);
+    this.far = new Copies('trees-far', card, pictureMaterial(this.strip, mid), this.trees.length);
+    this.group.add(this.far.mesh);
+    this.settled.x = Infinity;
+  }
+
+  /** After the camera moved. */
+  update(camera: THREE.PerspectiveCamera): void {
+    const eye = camera.position, SLACK = 5, { reach } = this;
+    const from = (t: Tree) => Math.hypot(t.x - eye.x, t.z - eye.z);
+    if (!(Math.hypot(this.settled.x - eye.x, this.settled.z - eye.z) < SLACK)) {
+      this.settled.copy(eye);
+      const near = this.trees.filter((t) => from(t) < Math.max(reach.mid, reach.shade) + SLACK);
+      this.around = near;
+      this.far.fill(this.trees.filter((t) => from(t) > reach.mid * .8 - SLACK));
+      this.shade.forEach((c, v) => c.fill(near.filter((t) => t.variant === v && from(t) < reach.shade)));
+    }
+    camera.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
+    const near: Tree[][] = TREES.map(() => []), mid: Tree[][] = TREES.map(() => []);
+    for (const t of this.around) {
+      const o = TREES[t.variant], half = o.tall * t.scale * t.stretch / 2, d = from(t);
+      this.ball.center.set(t.x, t.y + half, t.z);
+      this.ball.radius = half + o.reach * t.scale + 1;
+      if (d > reach.mid || !this.frustum.intersectsSphere(this.ball)) continue;
+      if (d < reach.near) near[t.variant].push(t);
+      if (d > reach.near * .74) mid[t.variant].push(t);
+    }
+    const order = (a: Tree, b: Tree) => from(a) - from(b); // near trees hide the ones behind them before those are shaded
+    near.forEach((list, v) => this.near[v].fill(list.sort(order)));
+    mid.forEach((list, v) => this.mid[v].fill(list.sort(order)));
+  }
+}

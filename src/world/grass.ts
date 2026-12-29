@@ -11,10 +11,10 @@ import {
 } from 'three/tsl';
 import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
-import { PLUME, canopyTone, featherCover, plantReach, strawTone } from './meadow';
+import { PLUME, canopyTone, featherCover, grassPatches, grassTint, plantReach, strawTone } from './meadow';
 import {
   Field, GroundIndex, TileLayer, acrossView, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean,
-  rangeFade, slopeLight, upNormal, worldCell, type Ground, type N, type V2, type V3, type V4,
+  rangeFade, slopeLight, upNormal, woodAt, worldCell, type Ground, type N, type V2, type V3, type V4,
 } from './vegetation';
 
 type Rng = () => number;
@@ -31,7 +31,7 @@ interface Stem {
   out: number;
   angle: number;
   tone: number;
-  /** Only stands where the feather cover exceeds this (leaves: -1, always). */
+  /** Only stands where the feather cover exceeds this. Leaves: -1, always. Ears: -3..-2, where the ears' cover exceeds gate + 3. */
   gate: number;
 }
 
@@ -61,6 +61,13 @@ function feather(r: Rng, height: number, stalk: number, wide: number, barbs: num
     });
   }
   return stems;
+}
+
+/** A bare straw with a nodding ear, like brome or wild rye. */
+function ear(r: Rng, height: number, stalk: number, wide: number, spread: number): Stem[] {
+  const base = { out: spread * Math.sqrt(r()), angle: r() * Math.PI * 2, gate: r() - 3, tone: .8 + r() * .4, height: height * (.8 + r() * .4), lean: .12 + r() * .3 };
+  const head: Stem = { ...base, at: [.72, .84], wide: [wide * .3, wide], plume: [.6, .8, .7] };
+  return stalk > 0 ? [{ ...base, at: [0], wide: [stalk], plume: [0, .4], height: base.height * .82 }, head] : [head];
 }
 
 /** A patch of cells × cells clumps, each different; the shader turns and scales every clump once more. */
@@ -130,6 +137,10 @@ function grassMaterial(g: Ground, o: Range): THREE.MeshStandardNodeMaterial {
   const dry = saturate(mask.b.add(drift.g.sub(.5).mul(.4)).add(rnd.x.sub(.5).mul(.24))) as unknown as N;
   const cover = featherCover(drift.r as unknown as N, mask.a as unknown as N, mask.b as unknown as N);
 
+  const patches = grassPatches(texture(g.detail, centre.div(43)).level(float(0)) as unknown as V4, dry, rnd.y.sub(.5).mul(.3) as unknown as N).toVar() as unknown as V3;
+  // under the trees only thin tufts find light
+  const wood = woodAt(g, centre).toVar() as unknown as N;
+
   const ground = groundHeight(g, root).toVar() as unknown as N;
   const eye = vec3(root.x, ground, root.y).toVar() as unknown as V3;
   const distance = length(centre.sub(vec2(cameraPosition.x, cameraPosition.z))).toVar() as unknown as N;
@@ -138,11 +149,14 @@ function grassMaterial(g: Ground, o: Range): THREE.MeshStandardNodeMaterial {
   const edge = growth(centre, mask, 5.35, 8.4, rnd.z.sub(.5).mul(.9) as unknown as N);
   let size = smoothstep(0, .16, edge).mul(edge.mul(.72).add(.28)).mul(rangeFade(distance, o.to[0], o.to[1], seed));
   if (o.from) size = size.mul(float(1).sub(rangeFade(distance, o.from[0], o.from[1], seed)));
+  size = size.mul(float(1).sub(smoothstep(.0, .12, wood.mul(.86).sub(rnd.x))));
   // never a blade across the lens
   size = size.mul(smoothstep(.9, 2.6, distance));
   // greener hollows grow taller, poppies stand clear of the leaves
-  const vigour = rnd.x.mul(.42).add(.78).mul(float(1.1).sub(dry.mul(.16))).mul(float(1).sub(mask.a.mul(.2)));
-  const stands = step(look.w, cover);
+  const vigour = rnd.x.mul(.42).add(.78).mul(float(1.1).sub(dry.mul(.16))).mul(float(1).sub(mask.a.mul(.2)))
+    .mul(patches.x.mul(-.38).add(patches.y.mul(.16)).add(patches.z.mul(.24)).add(1)).mul(wood.mul(-.35).add(1));
+  const ears = smoothstep(.42, .7, drift.g.add(patches.y.mul(.3))).mul(.8).add(.06);
+  const stands = mix(step(look.w, cover), step(look.w.add(3), ears), step(look.w, -1.5)).mul(step(wood, .6).max(step(look.w, -.5).mul(step(-1.5, look.w))));
   const height = stem.z.mul(size).mul(vigour).mul(stands).toVar() as unknown as N;
 
   const gust = gustAt(centre, rnd.y.mul(2.2) as unknown as N).toVar() as unknown as N;
@@ -162,9 +176,10 @@ function grassMaterial(g: Ground, o: Range): THREE.MeshStandardNodeMaterial {
   // Light only reaches down so far between the stems. Looking into the sun, tips and plumes glow.
   const shade = smoothstep(-.05, .95, t).mul(.78).add(.22);
   const depth = mix(shade, float(1), max(float(1).sub(edge).mul(.45), o.merge * .62));
-  const leafTone = strawTone(dry).mul(look.y).mul(rnd.z.mul(.26).add(.87)).mul(gust.mul(t).mul(.62).add(.8));
-  const body = mix(leafTone, canopyTone(dry, cover, gust).mul(1.08).mul(look.y), o.merge).mul(depth);
-  const silk = PLUME.mul(look.y).mul(gust.mul(.55).add(.72));
+  const tint = grassTint(patches);
+  const leafTone = strawTone(dry).mul(tint).mul(look.y).mul(rnd.z.mul(.26).add(.87)).mul(gust.mul(t).mul(.62).add(.8));
+  const body = mix(leafTone, canopyTone(dry, cover, gust).mul(tint).mul(1.08).mul(look.y), o.merge).mul(depth);
+  const silk = mix(PLUME, mix(vec3(.36, .2, .095), vec3(.3, .115, .075), patches.y), step(look.w, -1.5)).mul(look.y).mul(gust.mul(.55).add(.72));
   const into = pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 3).mul(max(t.sub(.25), 0));
   const glow = vec3(.62, .46, .22).mul(into).mul(plume.mul(.6).add(.75)).add(1);
   mat.colorNode = mix(body, silk, plume).mul(glow).mul(light).toVarying('v_grassCol');
@@ -194,11 +209,11 @@ export class GrassField extends Field {
       layer('grass-near', 14, { spacing: .27 * s, from: null, to: at(15, 36), facing: .45, widen: 30, broad: s, merge: 0 }, (r) => [
         leaf(r, .76, .0085, [.45, .76], .1), leaf(r, .7, .008, [.55], .15), leaf(r, .64, .009, [.55], .17),
         leaf(r, .56, .0095, [.5], .19), leaf(r, .42, .011, [], .2), leaf(r, .36, .012, [], .2),
-        ...feather(r, 1, .003, .0085, 3, .14),
+        ...feather(r, 1, .003, .0085, 3, .14), ...ear(r, .95, .0028, .011, .16),
       ], 7),
       layer('grass-mid', 16, { spacing: .46 * s, from: null, to: at(58, 112), facing: .75, widen: 28, broad: s, merge: .3 }, (r) => [
         leaf(r, .76, .017, [], .14), leaf(r, .7, .02, [], .22), leaf(r, .62, .021, [], .26), leaf(r, .52, .022, [], .28),
-        ...feather(r, 1, .004, .013, 1, .24),
+        ...feather(r, 1, .004, .013, 1, .24), ...ear(r, .95, .004, .016, .24),
       ], 11),
       layer('grass-far', 14, { spacing: 1.15 * s, from: at(48, 96), to: at(180, 320), facing: 1, widen: 150, broad: s, merge: 1 }, (r) => [
         leaf(r, .74, .15, [], .35), leaf(r, .66, .17, [], .5), leaf(r, .6, .15, [], .62), leaf(r, .7, .12, [], .66),

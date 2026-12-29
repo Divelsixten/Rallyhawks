@@ -7,10 +7,11 @@ import type { Surface } from '../sim/tuning';
 import type { SurfaceQuery } from '../sim/vehicle';
 import { PathIndex, buildCourse, type Course, type CourseData, type Nearest } from './course';
 import { courseMarks } from './courseMarks';
+import { forestAt, plantForest, type Tree } from './forest';
 import { buildLake } from './lake';
 import { terrainMaterial, terrainTone } from './meadow';
 import { buildPanorama } from './panorama';
-import { buildForest, buildVillage, forestAt } from './placeholders';
+import { buildVillage } from './placeholders';
 import { blend, buildDetailMap, ease, mulberry32, noise, sat } from './relief';
 import { BODY_SINK, HALF as SOIL_HALF, Soil } from './soil';
 import { SoilGround } from './soilGround';
@@ -88,6 +89,8 @@ interface BakedField {
   /** Distance to the nearest road on the shaders' profile (EDGE = its edge). */
   edge: Float32Array;
   normals: Float32Array;
+  /** 0..1: under trees. */
+  wood: Float32Array;
   heightTex: THREE.DataTexture;
   maskTex: THREE.DataTexture;
   minY: number;
@@ -112,7 +115,7 @@ function dataTexture(data: Uint8Array, filter: THREE.MagnificationTextureFilter)
 /** Carve the roads into the survey and bake the masks: r road, g signed road distance, b dryness, a poppies. */
 function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks: PathIndex, { soil, roadside }: CourseData): BakedField {
   const n = HEIGHT_RES;
-  const grid = new Float32Array(n * n), bed = new Float32Array(n * n), body = new Float32Array(n * n), edge = new Float32Array(n * n), inside = new Float32Array(n * n);
+  const grid = new Float32Array(n * n), bed = new Float32Array(n * n), body = new Float32Array(n * n), edge = new Float32Array(n * n), inside = new Float32Array(n * n), shaded = new Float32Array(n * n);
   const mask = new Uint8Array(n * n * 4);
   let minY = Infinity, maxY = -Infinity;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -146,6 +149,7 @@ function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks
       side = 1;
     }
     const wood = x > 100 ? forestAt(x, z, h) : 0;
+    shaded[k] = wood;
     mask[4 * k] = Math.round(r * 255);
     mask[4 * k + 1] = Math.round(sat(.5 + side * e / 32) * 255);
     mask[4 * k + 2] = Math.round(blend(meadowDryness(x, z, h), .18, wood * .8) * 255);
@@ -161,7 +165,7 @@ function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks
     heights[4 * k + 3] = 255;
   }
   return {
-    grid, bed, body, inside, edge, normals: gridNormals(grid), minY, maxY,
+    grid, bed, body, inside, edge, wood: shaded, normals: gridNormals(grid), minY, maxY,
     heightTex: dataTexture(heights, THREE.NearestFilter),
     maskTex: dataTexture(mask, THREE.LinearFilter),
   };
@@ -286,13 +290,14 @@ export interface Playground {
   maskTex: THREE.DataTexture;
   /** Tileable noise shared by the terrain and the plants. */
   detail: THREE.DataTexture;
-  /** Terrain normal x, z packed to 0..1, so plants can take the light of the slope they stand on. */
+  /** Terrain normal, soil and woods for the plants (see Ground in vegetation.ts). */
   slopeTex: THREE.DataTexture;
   minY: number;
   maxY: number;
   road: Road;
   course: Course;
   soil: Soil;
+  trees: Tree[];
   lapLengthM: number;
   surfaceAt: SurfaceQuery;
   heightAt(x: number, z: number): number;
@@ -303,14 +308,14 @@ export interface Playground {
   upload(renderer: THREE.Renderer): void;
 }
 
-/** The terrain's vertex normals as a texture (r = x, g = z), filtered between the vertices; b = metres inside the living soil / 8. */
-function bakeSlope(normals: Float32Array, inside: Float32Array): THREE.DataTexture {
+/** The terrain's vertex normals as a texture (r = x, g = z), filtered between the vertices; b = metres inside the living soil / 8, a = under trees. */
+function bakeSlope({ normals, inside, wood }: BakedField): THREE.DataTexture {
   const data = new Uint8Array(HEIGHT_RES ** 2 * 4);
   for (let k = 0; k < HEIGHT_RES ** 2; k++) {
     data[4 * k] = Math.round((normals[3 * k] * .5 + .5) * 255);
     data[4 * k + 1] = Math.round((normals[3 * k + 2] * .5 + .5) * 255);
     data[4 * k + 2] = Math.round(inside[k] / SOIL_HALF * 255);
-    data[4 * k + 3] = 255;
+    data[4 * k + 3] = Math.round(wood[k] * 255);
   }
   return dataTexture(data, THREE.LinearFilter);
 }
@@ -342,7 +347,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const roadside = dem.course.roadside.map((s) => s - soil.range[0]) as [number, number];
 
   const detail = buildDetailMap();
-  const slopeTex = bakeSlope(baked.normals, baked.inside);
+  const slopeTex = bakeSlope(baked);
   const terrain = new TerrainMesh(baked.bed, baked.normals, terrainMaterial(baked.maskTex, slopeTex, detail, WORLD_SIZE));
   const reach = dem.meta.horizon.sizeM / 2;
   const horizon = (x: number, z: number) => sampleDem(dem.horizon, dem.meta.horizon, x, z);
@@ -351,18 +356,15 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     return sat((y - 48) / 25) * sat(noise(x / 420, z / 420) * 2.2 - .35 + sat((x - z) / 2500) * .5);
   };
   const ground = { heightTex: baked.heightTex, maskTex: baked.maskTex, detail, slopeTex, minY: baked.minY, maxY: baked.maxY };
-  const soilGround = new SoilGround(soil, heightAt, terrainTone(baked.maskTex, detail, WORLD_SIZE) as THREE.Node<'vec3'>, detail, rapier, world, roadside);
+  const soilGround = new SoilGround(soil, heightAt, terrainTone(baked.maskTex, slopeTex, detail, WORLD_SIZE) as THREE.Node<'vec3'>, detail, rapier, world, roadside);
   soil.seal();
+  const trees = plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world);
   group.add(
     terrain.group,
     soilGround.group,
     buildPanorama(HALF_WORLD, DEM_RES / PANORAMA_STEP, heightAt, horizon, woods, reach, detail),
     buildLake(ground, reach * .75),
     buildSteppeScenery(course, baked, rapier, world),
-    buildForest(heightAt, [main, forks], mulberry32(4127), rapier, world, (x, z) => {
-      const at = soil.locate(x, z, 16);
-      return at !== null && at.s > roadside[0] - 16 && at.s < roadside[1] + 16;
-    }),
     buildVillage(course, heightAt, [main, forks], mulberry32(911), rapier, world),
   );
 
@@ -373,7 +375,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const spawnPos = new THREE.Vector3(start.x, heightAt(start.x, start.z) + .35, start.z);
   const spawnYawDeg = Math.atan2(start.tz, start.tx) * 180 / Math.PI;
   return {
-    group, ...ground, course, soil, surfaceAt, heightAt,
+    group, ...ground, course, soil, trees, surfaceAt, heightAt,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
     spawn: () => ({ position: spawnPos.clone(), yawDeg: spawnYawDeg }),

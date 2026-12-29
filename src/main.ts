@@ -26,6 +26,8 @@ import { attachCircuit } from './game/circuit';
 import { buildPlayground, type DemMeta, type SteppeDem } from './world/playground';
 import type { CourseData } from './world/course';
 import { carAxis } from './world/meadow';
+import { Forest } from './world/forest';
+import { HerbField } from './world/herbs';
 import { GrassField } from './world/grass';
 import { PoppyField } from './world/poppies';
 import { startPlaygroundAudio } from './audio';
@@ -111,7 +113,7 @@ async function main() {
   });
   look.setCondition('afternoon');
 
-  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants)];
+  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants)];
   scene.add(...plants.map((p) => p.group));
 
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: drivesLike }, { enabled: params.get('fx') !== '0' });
