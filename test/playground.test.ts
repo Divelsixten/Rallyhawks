@@ -24,7 +24,7 @@ beforeAll(async () => {
   world = createWorld(rapier);
   pg = buildPlayground(loadDem(), rapier, world);
   world.step();
-});
+}, 40_000); // builds the whole world
 afterAll(() => world.free());
 
 describe('Altai circuit', () => {
@@ -86,11 +86,31 @@ describe('Altai ground', () => {
     for (let s = 0; s <= soil.length; s += .5) for (const l of [-HALF + .03, HALF - .03]) expect(Math.abs(soil.h[soil.index(s, l)])).toBeLessThan(.012);
     for (let l = -HALF; l < HALF; l += .1) for (const s of [.02, soil.length - .02]) expect(Math.abs(soil.h[soil.index(s, l)])).toBeLessThan(.012);
     for (const h of soil.h) if (!(h > -.27 && h < .3)) throw new Error(`soil at ${h} m`);
-    for (const [s, l] of [[12.3, 2.2], [58, -5], [71.7, 6.4], [103, 0]]) {
+    for (const [s, l] of [[12.3, 2.2], [219.9, -5], [471.7, 6.4], [803, 0]]) {
       const back = soil.locate(...soil.world(s, l))!;
       expect(back.s).toBeCloseTo(s, 1);
       expect(back.l).toBeCloseTo(l, 2);
     }
+  });
+
+  it('covers the whole forest, stays open where the fork joins and shows each cell in one place', () => {
+    const { soil } = pg, { width, height } = soil.texture.image, seen = new Set<string>();
+    expect(soil.length).toBe(880);
+    expect(height).toBeLessThanOrEqual(8192); // the smallest limit of any WebGPU device
+    for (let s = .02; s < soil.length; s += 1) for (const l of [-7.98, 0, 7.98]) {
+      const [u, v] = soil.texel(s, l);
+      expect(u > 0 && u < 1 && v > 0 && v < 1).toBe(true);
+      seen.add(`${Math.floor(u * width)},${Math.floor(v * height)}`);
+    }
+    expect(seen.size).toBe(3 * soil.length);
+    let checked = 0;
+    for (const p of pg.course.forks[0]) {
+      const at = soil.locate(p.x, p.z);
+      if (!at || Math.abs(at.l) > 7) continue;
+      expect(soil.edge(at.s, at.l)).toBeLessThan(-1);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(8);
   });
 
   it('gives way under a sliding wheel, piles the earth up beside it, and does so the same way every time', () => {

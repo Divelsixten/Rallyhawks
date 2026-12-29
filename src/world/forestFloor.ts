@@ -285,7 +285,7 @@ class Batch {
   private write(geo: THREE.BufferGeometry, i: number): [number, number, number] {
     const q = this.lots[i], [x, z] = this.soil.world(q.s, q.l), y = this.base(x, z);
     geo.getAttribute('aRoot').setXYZW(i, x, y, z, q.scale);
-    geo.getAttribute('aLie').setXYZW(i, (q.l + HALF) / (2 * HALF), q.s / this.soil.length, q.lift, q.yaw);
+    geo.getAttribute('aLie').setXYZW(i, ...this.soil.texel(q.s, q.l), q.lift, q.yaw);
     return [x, y, z];
   }
 
@@ -300,6 +300,7 @@ const SECTION = 110 / 14; // m of road per batch
 /** Distance (m) up to which each kind of thing is drawn. */
 const SEEN = { grit: 15, cobble: 45, rock: 400, plant: 17, litter: 14 };
 
+/** Stones and litter lie on all of the soil; `roadside` is the part whose verge is planted and lined with rocks. */
 export class ForestFloor {
   readonly group = new THREE.Group();
   private readonly shown: { mesh: THREE.Mesh; until: number }[] = [];
@@ -307,12 +308,13 @@ export class ForestFloor {
   private readonly loose = new Map<number, { batch: Batch; i: number }[]>();
   private kicks = 1;
 
-  constructor(private readonly soil: Soil, base: (x: number, z: number) => number, rapier: typeof RAPIER, world: RAPIER.World) {
+  constructor(private readonly soil: Soil, base: (x: number, z: number) => number, rapier: typeof RAPIER, world: RAPIER.World, roadside: [number, number]) {
     this.group.name = 'forest-floor';
     const r = mulberry32(90210), rocky = stoneMaterial(soil), green = plantMaterial(soil);
     const chips = [0, 1, 2].map(() => stone(r, 0, 4, .66)), grit = [0, 1, 2].map(() => stone(r, 1, 7, .62)), cobble = [0, 1, 2, 3].map(() => stone(r, 2, 9, .66)), rock = [0, 1, 2, 3].map(() => stone(r, 4, 13, .74));
     const plants = Object.entries(PLANTS).map(([name, make]) => ({ name, shapes: [make(r), make(r)] }));
     const litter = [mergeGeometries([stick(r, .34, .0055, .06, 5, 4), stick(r, .16, .0035, .04, 4, 3).translate(.07, 0, .05)]), stick(r, .22, .004, .05, 4, 4), cone(r)];
+    const long = stick(r, 2.5, .034, .22, 26, 7);
     const lot = (s: number, l: number, scale: number, lift: number, need = 0): Lot => ({ s, l, scale, lift, yaw: r() * 6.283, tilt: (r() - .5) * .5, tone: r(), need });
     const fits = (s: number, l: number) => soil.weight(s, l) > .5;
     const add = (shapes: THREE.BufferGeometry[], material: THREE.Material, lots: Lot[], until: number, shadow: boolean) => shapes.map((shape, k) => {
@@ -325,8 +327,8 @@ export class ForestFloor {
       return batch;
     });
 
-    for (let section = 0; section < Math.round(soil.length / SECTION); section++) {
-      const from = section * SECTION, pick = <T>(list: T[], n: number) => Array.from({ length: n }, (_, i) => list[(section + i) % list.length]);
+    for (let section = 0; section < Math.ceil(soil.length / SECTION); section++) {
+      const from = section * SECTION, dressed = from > roadside[0] - SECTION / 2 && from < roadside[1] - SECTION / 2, pick = <T>(list: T[], n: number) => Array.from({ length: n }, (_, i) => list[(section + i) % list.length]);
       const spot = (): [number, number] => [from + r() * SECTION, (r() * 2 - 1) * (HALF - .7)];
       const sown = (tries: number, chance: (s: number, l: number, k: number) => number, make: (s: number, l: number) => Lot) => {
         const list: Lot[] = [];
@@ -339,7 +341,7 @@ export class ForestFloor {
       const drift = (s: number, l: number, size: number, seed: number) => sat(noise(s / size + seed, l / size + seed * 1.7) * 2.6 - .85);
 
       // big ones beside the road, with a body to hit; some of them shoulder the edge
-      const rocks = sown(19, (s, l) => Math.abs(l) > soil.frame(s).half + .75 ? .1 + drift(s, l, 4, 3) * .6 : 0, (s, l) => lot(s, l, .14 + r() ** 2 * .4, 0));
+      const rocks = sown(dressed ? 19 : 0, (s, l) => soil.edge(s, l) > .75 ? .1 + drift(s, l, 4, 3) * .6 : 0, (s, l) => lot(s, l, .14 + r() ** 2 * .4, 0));
       for (const q of rocks) {
         q.lift = q.scale * .12;
         soil.harden(q.s, q.l, q.scale * .95, q.scale * .1);
@@ -349,7 +351,7 @@ export class ForestFloor {
       add(pick(rock, 2), rocky, rocks, SEEN.rock, true);
 
       // half-buried cobbles: the soil lies against them and the wheels climb them
-      const cobbles = sown(107, (s, l, k) => (.12 + drift(s, l, 1.6, 9) * .7) * (Math.abs(l) < soil.frame(s).half ? .55 : 1) * (1 - soil.pack[k] * .5), (s, l) => lot(s, l, .036 + r() ** 2 * .075, 0));
+      const cobbles = sown(107, (s, l, k) => (.12 + drift(s, l, 1.6, 9) * .7) * (soil.edge(s, l) < 0 ? .55 : 1) * (1 - soil.pack[k] * .5), (s, l) => lot(s, l, .036 + r() ** 2 * .075, 0));
       for (const q of cobbles) {
         q.lift = Math.max(soil.h[soil.index(q.s, q.l)], -.06) + q.scale * .1;
         soil.harden(q.s, q.l, q.scale * .9, q.lift);
@@ -366,7 +368,7 @@ export class ForestFloor {
         else this.loose.set(key, [{ batch, i }]);
       });
 
-      const edge = (s: number, l: number) => Math.abs(l) - soil.frame(s).half;
+      const edge = (s: number, l: number) => soil.edge(s, l);
       const grows: Record<string, [tries: number, size: number, chance: (s: number, l: number) => number]> = {
         grass: [1643, 1.25, (s, l) => .25 + drift(s, l, 1.3, 31) * .75],
         clover: [643, 1.35, (s, l) => drift(s, l, 1.5, 41) * (edge(s, l) < 1.8 ? 1 : .4)],
@@ -375,25 +377,22 @@ export class ForestFloor {
         strawberry: [343, 1.35, (s, l) => edge(s, l) > .2 ? drift(s, l, 1.7, 71) * .9 : 0],
         moss: [500, 1.25, (s, l) => drift(s, l, 1.2, 81)],
       };
-      for (const { name, shapes } of plants) {
+      if (dressed) for (const { name, shapes } of plants) {
         const [tries, size, chance] = grows[name];
         const lots = sown(tries, (s, l, k) => soil.cover[k] > .5 && soil.fresh[k] < .3 ? chance(s, l) * soil.cover[k] : 0, (s, l) => ({ ...lot(s, l, size * (.7 + r() * .65), -.006, 1), tilt: (r() - .5) * .25, tone: .78 + r() * .45 }));
         add([shapes[section % 2]], green, lots, SEEN.plant, false);
       }
       const bits = sown(186, (_s, _l, k) => .75 - soil.pack[k] * .8, (s, l) => ({ ...lot(s, l, .9 + r() * .8, 0), tilt: 0, tone: .75 + r() * .6 }));
       add(litter, green, bits, SEEN.litter, false);
-    }
 
-    // roots of the nearest trees creep across the road; the wheels feel them
-    const roots: Lot[] = [];
-    for (const [s0, l0, yaw] of [[33, -1.9, 1.2], [36.5, 2.1, 1.75], [71, -2.2, 1.35], [98, 1.7, 1.7]]) {
-      roots.push({ s: s0, l: l0, scale: 1, lift: .012, yaw: 0, tilt: 0, tone: 1.15, need: 0 });
-      const f = soil.frame(s0), ds = Math.cos(yaw), dl = Math.sin(yaw), q = roots.at(-1)!;
-      q.yaw = -Math.atan2(f.tz * ds + f.tx * dl, f.tx * ds - f.tz * dl);
-      for (let t = -1.15; t <= 1.15; t += .05) soil.harden(s0 + ds * t, l0 + dl * t, .085, .008 * (1.4 - Math.abs(t)));
+      // here and there a root creeps across the road; the wheels feel it
+      if (r() < .3 && from > 8 && from < soil.length - 16) {
+        const s0 = from + r() * SECTION, l0 = (r() < .5 ? -1 : 1) * (soil.frame(s0).half - 1.1 + r() * .5), yaw = 1.2 + r() * .55;
+        const f = soil.frame(s0), ds = Math.cos(yaw), dl = Math.sin(yaw);
+        for (let t = -1.15; t <= 1.15; t += .05) soil.harden(s0 + ds * t, l0 + dl * t, .085, .008 * (1.4 - Math.abs(t)));
+        add([long], green, [{ s: s0, l: l0, scale: 1, lift: .012, yaw: -Math.atan2(f.tz * ds + f.tx * dl, f.tx * ds - f.tz * dl), tilt: 0, tone: 1.15, need: 0 }], SEEN.cobble, true);
+      }
     }
-    const long = stick(r, 2.5, .034, .22, 26, 7);
-    add([long], green, roots, SEEN.cobble, true);
 
     soil.onWork = (s, l, ds, dl, slip) => this.kick(s, l, ds, dl, slip);
   }

@@ -12,6 +12,8 @@ export interface CourseData {
   crests: [number, number, number, number][];
   /** The stretch of living soil (soil.ts), between two lap distances. */
   soil: [number, number];
+  /** The part of it with planted verges and finished trees. */
+  roadside: [number, number];
   /** The village street between two lap distances. */
   village: [number, number];
   /** Rough alternatives that leave the road at `from` and rejoin it at `to`. */

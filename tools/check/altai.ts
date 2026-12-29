@@ -1,5 +1,5 @@
 // Repeatable Rapier runs. No renderer, browser, network or dependency on a local save.
-// node --import tsx tools/check/altai.ts
+// node --import tsx tools/check/altai.ts [laps|soil]   one half of the check, both by default
 import { readFileSync } from 'node:fs';
 import { CircuitClock, outsideTerrain } from '../../src/game/circuit';
 import { Road } from '../../src/sim/road';
@@ -94,6 +94,8 @@ function crest(s0: number, target: number) {
   return { crest_m: Math.round(s0), target_kmh: target, mean_kmh: rounded(sum / count), max_offset_m: rounded(lateral), air_s: rounded(peak) };
 }
 
+const only = process.argv[2];
+if (only !== 'soil') {
 console.log('Lap length (m)', rounded(L));
 console.table(pg.course.crests.flatMap(f => [90, 110, 130].map(speed => crest(f, speed))));
 
@@ -119,29 +121,32 @@ for (const [style, grip] of [['steady', 5], ['fast', 8]] as const) {
   if (laps.length !== 2) throw new Error('Two laps expected');
 }
 
-// The living soil remembers every pass. After a long race it must still carry a car at speed.
-{
-  const [from, to] = pg.soil.range, first = pg.soil.h.slice(), rows = [];
-  for (let pass = 1; pass <= 24; pass++) {
+}
+
+// The living soil remembers every pass. After a long race it must still carry a car at speed:
+// 24 passes through the tight bend, then the whole forest in both styles.
+if (only !== 'laps') for (const [[from, to], passes] of [[json('altai-course').roadside, 24], [pg.soil.range, 4]] as const) {
+  const first = pg.soil.h.slice(), rows = [];
+  for (let pass = 1; pass <= passes; pass++) {
     const { v, sim } = start(from - 25), pace = paceNotes(pass % 2 ? 8 : 5);
     v.launch(14);
     sim.snap();
-    let time = 0, off = 0, slowest = 99, tilt = 1, airborne = 0, wall = 0;
-    for (; time < 25; time += step) {
+    let time = 0, off = -99, slowest = 99, tilt = 1, airborne = 0, wall = 0;
+    for (; time < 90; time += step) {
       const p = road.project(v.position);
       if (p.s > to + 5) break;
       const t0 = performance.now();
       drive(v, sim, p.s, pace[Math.floor(p.s + v.speedKmh / 3.6 * .35)] * 3.6);
       wall += performance.now() - t0;
       if (p.s < from) continue;
-      off = Math.max(off, Math.abs(p.lateral));
+      off = Math.max(off, Math.abs(p.lateral) - p.halfWidth);
       slowest = Math.min(slowest, v.speedKmh);
       tilt = Math.min(tilt, v.up.y);
       if (v.wheelsInContact < 2) airborne += step;
     }
     world.removeRigidBody(v.body);
-    if (time >= 25 || off > 3.2 || tilt < .85) throw new Error(`Soil pass ${pass}: ${rounded(time)} s, ${rounded(off)} m off, tilt ${rounded(tilt)}`);
-    if ([1, 2, 11, 12, 23, 24].includes(pass)) rows.push({ pass, seconds: rounded(time), slowest_kmh: rounded(slowest), max_offset_m: rounded(off), airborne_s: rounded(airborne), step_ms: rounded(wall / (time / step)) });
+    if (time >= 90 || off > .3 || tilt < .85) throw new Error(`Soil pass ${pass}: ${rounded(time)} s, ${rounded(off)} m beyond the edge, tilt ${rounded(tilt)}`);
+    if (pass < 5 || pass > 22) rows.push({ pass, seconds: rounded(time), slowest_kmh: rounded(slowest), beyond_edge_m: rounded(off), airborne_s: rounded(airborne), step_ms: rounded(wall / (time / step)) });
   }
   console.table(rows);
   let deepest = 0, moved = 0;
@@ -150,7 +155,7 @@ for (const [style, grip] of [['steady', 5], ['fast', 8]] as const) {
 }
 
 // The forks are rough and narrow, but must stay drivable from end to end.
-for (const [i, f] of pg.course.forks.entries()) {
+if (only !== 'soil') for (const [i, f] of pg.course.forks.entries()) {
   const path = new Road({ p: f.flatMap(q => [q.x, pg.heightAt(q.x, q.z), q.z]), half_width: f.map(q => q.half), s: f.map(q => q.s), surface: f.map(() => 0), surfaces: ['gravel'] });
   const { v, sim } = start(1);
   const p = path.pose(2, 1, 0, .3);
