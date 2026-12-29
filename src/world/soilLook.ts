@@ -7,7 +7,7 @@ import {
 import { fogU } from '../look/fog';
 import { carShade } from './meadow';
 import { mulberry32 } from './relief';
-import { CELL, HALF, type Soil } from './soil';
+import { CELL, type Soil } from './soil';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -64,9 +64,9 @@ function buildCrumbMap(): THREE.DataTexture {
 export function soilMaterial(soil: Soil, detail: THREE.DataTexture, plain: V3): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   const at = uv() as unknown as V2, map = soil.texture;
-  const step = vec2(1 / soil.nl, 1 / soil.ns), length_m = soil.ns * CELL;
+  const step = vec2(1 / map.image.width, 1 / map.image.height);
   // skirts hang below the ground to hide the seams between levels of detail
-  const drop = attribute('aDrop', 'float') as unknown as N;
+  const spot = attribute('aSpot', 'vec3') as unknown as V3, drop = spot.x; // drop, metres from the centreline, metres from the map's end
   mat.positionNode = (positionGeometry as unknown as V3).add(vec3(0, soilAt(soil, at).r.sub(drop), 0));
 
   const read = (du: number, dv: number) => texture(map, at.add(step.mul(vec2(du, dv)))) as unknown as V4;
@@ -77,7 +77,7 @@ export function soilMaterial(soil: Soil, detail: THREE.DataTexture, plain: V3): 
 
   // frame of the road, and the plain ground's slope
   const T = normalize(attribute('aAlong', 'vec3') as unknown as V3).toVar() as unknown as V3;
-  const U0 = normalize(attribute('aUp', 'vec3') as unknown as V3).toVar() as unknown as V3;
+  const U0 = normalize(attribute('normal', 'vec3') as unknown as V3).toVar() as unknown as V3;
   const R = vec3(T.z.negate(), 0, T.x) as unknown as V3;
 
   const p = vec2(positionWorld.x, positionWorld.z) as unknown as V2;
@@ -108,7 +108,7 @@ export function soilMaterial(soil: Soil, detail: THREE.DataTexture, plain: V3): 
   const rise = fogU.toSun.y.div(sunFlat).mul(.8);
   let blocked = float(0) as unknown as N;
   for (const d of [.07, .13, .22, .36, .56]) {
-    const there = texture(map, at.add(vec2(sunL.mul(d / (2 * HALF)), sunS.mul(d / length_m)))).r;
+    const there = texture(map, at.add(step.mul(vec2(sunL, sunS)).mul(d / CELL))).r;
     blocked = max(blocked, there.sub(h).sub(rise.mul(d)).div(.012 + d * .05)) as unknown as N;
   }
   const lit = float(1).sub(saturate(blocked).mul(.62));
@@ -143,7 +143,7 @@ export function soilMaterial(soil: Soil, detail: THREE.DataTexture, plain: V3): 
   tone = tone.mul(hollow).mul(lit) as unknown as V3;
 
   // into the plain ground at the rim
-  const side = at.x.sub(.5).abs().mul(2 * HALF), end = at.y.min(float(1).sub(at.y)).mul(length_m);
+  const side = spot.y.abs(), end = spot.z;
   const ragged = macro.g.sub(.5).mul(2.4);
   const own = float(1).sub(smoothstep(6, 7.7, side.add(ragged.mul(.5)))).mul(smoothstep(1, 7.5, end.add(ragged)));
   mat.colorNode = mix(plain, tone, own).mul(float(1).sub(carShade(p)));

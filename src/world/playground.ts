@@ -83,6 +83,8 @@ interface BakedField {
   /** The same, lowered under the living soil: for the terrain mesh, and (less) for the car's body. */
   bed: Float32Array;
   body: Float32Array;
+  /** Metres inside the living soil. */
+  inside: Float32Array;
   /** Distance to the nearest road on the shaders' profile (EDGE = its edge). */
   edge: Float32Array;
   normals: Float32Array;
@@ -108,9 +110,9 @@ function dataTexture(data: Uint8Array, filter: THREE.MagnificationTextureFilter)
 }
 
 /** Carve the roads into the survey and bake the masks: r road, g signed road distance, b dryness, a poppies. */
-function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks: PathIndex, soil: [number, number]): BakedField {
+function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks: PathIndex, { soil, roadside }: CourseData): BakedField {
   const n = HEIGHT_RES;
-  const grid = new Float32Array(n * n), bed = new Float32Array(n * n), body = new Float32Array(n * n), edge = new Float32Array(n * n);
+  const grid = new Float32Array(n * n), bed = new Float32Array(n * n), body = new Float32Array(n * n), edge = new Float32Array(n * n), inside = new Float32Array(n * n);
   const mask = new Uint8Array(n * n * 4);
   let minY = Infinity, maxY = -Infinity;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -123,14 +125,15 @@ function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks
     grid[k] = h;
     const under = Soil.sink(road.s, road.dist, soil);
     bed[k] = h - under;
+    inside[k] = Soil.inside(road.s, road.dist, soil);
     body[k] = under ? h - BODY_SINK : h;
     minY = Math.min(minY, h);
     maxY = Math.max(maxY, h);
 
     let e = edge[k] = Math.min(profile(road), profile(fork), 99);
-    // small plants line the soft road, so the tall grass keeps its distance there
+    // where small plants line the soft road the tall grass keeps its distance there
     if (e > EDGE && road.dist < SOIL_HALF + 4 && e === profile(road)) {
-      const near = ease(sat((road.s - soil[0]) / 8)) * ease(sat((soil[1] - road.s) / 8));
+      const near = ease(sat((road.s - roadside[0]) / 8)) * ease(sat((roadside[1] - road.s) / 8));
       e = EDGE + Math.max(0, e - EDGE - 1.7 * near);
     }
     let r = ease(1 - sat((e - EDGE) / SHOULDER_WIDTH));
@@ -158,7 +161,7 @@ function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks
     heights[4 * k + 3] = 255;
   }
   return {
-    grid, bed, body, edge, normals: gridNormals(grid), minY, maxY,
+    grid, bed, body, inside, edge, normals: gridNormals(grid), minY, maxY,
     heightTex: dataTexture(heights, THREE.NearestFilter),
     maskTex: dataTexture(mask, THREE.LinearFilter),
   };
@@ -300,12 +303,13 @@ export interface Playground {
   upload(renderer: THREE.Renderer): void;
 }
 
-/** The terrain's vertex normals as a texture (r = x, g = z), filtered between the vertices. */
-function bakeSlope(normals: Float32Array): THREE.DataTexture {
+/** The terrain's vertex normals as a texture (r = x, g = z), filtered between the vertices; b = metres inside the living soil / 8. */
+function bakeSlope(normals: Float32Array, inside: Float32Array): THREE.DataTexture {
   const data = new Uint8Array(HEIGHT_RES ** 2 * 4);
   for (let k = 0; k < HEIGHT_RES ** 2; k++) {
     data[4 * k] = Math.round((normals[3 * k] * .5 + .5) * 255);
     data[4 * k + 1] = Math.round((normals[3 * k + 2] * .5 + .5) * 255);
+    data[4 * k + 2] = Math.round(inside[k] / SOIL_HALF * 255);
     data[4 * k + 3] = 255;
   }
   return dataTexture(data, THREE.LinearFilter);
@@ -331,14 +335,15 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const valley = (x: number, z: number) => sampleDem(dem.valley, dem.meta.valley, x, z);
   const course = buildCourse(dem.course, valley);
   const main = new PathIndex([course.loop], true), forks = new PathIndex(course.forks, false);
-  const baked = bakeField(valley, main, forks, dem.course.soil);
+  const baked = bakeField(valley, main, forks, dem.course);
   const heightAt = (x: number, z: number) => heightOn(baked.grid, x, z);
   world.createCollider(heightfieldCollider(rapier, baked.body));
   const soil = new Soil(course, dem.course.soil, heightAt);
+  const roadside = dem.course.roadside.map((s) => s - soil.range[0]) as [number, number];
 
   const detail = buildDetailMap();
-  const slopeTex = bakeSlope(baked.normals);
-  const terrain = new TerrainMesh(baked.bed, baked.normals, terrainMaterial(baked.maskTex, detail, WORLD_SIZE));
+  const slopeTex = bakeSlope(baked.normals, baked.inside);
+  const terrain = new TerrainMesh(baked.bed, baked.normals, terrainMaterial(baked.maskTex, slopeTex, detail, WORLD_SIZE));
   const reach = dem.meta.horizon.sizeM / 2;
   const horizon = (x: number, z: number) => sampleDem(dem.horizon, dem.meta.horizon, x, z);
   const woods = (x: number, z: number) => {
@@ -346,14 +351,18 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     return sat((y - 48) / 25) * sat(noise(x / 420, z / 420) * 2.2 - .35 + sat((x - z) / 2500) * .5);
   };
   const ground = { heightTex: baked.heightTex, maskTex: baked.maskTex, detail, slopeTex, minY: baked.minY, maxY: baked.maxY };
-  const soilGround = new SoilGround(soil, heightAt, terrainTone(baked.maskTex, detail, WORLD_SIZE) as THREE.Node<'vec3'>, detail, rapier, world);
+  const soilGround = new SoilGround(soil, heightAt, terrainTone(baked.maskTex, detail, WORLD_SIZE) as THREE.Node<'vec3'>, detail, rapier, world, roadside);
+  soil.seal();
   group.add(
     terrain.group,
     soilGround.group,
     buildPanorama(HALF_WORLD, DEM_RES / PANORAMA_STEP, heightAt, horizon, woods, reach, detail),
     buildLake(ground, reach * .75),
     buildSteppeScenery(course, baked, rapier, world),
-    buildForest(heightAt, [main, forks], mulberry32(4127), rapier, world, (x, z) => soil.locate(x, z, 16) !== null),
+    buildForest(heightAt, [main, forks], mulberry32(4127), rapier, world, (x, z) => {
+      const at = soil.locate(x, z, 16);
+      return at !== null && at.s > roadside[0] - 16 && at.s < roadside[1] + 16;
+    }),
     buildVillage(course, heightAt, [main, forks], mulberry32(911), rapier, world),
   );
 

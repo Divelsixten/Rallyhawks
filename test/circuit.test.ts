@@ -24,7 +24,7 @@ beforeAll(async () => {
   const r = await initPhysics();
   world = createWorld(r);
   pg = buildPlayground({ meta: json('altai-dem'), valley: binary('altai-dem'), horizon: binary('altai-horizon'), course: json('altai-course') }, r, world);
-});
+}, 40_000); // builds the whole world
 afterAll(() => world.free());
 
 function follow(c: CircuitClock, direction = 1, end = 1) {

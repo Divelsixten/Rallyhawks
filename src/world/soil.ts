@@ -10,9 +10,12 @@ import { blend, ease, noise, sat } from './relief';
 export const CELL = .04;
 export const HALF = 8;
 /** The terrain mesh below is lowered by SINK, the body's ground by BODY_SINK, within COVER of the centreline. */
-const SINK = .45, COVER = 5;
+const SINK = .45, COVER = 5.1;
 export const BODY_SINK = .2;
 const ROW = .5; // m between the frames along the road
+/** The GPU's copy is cut into columns side by side, as no texture may be 22,000 cells long. PAD cells overlap. */
+export const COLUMN = 5500;
+const PAD = 25;
 
 /** How the ground gives way. The one place to tune its feel (metres unless noted). */
 export const EARTH = {
@@ -30,10 +33,13 @@ export const EARTH = {
   gripLoose: .88,
   drag: 1.6,
 };
+/** Lines of the cars that wear the road in, one value every LEG cells: centre of the wheel's track (m), sideways throw, digging, wheelspin. */
+const LEG = 8;
+interface Way { front: boolean; mid: Float32Array; offset: number; phase: number; push: Float32Array; digs: Float32Array; power: Float32Array }
 /** Contact patch, and how far beside and behind it earth is thrown (m). */
 const TYRE_HALF = .1, PATCH = .1, SPREAD = .24, REACH = .34;
 
-interface Frame { x: number; z: number; tx: number; tz: number; half: number; bend: number }
+interface Frame { x: number; z: number; tx: number; tz: number; half: number; bend: number; /** A fork that runs into the road: its centre and half width. */ fork?: { l: number; half: number } }
 export interface Spot { s: number; l: number }
 
 const hash = (n: number) => {
@@ -91,20 +97,63 @@ export class Soil implements SoilContact {
     this.pack = new Float32Array(count);
     this.cover = new Float32Array(count);
     this.floor = new Float32Array(count);
+    this.joinForks(course.forks);
     this.lay();
     this.wearIn();
 
-    this.texture = new THREE.DataTexture(new Uint16Array(4 * count), this.nl, this.ns, THREE.RGBAFormat, THREE.HalfFloatType);
+    const columns = Math.ceil(this.ns / COLUMN), rows = Math.min(this.ns, COLUMN) + 2 * PAD;
+    this.texture = new THREE.DataTexture(new Uint16Array(4 * columns * this.nl * rows), columns * this.nl, rows, THREE.RGBAFormat, THREE.HalfFloatType);
     this.texture.magFilter = this.texture.minFilter = THREE.LinearFilter;
     this.texture.colorSpace = THREE.NoColorSpace;
+  }
+
+  /** Once everything lies in its place: hand the whole map to the GPU. */
+  seal(): void {
+    const { image } = this.texture, out = image.data as unknown as Uint16Array;
+    for (const [c, j0, j1] of this.columns(0, this.ns)) this.encode(out, 0, j0, this.nl, j1 - j0, image.width, c * this.nl, PAD + j0 - c * COLUMN);
     this.dirty.makeEmpty();
-    this.encode(this.texture.image.data as unknown as Uint16Array, 0, 0, this.nl, this.ns, this.nl);
     this.texture.needsUpdate = true;
+    this.texture.onUpdate = () => { image.data = null; }; // later changes go through `upload`
+  }
+
+  /** Columns of the texture that hold rows j0 to j1, each with its share of them. */
+  private columns(j0: number, j1: number): [number, number, number][] {
+    const list: [number, number, number][] = [];
+    for (let c = 0; c * COLUMN < this.ns; c++) {
+      const a = Math.max(j0, c * COLUMN - PAD, 0), b = Math.min(j1, (c + 1) * COLUMN + PAD, this.ns);
+      if (a < b) list.push([c, a, b]);
+    }
+    return list;
+  }
+
+  /** Road coordinates to the texture's. Neighbouring points that must stay together name their column. */
+  texel(s: number, l: number, c = Math.min(Math.floor(s / CELL / COLUMN), Math.ceil(this.ns / COLUMN) - 1)): [number, number] {
+    const { width, height } = this.texture.image;
+    return [(c * this.nl + (l + HALF) / CELL) / width, (PAD + s / CELL - c * COLUMN) / height];
+  }
+
+  private joinForks(forks: Course['forks']): void {
+    for (const path of forks) for (let i = 0; i + 1 < path.length; i++) for (let t = 0; t < 1; t += .07) {
+      const a = path[i], b = path[i + 1], at = this.locate(blend(a.x, b.x, t), blend(a.z, b.z, t), 5);
+      if (at) this.frames[Math.min(this.frames.length - 1, Math.max(0, Math.round(at.s / ROW)))].fork = { l: at.l, half: a.half };
+    }
+  }
+
+  /** Metres outside the driven width (negative inside), forks included. */
+  edge(s: number, l: number): number {
+    const u = Math.min(Math.max(s / ROW, 0), this.frames.length - 1.001), i = Math.floor(u), t = u - i, a = this.frames[i], b = this.frames[i + 1];
+    const out = Math.abs(l) - blend(a.half, b.half, t), f = a.fork ?? b.fork, g = b.fork ?? f;
+    return f && g ? Math.min(out, Math.abs(l - blend(f.l, g.l, t)) - f.half) : out;
   }
 
   /** How far the terrain mesh makes room for the soil at this point of the lap. */
   static sink(s: number, dist: number, [from, to]: [number, number]): number {
     return s > from + 4 && s < to - 4 && dist < COVER ? SINK : 0;
+  }
+
+  /** How deep a point lies inside the map (m, at most 8), for cutting the terrain away beneath it. */
+  static inside(s: number, dist: number, [from, to]: [number, number]): number {
+    return sat(Math.min(HALF - dist, s - from, to - s) / HALF) * HALF;
   }
 
   /** 1 inside the map, easing to 0 towards its rim, where it must meet the plain ground. */
@@ -135,10 +184,14 @@ export class Soil implements SoilContact {
   locate(x: number, z: number, margin = 0): Spot | null {
     if ((x - this.middle.x) ** 2 + (z - this.middle.y) ** 2 > (this.radius + margin) ** 2) return null;
     let best = Infinity, k = 0;
-    for (let i = 0; i < this.frames.length; i++) {
-      const f = this.frames[i], d = (x - f.x) ** 2 + (z - f.z) ** 2;
-      if (d < best) { best = d; k = i; }
-    }
+    const search = (from: number, to: number, step: number) => {
+      for (let i = Math.max(0, from); i < Math.min(this.frames.length, to); i += step) {
+        const f = this.frames[i], d = (x - f.x) ** 2 + (z - f.z) ** 2;
+        if (d < best) { best = d; k = i; }
+      }
+    };
+    search(0, Infinity, 12);
+    search(k - 12, k + 13, 1);
     let s = k * ROW, l = 0;
     for (let turn = 0; turn < 2; turn++) {
       const f = this.frame(s, this.f), dx = x - f.x, dz = z - f.z;
@@ -224,9 +277,8 @@ export class Soil implements SoilContact {
   /**
    * Press one contact patch into the soil. `roll` settles it, `dig` (m) moves earth: out to the side the
    * tyre slides towards (`push` -1..1, + = the tyre's right) and backwards under wheelspin (`spin` 0..1).
-   * `quick` leaves steep edges to the next stamp.
    */
-  private stamp(s: number, l: number, hs: number, hl: number, roll: number, dig: number, push: number, spin: number, odo: number, quick = false): void {
+  private stamp(s: number, l: number, hs: number, hl: number, roll: number, dig: number, push: number, spin: number, odo: number): void {
     const { nl, ns, h, fresh, pack, cover, floor } = this;
     const wide = SPREAD * Math.abs(hs) + REACH * Math.abs(hl), far = SPREAD * Math.abs(hl) + REACH * Math.abs(hs);
     const i0 = Math.max(1, Math.floor((l + HALF - wide) / CELL)), i1 = Math.min(nl - 2, Math.ceil((l + HALF + wide) / CELL));
@@ -268,7 +320,7 @@ export class Soil implements SoilContact {
         pack[k] *= 1 - Math.min(.6, add * 60);
         cover[k] *= 1 - Math.min(.7, add * 28);
       }
-      if (!quick) this.settle(i0, i1, j0, j1);
+      this.settle(i0, i1, j0, j1);
     }
     this.dirty.expandByPoint(this.corner.set(i0, j0)).expandByPoint(this.corner.set(i1 + 1, j1 + 1));
   }
@@ -299,67 +351,149 @@ export class Soil implements SoilContact {
 
   // ---------------------------------------------------------------- before the first start
 
+  /** A slow field over the map, evaluated on every fourth cell. Returns one row at a time, in order. */
+  private slowly(f: (s: number, l: number) => number): (j: number) => Float32Array {
+    const STEP = 4, { nl } = this, n = Math.ceil(nl / STEP) + 1, row = new Float32Array(nl);
+    let low = new Float32Array(n), high = new Float32Array(n), at = NaN;
+    const fill = (out: Float32Array, q: number) => { for (let i = 0; i < n; i++) out[i] = f((q * STEP + .5) * CELL, (i * STEP + .5) * CELL - HALF); };
+    return (j) => {
+      const q = Math.floor(j / STEP), t = j / STEP - q;
+      if (q !== at) {
+        if (q === at + 1) [low, high] = [high, low];
+        else fill(low, q);
+        fill(high, q + 1);
+        at = q;
+      }
+      for (let i = 0; i < nl; i++) {
+        const k = i >> 2, u = (i & 3) / STEP;
+        row[i] = (low[k] * (1 - u) + low[k + 1] * u) * (1 - t) + (high[k] * (1 - u) + high[k + 1] * u) * t;
+      }
+      return row;
+    };
+  }
+
   /** The untouched forest road: hummocks, a grown middle strip, soft verges, a few old potholes. */
   private lay(): void {
-    const { ns, nl } = this;
+    const { ns, nl } = this, from = this.range[0];
+    const bigs = this.slowly((s, l) => noise((s + from) / 2.3, l / 1.7 + 50) - .5), mids = this.slowly((s, l) => noise((s + from) / .62, l / .55 + 90) - .5);
+    const holes = this.slowly((s, l) => sat(noise((s + from) / 1.5 + 7, l / 1.1 + 11) * 5.2 - 4.25)), edges = this.slowly((s, l) => this.edge(s, l));
+    const across = Float32Array.from({ length: nl }, (_, i) => this.weight(this.length / 2, (i + .5) * CELL - HALF));
     for (let j = 0; j < ns; j++) {
-      const s = (j + .5) * CELL, f = this.frame(s, this.f), S = s + this.range[0];
+      const s = (j + .5) * CELL, S = s + from, along = this.weight(s, 0);
+      const big = bigs(j), mid = mids(j), hole = holes(j), edge = edges(j);
+      const wander = (noise(S / 9, 3) - .5) * .8, grown = sat(noise(S / 2.7, 77) * 2.4 - .55);
       for (let i = 0; i < nl; i++) {
-        const l = (i + .5) * CELL - HALF, k = i + j * nl, w = this.weight(s, l), out = Math.abs(l) - f.half;
-        const big = noise(S / 2.3, l / 1.7 + 50) - .5, mid = noise(S / .62, l / .55 + 90) - .5, small = noise(S / .19, l / .17 + 20) - .5;
-        const verge = sat((out + .7 + big * 1.6) / 1.3), hole = sat(noise(S / 1.5 + 7, l / 1.1 + 11) * 5.2 - 4.25);
-        this.h[k] = w * (big * .075 + mid * .035 + small * .016 + verge * .05 - hole * .07 * (1 - verge) + .03 * bell(l, .5));
-        this.floor[k] = Math.min(0, -EARTH.depth * w * blend(1, .55, verge)) + Math.min(0, this.h[k]) * .3;
-        this.pack[k] = .5 + big * .3 - verge * .25;
-        const strip = bell(l - (noise(S / 9, 3) - .5) * .8, .34) * sat(noise(S / 2.7, 77) * 2.4 - .55);
-        this.cover[k] = Math.max(verge, strip * .9);
+        const l = (i + .5) * CELL - HALF, k = i + j * nl, w = along * across[i];
+        const verge = sat((edge[i] + .7 + big[i] * 1.6) / 1.3);
+        if (w > 0) {
+          const small = noise(S / .19, l / .17 + 20) - .5;
+          this.h[k] = w * (big[i] * .075 + mid[i] * .035 + small * .016 + verge * .05 - hole[i] * .07 * (1 - verge) + .03 * bell(l, .5));
+          // shallower towards the rim, where the terrain mesh comes back up
+          this.floor[k] = -EARTH.depth * w * blend(1, .55, verge) * (1 - .6 * sat((Math.abs(l) - 4.4) / 1.4)) + Math.min(0, this.h[k]) * .3;
+        }
+        this.pack[k] = .5 + big[i] * .3 - verge * .25;
+        this.cover[k] = Math.max(verge, bell(l - wander, .34) * grown * .9);
       }
     }
   }
 
   /**
-   * Yesterday's rally: cars on their own lines, braking before the bend, sliding through it and
-   * digging out of it. All tracks come from the same stamp the player's wheels use.
+   * Yesterday's rally: cars on their own lines, braking before each bend, sliding through it and
+   * digging out of it.
    */
   private wearIn(): void {
-    const drive = (car: number, ds: number, strength: number) => {
+    const legs = Math.ceil(this.ns / LEG) + 1;
+    const bends = Float32Array.from({ length: legs }, (_, q) => this.frame(q * LEG * CELL, this.f).bend), near = (q: number) => bends[Math.min(legs - 1, Math.max(0, q))];
+    const plan = (car: number): Way[] => {
       const r = (n: number) => hash(car * 97 + n) - .5;
       const own = (r(1) + r(2)) * 1.7, bold = .6 + r(3) * .7;
-      let odo = r(4), step = 0;
-      // uneven steps, or the stamps of all cars line up into a waffle
-      for (let s = .2 + (r(6) + .5) * ds; s < this.length - .2; s += step) {
-        step = ds * (.6 + .8 * hash(car * 911 + Math.floor(s * 50)));
-        const f = this.frame(s, this.f), ahead = this.frame(Math.min(this.length, s + 15), {} as Frame).bend, behind = this.frame(Math.max(0, s - 14), {} as Frame).bend;
-        const bend = f.bend, inside = Math.sign(bend), sharp = sat(Math.abs(bend) * 34 - .2);
-        const free = f.half - 1.15;
-        const mid = Math.max(-free, Math.min(free, inside * sharp * free * .72 + own * (1.15 - .35 * sharp) + (noise(s / 13, car * 3.7) - .5) * 1.1 + (noise(s / 5, car * 5.3) - .5) * .35));
-        const slide = sharp * sat(bold + r(5) * .4), tail = -inside * slide * .38;
-        const brake = sat((Math.abs(ahead) - Math.abs(bend)) * 40) * (.35 + .65 * sat(Math.sin(s * 5.6 + own) * 1.6)), power = sat((Math.abs(behind) - Math.abs(bend)) * 45);
-        odo += step;
-        const slope = -inside * slide * .3, n = Math.hypot(1, slope);
-        for (let q = 0; q < 4; q++) {
-          const front = q < 2, side = q % 2 ? .66 : -.66;
-          const dig = strength * EARTH.slide * step / (2 * PATCH) * (slide * .75 + brake * .5 + (front ? .3 : 1) * power * .6 + .035);
-          this.stamp(s, mid + side + (front ? 0 : tail) + (hash(q + car * 5) - .5) * .05, 1 / n, slope / n, strength * step / (2 * PATCH) * 1.4, dig, -inside * slide, front ? 0 : power, odo, front);
-        }
+      const [mid, tail, push, digs, power] = Array.from({ length: 5 }, () => new Float32Array(legs));
+      for (let q = 0; q < legs; q++) {
+        const s = q * LEG * CELL, bend = bends[q], ahead = near(q + 47), behind = near(q - 44);
+        const inside = Math.sign(bend), sharp = sat(Math.abs(bend) * 34 - .2), free = this.frame(s, this.f).half - 1.15;
+        const line = own * (1.15 - .35 * sharp) * Math.max(1, Math.min(free / 2.2, 1.9)) + (noise(s / 13, car * 3.7) - .5) * 1.1 + (noise(s / 5, car * 5.3) - .5) * .35;
+        const slide = sharp * sat(bold + r(5) * .4);
+        mid[q] = Math.max(-free, Math.min(free, inside * sharp * free * .72 + line));
+        tail[q] = mid[q] - inside * slide * .38;
+        push[q] = -inside * slide;
+        power[q] = sat((Math.abs(behind) - Math.abs(bend)) * 45);
+        digs[q] = slide * .75 + sat((Math.abs(ahead) - Math.abs(bend)) * 40) * (.35 + .65 * sat(Math.sin(s * 5.6 + own) * 1.6)) * .5 + .035;
       }
+      return [0, 1, 2, 3].map((w) => ({ front: w < 2, mid: w < 2 ? mid : tail, offset: (w % 2 ? .66 : -.66) + (hash(w + car * 5) - .5) * .05, phase: r(4) * 6, push, digs, power }));
     };
-    for (let car = 0; car < 28; car++) drive(car, .16, 1.15);
+    const drive = (first: number, count: number, strength: number, tread: number) => {
+      const ways = Array.from({ length: count }, (_, i) => plan(first + i)).flat(), rough = Float32Array.from({ length: 65536 }, (_, i) => hash(i * 7 + 3)), BLOCK = 125;
+      // all cars over one block of road, then the next: the block stays in the processor's cache
+      for (let j = 7; j < this.ns - 2; j += BLOCK) for (const way of ways) this.pass(way, j, Math.min(j + BLOCK, this.ns - 2), strength, tread, rough);
+    };
+    drive(0, 28, 1.15, .8);
     this.weather();
-    for (let car = 50; car < 53; car++) drive(car, .08, .9);
+    drive(50, 3, .9, .4);
+  }
+
+  /**
+   * One wheel rolls down the whole road. The same as a row of `stamp`s, but summed up per row of cells,
+   * so that the map is ready in a second or two. `tread` is the part of a contact patch between two stamps.
+   */
+  private pass({ front, mid, offset, phase, push: pushes, digs, power }: Way, from: number, to: number, strength: number, tread: number, rough: Float32Array): void {
+    const { nl, h, fresh, pack, cover, floor } = this, BACK = 6 * nl;
+    const roll = strength * .93, often = .667 / tread, thrown = new Float32Array(2 * Math.ceil(SPREAD / CELL) + 2);
+    for (let j = from; j < to; j++) {
+      const q = Math.floor(j / LEG), t = j / LEG - q, u = (mid[q] + (mid[q + 1] - mid[q]) * t + offset + HALF) / CELL - .5;
+      const push = pushes[q] + (pushes[q + 1] - pushes[q]) * t, drive = power[q] + (power[q + 1] - power[q]) * t, spin = front ? 0 : drive;
+      const work = strength * (digs[q] + (digs[q + 1] - digs[q]) * t + (front ? .3 : 1) * drive * .6), dig = work * EARTH.slide * .667, slip = sat(work * tread * 4);
+      const i0 = Math.max(1, Math.ceil(u - SPREAD / CELL)), i1 = Math.min(nl - 2, Math.floor(u + SPREAD / CELL));
+      const beat = phase + (j + .5) * CELL * 48;
+      let volume = 0, room = 0;
+      for (let i = i0; i <= i1; i++) {
+        const k = i + j * nl, across = (i - u) * CELL, side = Math.abs(across);
+        if (side < TYRE_HALF) {
+          const x = (side / TYRE_HALF) ** 2, w = 1 - x * x, lug = .5 + .5 * Math.sin(beat + push * .3 * across * 48 + side * 26);
+          const left = Math.max(0, h[k] - floor[k]), give = sat(left / EARTH.depth * 1.5);
+          const settle = roll * EARTH.roll * (1.15 - pack[k]) * (.35 + 1.3 * lug) * w * give, d = Math.min(left, settle + dig * (.5 + rough[k & 65535]) * w * give);
+          h[k] -= d;
+          volume += Math.max(0, d - settle * .7);
+          fresh[k] += (slip - fresh[k]) * Math.min(1, w * often * (slip > fresh[k] ? Math.max(slip * .8, .1) : Math.min(1, roll * tread) * .35));
+          pack[k] += ((slip > .15 ? .25 : 1) - pack[k]) * Math.min(1, w * often * Math.min(1, slip > .15 ? slip : roll * tread) * .3);
+          cover[k] *= 1 - Math.min(1, w * often * Math.min(1, roll * tread * .35 + slip * .8));
+        }
+        const ridge = 1 - Math.abs(side - .155) / .085, clump = .25 + 1.5 * rough[k & 65535];
+        const add = ridge > 0 ? ridge * .2 * (1 + .9 * push * Math.sign(across)) * clump : 0;
+        const back = side < .16 ? spin * .19 * (1 - side / .16) * clump : 0;
+        thrown[i - i0] = side < .1 ? -back : add || -back;
+        room += Math.abs(thrown[i - i0]);
+      }
+      if (volume < 1e-6 || room < 1e-6) continue;
+      const each = volume * .92 / room;
+      for (let i = i0; i <= i1; i++) {
+        const part = thrown[i - i0], k = i + j * nl - (part < 0 ? BACK : 0), add = each * Math.abs(part);
+        if (add < 1e-5 || h[k] > .2) continue;
+        h[k] += add * sat(-floor[k] / .05);
+        fresh[k] = Math.min(1, fresh[k] + add * 90);
+        pack[k] *= 1 - Math.min(.6, add * 60);
+        cover[k] *= 1 - Math.min(.7, add * 28);
+      }
+      this.settle(i0, i1, j - 1, j);
+    }
   }
 
   /** A night of dew and wind: the lugs' print fades, sharp edges soften, torn earth dries and crumbles. */
   private weather(): void {
     const { h, fresh, pack, nl, ns, floor } = this;
+    const old = new Float32Array(h.length);
     for (const reach of [1, 2, 1]) {
-      const old = h.slice(), n = reach * nl;
+      const n = reach * nl;
+      old.set(h);
       for (let k = 2 * nl + 2; k < h.length - 2 * nl - 2; k++) h[k] = .3 * old[k] + .175 * (old[k - reach] + old[k + reach] + old[k - n] + old[k + n]);
     }
-    for (let j = 0; j < ns; j++) for (let i = 0; i < nl; i++) {
-      const k = i + j * nl, w = sat(-floor[k] / .05), loose = 1 - pack[k];
-      if (w > 0) h[k] = Math.max(floor[k], h[k] + w * loose * loose * ((noise(j / 2.7, i / 2.4) - .5) * .036 + (noise(j / 7, i / 5) - .5) * .05));
-      fresh[k] *= .3 + .3 * noise(j / 40, i / 31);
+    const drying = this.slowly((s, l) => .3 + .3 * noise(s / CELL / 40, (l + HALF) / CELL / 31));
+    for (let j = 0; j < ns; j++) {
+      const dry = drying(j);
+      for (let i = 0; i < nl; i++) {
+        const k = i + j * nl, w = sat(-floor[k] / .05), loose = 1 - pack[k], much = w * loose * loose;
+        if (much > .02) h[k] = Math.max(floor[k], h[k] + much * ((noise(j / 2.7, i / 2.4) - .5) * .036 + (noise(j / 7, i / 5) - .5) * .05));
+        fresh[k] *= dry[i];
+      }
     }
   }
 
@@ -378,9 +512,10 @@ export class Soil implements SoilContact {
 
   // ---------------------------------------------------------------- to the GPU
 
-  private encode(out: Uint16Array, i0: number, j0: number, w: number, d: number, stride: number): void {
+  /** Cells i0.., j0.. (w wide, d long) into a picture `stride` wide, at x, y. */
+  private encode(out: Uint16Array, i0: number, j0: number, w: number, d: number, stride: number, x = 0, y = 0): void {
     for (let j = 0; j < d; j++) for (let i = 0; i < w; i++) {
-      const k = i0 + i + (j0 + j) * this.nl, o = 4 * (i + j * stride);
+      const k = i0 + i + (j0 + j) * this.nl, o = 4 * (x + i + (y + j) * stride);
       out[o] = toHalf(this.h[k]);
       out[o + 1] = toHalf(this.fresh[k]);
       out[o + 2] = toHalf(this.pack[k]);
@@ -393,13 +528,13 @@ export class Soil implements SoilContact {
     if (this.dirty.isEmpty()) return;
     const SIDE = 128, stage = this.stage ??= Object.assign(new THREE.DataTexture(new Uint16Array(4 * SIDE * SIDE), SIDE, SIDE, THREE.RGBAFormat, THREE.HalfFloatType), { colorSpace: THREE.NoColorSpace });
     const { min, max } = this.dirty, region = new THREE.Box2(), to = new THREE.Vector2();
-    for (let j = min.y; j < max.y; j += SIDE) for (let i = min.x; i < max.x; i += SIDE) {
-      const w = Math.min(SIDE, max.x - i), d = Math.min(SIDE, max.y - j);
+    for (const [c, j0, j1] of this.columns(min.y, max.y)) for (let j = j0; j < j1; j += SIDE) for (let i = min.x; i < max.x; i += SIDE) {
+      const w = Math.min(SIDE, max.x - i), d = Math.min(SIDE, j1 - j);
       this.encode(stage.image.data as unknown as Uint16Array, i, j, w, d, SIDE);
       stage.needsUpdate = true;
       region.min.set(0, 0);
       region.max.set(w, d);
-      renderer.copyTextureToTexture(stage, this.texture, region, to.set(i, j));
+      renderer.copyTextureToTexture(stage, this.texture, region, to.set(c * this.nl + i, PAD + j - c * COLUMN));
     }
     this.dirty.makeEmpty();
   }
