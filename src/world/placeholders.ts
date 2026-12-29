@@ -5,6 +5,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Course, PathIndex, Station } from './course';
 import { noise, sat } from './relief';
+import { spruce, spruceMaterial } from './spruce';
 import { HALF_WORLD, WATER_Y } from './terrain';
 
 type Height = (x: number, z: number) => number;
@@ -44,10 +45,11 @@ function conifer(): THREE.BufferGeometry {
   return mergeGeometries(parts);
 }
 
-/** Trees in square groves, so whole groves drop out of the view and the shadow maps. */
-export function buildForest(height: Height, roads: PathIndex[], rng: Rng, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
+/** Where `real` says so, the trees are the finished spruces. Trees in square groves, so whole groves drop out of the view and the shadow maps. */
+export function buildForest(height: Height, roads: PathIndex[], rng: Rng, rapier: typeof RAPIER, world: RAPIER.World, real: (x: number, z: number) => boolean): THREE.Group {
   const group = new THREE.Group();
   group.name = 'forest-placeholder';
+  const spruces = [0, 1, 2].map(() => ({ at: [] as THREE.Matrix4[], tint: [] as THREE.Color[] }));
   const groves = new Map<string, { at: THREE.Matrix4[]; tint: THREE.Color[] }>();
   const geometry = conifer();
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, vertexColors: true, flatShading: true });
@@ -64,12 +66,20 @@ export function buildForest(height: Height, roads: PathIndex[], rng: Rng, rapier
     o.scale.set(scale, scale * (.9 + keep * .4), scale);
     o.updateMatrix();
     const key = `${Math.floor(x / size)},${Math.floor(z / size)}`;
-    let grove = groves.get(key);
+    const finished = real(x, z);
+    let grove = finished ? spruces[i % 3] : groves.get(key);
     if (!grove) groves.set(key, (grove = { at: [], tint: [] }));
     grove.at.push(o.matrix.clone());
     grove.tint.push(new THREE.Color(tone, tone, tone * .95));
     if (gap < 40) world.createCollider(rapier.ColliderDesc.cylinder(2, .24 * scale).setTranslation(x, h + 1.8, z));
   }
+  spruces.forEach((g, i) => {
+    if (!g.at.length) return;
+    const tree = instances('spruce', spruce(31 + i * 17), spruceMaterial(), g.at, g.tint);
+    const shade = instances('spruce-shade', spruce(31 + i * 17, true), new THREE.MeshBasicNodeMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }), g.at, g.tint);
+    tree.castShadow = shade.receiveShadow = false;
+    group.add(tree, shade);
+  });
   for (const g of groves.values()) group.add(instances('grove', geometry, material, g.at, g.tint));
   return group;
 }

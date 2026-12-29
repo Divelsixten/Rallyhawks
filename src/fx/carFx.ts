@@ -11,6 +11,8 @@ import type { Pool } from './pool';
 import type { SkidMarks } from './skids';
 
 const CM = 0.01;
+/** Clods torn out of living soil (world/soil.ts), damp humus to dry crust. */
+const CLODS = ['#2b1a11', '#38241a', '#4a3021', '#63442d'];
 
 export interface CarFxPools {
   dust: Pool;
@@ -80,7 +82,7 @@ export class CarFx {
         const speed01 = ramp(kmh, S.min_kmh ?? D.min_kmh, D.full_kmh);
         const slipOnly = S.slip_only ?? 0;
         const intensity = lerp(speed01, speed01 * slip01, slipOnly) * (1 + D.slip_boost * slip01);
-        this.dustAcc[i] += S.rate * D.rate_scale * intensity * scale * dt;
+        this.dustAcc[i] += S.rate * D.rate_scale * intensity * scale * dt * (w.soilDrag > 0 ? 0.4 : 1);
         const cols = this.cols(`dust:${surface}`, S.color);
         while (this.dustAcc[i] >= 1) {
           this.dustAcc[i] -= 1;
@@ -115,11 +117,12 @@ export class CarFx {
       const fleckS = chipS ? undefined : flecks.surfaces[surface];
       const src = chipS ?? fleckS;
       let rate = 0;
-      if (chipS) rate = chipS.rate * slip01 * ramp(kmh, 8, 40);
+      const soft = w.soilDrag > 0;
+      if (chipS) rate = soft ? chipS.rate * (2.6 * slip01 + 0.25 * ramp(kmh, 25, 90)) : chipS.rate * slip01 * ramp(kmh, 8, 40);
       else if (fleckS) rate = fleckS.rate * ramp(kmh, flecks.min_kmh, flecks.full_kmh) * (1 + slip01);
       this.chipAcc[i] += rate * scale * dt;
       if (src && this.chipAcc[i] >= 1) {
-        const cols = this.cols(`chip:${surface}`, src.colors);
+        const cols = soft ? this.cols('clods', CLODS) : this.cols(`chip:${surface}`, src.colors);
         // flung back along the slide: against the contact-patch slip, plus the wheel's backward spray
         const side = -Math.sign(w.latSlipCms) * Math.min(1, Math.abs(w.latSlipCms) / 400);
         const sd = this.dir.set(R.x * side - F.x, R.y * side - F.y, R.z * side - F.z).normalize();
@@ -128,7 +131,7 @@ export class CarFx {
           const u = rng.unit(this.v2);
           const spread = this.v.set(sd.x + u.x * 0.45, sd.y + u.y * 0.45, sd.z + u.z * 0.45).normalize().multiplyScalar(rng.pick(src.speed_cms, 350, 900) * CM);
           const col = cols[rng.int(0, cols.length - 1)];
-          const size = rng.pick(src.size_cm, 7, 14) * CM;
+          const size = rng.pick(src.size_cm, 7, 14) * CM * (soft ? 0.35 + 1.1 * rng.next() ** 3 : 1);
           this.pools.chip.emit({
             x: cp.x + rng.range(-15, 15) * CM, y: cp.y + 8 * CM, z: cp.z + rng.range(-15, 15) * CM,
             // horizontal spread (three y is up), plus the upward flick
@@ -159,7 +162,7 @@ export class CarFx {
       const w = veh.wheels[i];
       const S = K.surfaces[w.surface];
       let mark = 0;
-      if (w.inContact && S && kmh > K.min_kmh) {
+      if (w.inContact && S && kmh > K.min_kmh && !w.soilDrag) { // soft soil keeps real tracks
         mark = Math.max(ramp(Math.abs(w.latSlipCms), K.lat_start_cms, K.lat_full_cms), ramp(Math.abs(w.longSlipCms), K.long_start_cms, K.long_full_cms));
         if (handbrake && i >= 2) mark = Math.max(mark, K.handbrake_mark);
         mark = Math.max(mark, S.always ?? 0);

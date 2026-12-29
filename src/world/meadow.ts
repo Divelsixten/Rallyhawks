@@ -1,6 +1,6 @@
 // The same air mass moves the instanced plants and the colour on distant slopes.
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, dot, float, uniform, length, mix, positionWorld, saturate, sin, smoothstep, texture, time, vec2, vec3 } from 'three/tsl';
+import { cameraPosition, dot, float, uniform, length, mix, positionWorld, saturate, sin, smoothstep, texture, time, vec2, vec3 } from 'three/tsl';
 import { buildCoverMap } from './relief';
 import { U } from '../look/uniforms';
 
@@ -51,9 +51,18 @@ export function poppyCover(mask: N, patch: N) {
 /** Reach of the grass layers relative to full quality: nearer in, the ground takes over earlier. */
 export const plantReach = uniform(1);
 
-/** `track`: for the rally track's ribbon, which has real ruts (aWear) in place of the painted ones. */
-export function terrainMaterial(maskTex: THREE.DataTexture, detail: THREE.DataTexture, size: number, track = false) {
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0 });
+/** Soft contact shade under the car, 0..1, on any ground. */
+export function carShade(p: V2): N {
+  const delta = p.sub(U.carPos.xz);
+  const along = dot(delta,carAxis).abs().sub(1.1).max(0);
+  const across = delta.x.mul(carAxis.y).sub(delta.y.mul(carAxis.x)).abs().sub(.37).max(0);
+  const shade = float(1).sub(smoothstep(.3,1.04,length(vec2(along.mul(.72),across))));
+  const nearGround = float(1).sub(smoothstep(.83,2.45,U.carPos.y.sub(positionWorld.y)));
+  return shade.mul(nearGround).mul(.72);
+}
+
+/** Colour of the plain ground: gravel road, shoulders, litter and the canopy seen from afar. */
+export function terrainTone(maskTex: THREE.DataTexture, detail: THREE.DataTexture, size: number) {
   const p = vec2(positionWorld.x,positionWorld.z);
   const n = maskTex.image.width;
   const m = texture(maskTex,p.div(size).mul((n-1)/n).add(.5));
@@ -78,7 +87,7 @@ export function terrainMaterial(maskTex: THREE.DataTexture, detail: THREE.DataTe
   const dust = mix(vec3(.221,.133,.073),vec3(.395,.267,.154),dirt.r.mul(.54).add(stone.r.mul(.21)).add(.12));
   const grit = stone.b.sub(.5).mul(.13).add(stone.a.sub(.5).mul(.19)).add(dirt.b.sub(.5).mul(.13));
   const chips = smoothstep(.685,.836,stone.b.add(stone.a.sub(.5).mul(.115)));
-  const wear = (track ? attribute('aWear','float').mul(.3) as unknown as N : worn).mul(dirt.g.mul(1.35).add(.52));
+  const wear = worn.mul(dirt.g.mul(1.35).add(.52));
   const gravel = dust.mul(float(1).sub(wear).add(grit).sub(chips.mul(.25)))
     .add(vec3(.084,.065,.044).mul(smoothstep(.76,.925,stone.a)));
   const shoulder = mix(vec3(.157,.093,.045),gravel,stone.g.mul(.8)).mul(float(1).sub(chips.mul(.31)));
@@ -103,12 +112,11 @@ export function terrainMaterial(maskTex: THREE.DataTexture, detail: THREE.DataTe
   const flowers = patch.mul(saturate(petals.add(haze.mul(.1))));
   const reds = mix(vec3(.27,.014,.025),vec3(.47,.03,.035),light);
   const meadow = mix(grass,reds,flowers);
-  const floor = mix(mix(meadow,shoulder,verge.mul(m.r)),gravel,lane.mul(smoothstep(.08,.5,m.r)));
-  const delta = p.sub(U.carPos.xz);
-  const along = dot(delta,carAxis).abs().sub(1.1).max(0);
-  const across = delta.x.mul(carAxis.y).sub(delta.y.mul(carAxis.x)).abs().sub(.37).max(0);
-  const shade = float(1).sub(smoothstep(.3,1.04,length(vec2(along.mul(.72),across))));
-  const nearGround = float(1).sub(smoothstep(.83,2.45,U.carPos.y.sub(positionWorld.y)));
-  mat.colorNode = floor.mul(float(1).sub(shade.mul(nearGround).mul(.72)));
+  return mix(mix(meadow,shoulder,verge.mul(m.r)),gravel,lane.mul(smoothstep(.08,.5,m.r)));
+}
+
+export function terrainMaterial(maskTex: THREE.DataTexture, detail: THREE.DataTexture, size: number) {
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0 });
+  mat.colorNode = terrainTone(maskTex,detail,size).mul(float(1).sub(carShade(vec2(positionWorld.x,positionWorld.z))));
   return mat;
 }

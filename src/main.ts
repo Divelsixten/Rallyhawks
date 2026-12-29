@@ -71,6 +71,7 @@ async function main() {
   scene.add(model.root);
   const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, CAR_ID);
   const vehicle = new Vehicle(rapier, world, tuning, playground.surfaceAt, car.wheel_pos_cm);
+  vehicle.soil = playground.soil;
   const arcade = createArcade(vehicle);
   vehicle.arcade = arcade;
   const sim = new Simulation(world, vehicle);
@@ -217,6 +218,7 @@ async function main() {
     carAxis.value.set(camState.forward.x,camState.forward.z).normalize();
     chase.update(dt, camState);
     playground.update(chase.camera);
+    playground.upload(renderer);
     for (const p of plants) p.update(chase.camera);
     look.update(dt, sim.renderPos, innerWidth, innerHeight, chase.lens);
     fx.update(dt, vehicle, sim.renderPos, sim.renderRot, look);
