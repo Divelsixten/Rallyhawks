@@ -1,224 +1,209 @@
-// Dense instanced WebGPU/TSL Kazakh Steppe wind-swept grass.
-// Locked to the baked 16-bit Kazakhstan DEM heightmap (zero floating blades, zero contour glitches),
-// with toroidal world-cell wrapping, rolling steppe gusts, car bending, and seamless straw/sage blending.
+// Kazakh steppe grass in three nested layers around the camera:
+//   near  dense clumps of curved blades and feather-grass stems with split plumes
+//   mid   sparser clumps of broader blades, one plume per stem
+//   far   wide tufts that keep the hills shaggy until the terrain's own canopy colour takes over
+// The near layer only adds density to the mid one, so nothing pops when it ends. All layers and the
+// terrain share one wind (meadow.ts), one drift map for the plumes and one palette.
 import * as THREE from 'three/webgpu';
 import {
-  attribute, cameraViewMatrix, clamp, cos, dot, float, floor, fract, length, max, mix, normalize,
-  positionLocal, sin, smoothstep, texture, uniform, vec2, vec3, vec4,
+  attribute, cameraPosition, cos, dot, float, length, max, mix, normalize, positionLocal, pow, saturate,
+  sign, sin, smoothstep, step, texture, vec2, vec3,
 } from 'three/tsl';
-import { breeze, meadowBase } from './meadow';
-import { U } from '../look/uniforms';
-import { HALF_WORLD, DEM_RES, HEIGHT_RES, WORLD_SIZE } from './playground';
+import { fogU } from '../look/fog';
+import type { PlantQuality } from '../look/quality';
+import { PLUME, canopyTone, featherCover, plantReach, strawTone } from './meadow';
+import {
+  Field, GroundIndex, TileLayer, acrossView, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean,
+  rangeFade, slopeLight, upNormal, worldCell, type Ground, type N, type V2, type V3, type V4,
+} from './vegetation';
 
-type N = THREE.Node<'float'>;
-type V2 = THREE.Node<'vec2'>;
-type V3 = THREE.Node<'vec3'>;
-type V4 = THREE.Node<'vec4'>;
+type Rng = () => number;
 
-const CELL_SIZE = 0.58; // m between clump cells (~3 clumps / m², ~15 blades / m²)
+/** One stem as a strip: pairs of points at relative heights `at`, half-width `wide` each, closed by a tip. */
+interface Stem {
+  at: number[];
+  wide: number[];
+  /** 0 = leaf, 1 = plume, per pair and for the tip. */
+  plume: number[];
+  height: number;
+  lean: number;
+  /** Distance from the clump's centre (m), and direction. */
+  out: number;
+  angle: number;
+  tone: number;
+  /** Only stands where the feather cover exceeds this (leaves: -1, always). */
+  gate: number;
+}
 
-/** Piecewise planar interpolation on the exact triangles of the physics surface. */
-export function sampleHeightTSL(heightTex: THREE.DataTexture, worldXZ: V2, minY: number, maxY: number): N {
-  const size = DEM_RES + 1;
-  const f = clamp(worldXZ.div(WORLD_SIZE).add(.5).mul(DEM_RES),0,DEM_RES-.0001);
-  const cell = floor(f);
-  const uv = cell.add(.5).div(size);
-  const local = f.sub(cell);
-  const upper = local.x.add(local.y).greaterThan(1).select(float(1),float(0));
-  const read = (at: V2) => {
-    const h = texture(heightTex,at).level(float(0)) as unknown as V4;
-    return h.r.mul(65280/65535).add(h.g.mul(255/65535));
+const leaf = (r: Rng, height: number, wide: number, knees: number[], spread: number): Stem => ({
+  at: [0, ...knees],
+  wide: [wide, ...knees.map((k) => wide * (1 - k * .55))],
+  plume: new Array(knees.length + 2).fill(0),
+  height: height * (.62 + r() * .5),
+  lean: .14 + r() * .46,
+  out: spread * Math.sqrt(r()),
+  angle: r() * Math.PI * 2,
+  tone: .8 + r() * .38,
+  gate: -1,
+});
+
+/** A thin stalk carrying a plume of `barbs` slender spindles that fan out downwind. */
+function feather(r: Rng, height: number, stalk: number, wide: number, barbs: number, spread: number): Stem[] {
+  const base = { out: spread * Math.sqrt(r()), angle: r() * Math.PI * 2, gate: r(), tone: .86 + r() * .26 };
+  const h = height * (.8 + r() * .38), lean = .06 + r() * .16;
+  const stems: Stem[] = [];
+  if (stalk > 0) stems.push({ ...base, at: [0], wide: [stalk], plume: [0, .55], height: h * .8, lean });
+  for (let b = 0; b < barbs; b++) {
+    const k = barbs > 1 ? b / (barbs - 1) - .5 : 0;
+    stems.push({
+      ...base, at: [.56 + Math.abs(k) * .1, .8 + k * .07], wide: [wide * .22, wide], plume: [.5, 1, 1],
+      height: h * (1 + k * .16), lean: lean + k * .3 + .07, tone: base.tone * (1 + k * .16),
+    });
+  }
+  return stems;
+}
+
+/** A patch of cells × cells clumps, each different; the shader turns and scales every clump once more. */
+function patchGeometry(cells: number, clump: (r: Rng) => Stem[], seed: number): THREE.BufferGeometry {
+  let state = seed;
+  const r: Rng = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
   };
-  const h10 = read(uv.add(vec2(1/size,0)));
-  const h01 = read(uv.add(vec2(0,1/size)));
-  const corner = read(uv.add(upper.div(size)));
-  const a = mix(local.x,float(1).sub(local.y),upper);
-  const b = mix(local.y,float(1).sub(local.x),upper);
-  return corner.add(h10.sub(corner).mul(a)).add(h01.sub(corner).mul(b)).mul(maxY-minY).add(minY);
-}
-
-export const steppeWindGustTSL = breeze;
-
-/** Share the contact area across plants. Fade out when the chassis leaves the ground. */
-export function plantOffset(xz: V2, y: N, gust: N, tip: N, scale: N, localY: N) {
-  const offset = xz.sub(U.carPos.xz);
-  const dist = max(length(offset), .05);
-  const contact = float(1).sub(smoothstep(.75, 1.95, U.carPos.y.sub(y)));
-  const crush = float(1).sub(smoothstep(.8,2.68,dist)).mul(contact);
-  const away = offset.div(dist).mul(crush).mul(.68).mul(tip).mul(scale);
-  const bow = gust.mul(.39).add(.22).mul(tip.mul(tip)).mul(scale).mul(float(1).sub(crush.mul(.75)));
-  return vec3(away.x.add(bow.mul(.84)), localY.mul(crush).mul(-.73).sub(bow.abs().mul(.22)), away.y.add(bow.mul(.54)));
-}
-
-export function fieldFade(distance: N, halfSpan: N, seed: N) {
-  // Stagger the transition so the plants do not reveal a moving circular rim.
-  const start = halfSpan.mul(seed.mul(.26).add(.40));
-  const end = halfSpan.mul(seed.mul(.16).add(.8));
-  return float(1).sub(smoothstep(start, end, distance));
-}
-
-function buildClumpGeometry(gridN: number): THREE.InstancedBufferGeometry {
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-  const blades = 5;
-
-  for (let b = 0; b < blades; b++) {
-    // Two tall curved pennants and a fan of three shorter blades. The clump
-    // still costs nine triangles. Only the tallest blades need a knee.
-    const angle = b * 2.4;
-    const ca = Math.cos(angle), sa = Math.sin(angle);
-    const ox = ca * (.07 + b * .027), oz = sa * (.07 + b * .027);
-    const lean = [.23,.145,.19,.28,.17][b];
-    const height = [.84,.99,.61,.55,.75][b];
-    const w = [.036,.028,.045,.051,.04][b];
-    const base = positions.length / 3;
-    const strip = (y: number, reach: number, width: number) => {
-      positions.push(ox + ca * reach - sa * width, y, oz + sa * reach + ca * width);
-      uvs.push(b / blades, Math.max(0, y / height));
+  const position: number[] = [], stem: number[] = [], look: number[] = [], index: number[] = [];
+  for (let z = 0; z < cells; z++) for (let x = 0; x < cells; x++) for (const s of clump(r)) {
+    const base = position.length / 3, n = s.at.length;
+    const point = (t: number, side: number, plume: number) => {
+      position.push(x, t, z);
+      stem.push(s.angle, s.out, s.height, side);
+      look.push(plume, s.tone, s.lean, s.gate);
     };
-    strip(-.072, 0, -w);
-    strip(-.072, 0, w);
-    if (b < 2) {
-      strip(height * .59, lean * .24, -w * .59);
-      strip(height * .59, lean * .24, w * .59);
-      indices.push(base,base+1,base+2, base+1,base+3,base+2, base+2,base+3,base+4);
-    } else {
-      indices.push(base,base+1,base+2);
+    for (let i = 0; i < n; i++) {
+      point(s.at[i], -s.wide[i], s.plume[i]);
+      point(s.at[i], s.wide[i], s.plume[i]);
+      if (i) index.push(base + 2 * i - 2, base + 2 * i - 1, base + 2 * i, base + 2 * i - 1, base + 2 * i + 1, base + 2 * i);
     }
-    strip(height, lean, 0);
+    point(1, 0, s.plume[n]);
+    index.push(base + 2 * n - 2, base + 2 * n - 1, base + 2 * n);
   }
-
-  const geo = new THREE.InstancedBufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-
-  const count = gridN * gridN;
-  const cells = new Float32Array(count * 2);
-  let k = 0;
-  for (let j = 0; j < gridN; j++) {
-    for (let i = 0; i < gridN; i++) {
-      cells[k++] = i;
-      cells[k++] = j;
-    }
-  }
-  geo.setAttribute('aCell', new THREE.InstancedBufferAttribute(cells, 2));
-  geo.instanceCount = count;
-  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), WORLD_SIZE);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); // cell x, relative height, cell z
+  geo.setAttribute('aStem', new THREE.Float32BufferAttribute(stem, 4)); // angle, distance out, height, half-width
+  geo.setAttribute('aLook', new THREE.Float32BufferAttribute(look, 4)); // plume, tone, lean, gate
+  geo.setIndex(index);
   return geo;
 }
 
-export class GrassField {
-  readonly mesh: THREE.Mesh;
-  private readonly centerU = uniform(new THREE.Vector2(0, 0));
-  private readonly spanU = uniform(1);
-  private gridN: number;
+interface Range {
+  spacing: number;
+  /** Grows in between these distances from the camera (m). */
+  from: [number, number] | null;
+  /** Shrinks away between these. */
+  to: [number, number];
+  /** 0 = blades keep their own facing, 1 = always broadside to the camera. */
+  facing: number;
+  /** Distance (m) at which the blades are twice as wide, to stay above a pixel. */
+  widen: number;
+  /** Width factor: sparser plants are broader, so the cover stays closed. */
+  broad: number;
+  /** How much of the far canopy colour the leaves take. */
+  merge: number;
+}
 
-  constructor(
-    private heightTex: THREE.DataTexture,
-    private maskTex: THREE.DataTexture,
-    private minY: number,
-    private maxY: number,
-    gridN = 220,
-  ) {
-    this.gridN = gridN;
-    this.spanU.value = gridN * CELL_SIZE;
-    this.mesh = new THREE.Mesh(buildClumpGeometry(gridN), this.buildMaterial());
-    this.mesh.name = 'steppe-grass';
-    this.mesh.frustumCulled = false;
-    this.mesh.castShadow = false;
-    this.mesh.receiveShadow = true;
+function grassMaterial(g: Ground, o: Range): THREE.MeshStandardNodeMaterial {
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
+  const stem = attribute('aStem', 'vec4') as unknown as V4;
+  const look = attribute('aLook', 'vec4') as unknown as V4;
+  const local = positionLocal as unknown as V3;
+  const t = local.y as unknown as N;
+  const plume = look.x as unknown as N;
+
+  const cell = worldCell(local.xz as unknown as V2);
+  const rnd = cellRandom(cell).toVar();
+  const centre = cell.add(.5).add(rnd.xy.sub(.5).mul(.92)).mul(o.spacing).toVar() as unknown as V2;
+  const turn = stem.x.add(rnd.z.mul(Math.PI * 2));
+  const dir = vec2(cos(turn), sin(turn)).toVar() as unknown as V2;
+  const root = centre.add(dir.mul(stem.y)).toVar() as unknown as V2;
+
+  const mask = maskAt(g, centre).toVar() as unknown as V4;
+  const drift = texture(g.detail, centre.div(226)).level(float(0)).toVar() as unknown as V4;
+  const dry = saturate(mask.b.add(drift.g.sub(.5).mul(.4)).add(rnd.x.sub(.5).mul(.24))) as unknown as N;
+  const cover = featherCover(drift.r as unknown as N, mask.a as unknown as N);
+
+  const ground = groundHeight(g, root).toVar() as unknown as N;
+  const eye = vec3(root.x, ground, root.y).toVar() as unknown as V3;
+  const distance = length(centre.sub(vec2(cameraPosition.x, cameraPosition.z))).toVar() as unknown as N;
+  const seed = rnd.y as unknown as N;
+  // short ragged tufts creep onto the shoulder, full height comes a couple of metres further out
+  const edge = growth(centre, mask, 5.35, 8.4, rnd.z.sub(.5).mul(.9) as unknown as N);
+  let size = smoothstep(0, .16, edge).mul(edge.mul(.72).add(.28)).mul(rangeFade(distance, o.to[0], o.to[1], seed));
+  if (o.from) size = size.mul(float(1).sub(rangeFade(distance, o.from[0], o.from[1], seed)));
+  // never a blade across the lens
+  size = size.mul(smoothstep(.9, 2.6, distance));
+  // greener hollows grow taller, poppies stand clear of the leaves
+  const vigour = rnd.x.mul(.42).add(.78).mul(float(1.1).sub(dry.mul(.16))).mul(float(1).sub(mask.a.mul(.2)));
+  const stands = step(look.w, cover);
+  const height = stem.z.mul(size).mul(vigour).mul(stands).toVar() as unknown as N;
+
+  const gust = gustAt(centre, rnd.y.mul(2.2) as unknown as N).toVar() as unknown as N;
+  const contact = carContact(root, ground).toVar() as unknown as V3;
+  const lean = dir.mul(look.z).add(plantLean(gust, contact, plume.mul(.42).add(.9) as unknown as N)).toVar() as unknown as V2;
+
+  const view = acrossView(eye).toVar() as unknown as V2;
+  const own = vec2(dir.y.negate(), dir.x);
+  const flank = normalize(mix(own.mul(sign(dot(own, view)).add(.001)), view, o.facing));
+  const half = stem.w.mul(o.broad).mul(smoothstep(0, .3, size)).mul(stands).mul(distance.div(o.widen).add(1));
+  const spine = bent(lean, t, height, contact.y as unknown as N);
+  mat.positionNode = vec3(root.x, ground.sub(.04), root.y).add(spine).add(vec3(flank.x.mul(half), 0, flank.y.mul(half)));
+
+  mat.normalNode = upNormal;
+  const light = slopeLight(g, centre, lean.mul(t).mul(.16).add(dir.mul(.05)) as unknown as V2);
+
+  // Light only reaches down so far between the stems. Looking into the sun, tips and plumes glow.
+  const shade = smoothstep(-.05, .95, t).mul(.78).add(.22);
+  const depth = mix(shade, float(1), max(float(1).sub(edge).mul(.45), o.merge * .62));
+  const leafTone = strawTone(dry).mul(look.y).mul(rnd.z.mul(.26).add(.87)).mul(gust.mul(t).mul(.31).add(.49));
+  const body = mix(leafTone, canopyTone(dry, cover, gust).mul(1.08).mul(look.y), o.merge).mul(depth);
+  const silk = PLUME.mul(look.y).mul(gust.mul(.4).add(.46));
+  const into = pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 3).mul(max(t.sub(.25), 0));
+  const glow = vec3(.62, .46, .22).mul(into).mul(plume.mul(.6).add(.75)).add(1);
+  mat.colorNode = mix(body, silk, plume).mul(glow).mul(light).toVarying('v_grassCol');
+  return mat;
+}
+
+export class GrassField extends Field {
+  private readonly index: GroundIndex;
+
+  constructor(private readonly g: Ground, quality: PlantQuality) {
+    super();
+    this.index = new GroundIndex(g);
+    this.group.name = 'steppe-grass';
+    this.setQuality(quality);
   }
 
-  setDensity(gridN: number): void {
-    if (gridN === this.gridN) return;
-    this.gridN = gridN;
-    this.spanU.value = gridN * CELL_SIZE;
-    const old = this.mesh.geometry;
-    this.mesh.geometry = buildClumpGeometry(gridN);
-    old.dispose();
-  }
-
-  update(carPos: THREE.Vector3, camForwardXZ: THREE.Vector3): void {
-    this.centerU.value.set(carPos.x + camForwardXZ.x * 13, carPos.z + camForwardXZ.z * 13);
-  }
-
-  private buildMaterial(): THREE.MeshStandardNodeMaterial {
-    const mat = new THREE.MeshStandardNodeMaterial({
-      roughness: 0.87,
-      metalness: 0,
-      side: THREE.DoubleSide,
+  protected build(q: PlantQuality): TileLayer[] {
+    const grows = (x: number, z: number) => this.index.mask(x, z, 0) < .97;
+    const layer = (name: string, cells: number, range: Range, clump: (r: Rng) => Stem[], seed: number) => new TileLayer({
+      name, cells, spacing: range.spacing, inner: range.from?.[0] ?? 0, outer: range.to[1],
+      geometry: patchGeometry(cells, clump, seed), material: grassMaterial(this.g, range), grows, ground: this.index,
     });
-
-    const cell = attribute('aCell', 'vec2') as unknown as V2;
-    const uvAttr = attribute('uv', 'vec2') as unknown as V2;
-    const tip = uvAttr.y as unknown as N;
-    const bladeVar = uvAttr.x as unknown as N;
-
-    const span = this.spanU as unknown as N;
-    const halfSpan = span.mul(0.5);
-
-    // Hash integer world cells so camera motion cannot perturb a blade's random seed.
-    const worldCell = cell.add(floor(this.centerU.sub(halfSpan).div(CELL_SIZE)));
-    const baseXZ = worldCell.mul(CELL_SIZE) as V2;
-
-    const h1 = fract(sin(dot(worldCell, vec2(127.1, 311.7))).mul(43758.5453)) as N;
-    const h2 = fract(sin(dot(worldCell, vec2(269.5, 183.3))).mul(43758.5453)) as N;
-    const h3 = fract(sin(dot(worldCell, vec2(419.2, 371.9))).mul(43758.5453)) as N;
-
-    const jitter = vec2(h1.sub(0.5), h2.sub(0.5)).mul(CELL_SIZE * 0.88);
-    const clumpXZ = baseXZ.add(jitter) as V2;
-
-    const worldUv = clumpXZ.div(WORLD_SIZE).mul((HEIGHT_RES-1)/HEIGHT_RES).add(.5);
-    const mask = texture(this.maskTex, worldUv).level(float(0));
-    const roadMask = mask.r as unknown as N;
-    const dryness = mask.b as unknown as N;
-
-    const distFromCenter = length(clumpXZ.sub(this.centerU));
-    const ringFade = fieldFade(distFromCenter,halfSpan,h1);
-    const insideBounds = float(1).sub(smoothstep(float(HALF_WORLD - 22), float(HALF_WORLD - 5), max(clumpXZ.x.abs(), clumpXZ.y.abs())));
-    const roadClear = float(1).sub(smoothstep(0.12, 0.72, roadMask));
-    const randH = float(.62).add(h3.mul(.59)).add(float(1).sub(dryness).mul(.15));
-    const clumpScale = roadClear.mul(ringFade).mul(insideBounds).mul(randH) as N;
-
-    const rotA = h1.mul(6.2831853);
-    const cr = cos(rotA);
-    const sr = sin(rotA);
-    const loc = positionLocal as unknown as V3;
-    const widthVis = clumpScale.mul(.68).add(.32).mul(smoothstep(.012,.14,clumpScale));
-    const rotPos = vec3(
-      loc.x.mul(cr).add(loc.z.mul(sr)),
-      loc.y,
-      loc.z.mul(cr).sub(loc.x.mul(sr)),
-    ).mul(vec3(widthVis, clumpScale, widthVis));
-
-    const gust = steppeWindGustTSL(clumpXZ, h2);
-    const groundY = sampleHeightTSL(this.heightTex, clumpXZ, this.minY, this.maxY);
-    const bend = plantOffset(clumpXZ,groundY,gust,tip,clumpScale,rotPos.y);
-    mat.positionNode = vec3(clumpXZ.x,groundY,clumpXZ.y).add(rotPos).add(bend);
-
-    const tilt = gust.mul(.36).mul(tip);
-    const nWorld = normalize(vec3(tilt.mul(0.8), float(0.92), tilt.mul(0.5)));
-    mat.normalNode = cameraViewMatrix.mul(vec4(nWorld, 0)).xyz.toVarying('v_grassNormal').normalize();
-
-    // Kazakh spring steppe color ramp: sage-olive roots -> warm straw-gold sunlit tips
-    const rootCol = meadowBase(dryness).mul(.89);
-
-    const tipSage = vec3(.201,.243,.094);
-    const tipGold = vec3(.50,.348,.106);
-    const bladeTint = float(1.05).sub(bladeVar.mul(.33)).add(h3.sub(.5).mul(.22));
-    const tipCol = mix(tipSage, tipGold, dryness).mul(bladeTint);
-
-    const sheen = clamp(gust.mul(0.5).add(0.5), float(0), float(1)).mul(tip.mul(tip)).mul(.25);
-    const sunWarm = vec3(0.48, 0.36, 0.12).mul(sheen);
-    mat.colorNode = mix(rootCol, tipCol, smoothstep(0.05, 0.92, tip)).add(sunWarm).toVarying('v_grassCol');
-
-    return mat;
-  }
-
-  dispose(): void {
-    this.mesh.geometry.dispose();
-    (this.mesh.material as THREE.Material).dispose();
+    const s = q.spacing, far = q.reach;
+    plantReach.value = far;
+    const at = (a: number, b: number): [number, number] => [a * far, b * far];
+    return [
+      layer('grass-near', 14, { spacing: .27 * s, from: null, to: at(15, 36), facing: .45, widen: 30, broad: s, merge: 0 }, (r) => [
+        leaf(r, .76, .0085, [.45, .76], .1), leaf(r, .7, .008, [.55], .15), leaf(r, .64, .009, [.55], .17),
+        leaf(r, .56, .0095, [.5], .19), leaf(r, .42, .011, [], .2), leaf(r, .36, .012, [], .2),
+        ...feather(r, 1, .003, .0085, 3, .14),
+      ], 7),
+      layer('grass-mid', 16, { spacing: .46 * s, from: null, to: at(58, 112), facing: .75, widen: 28, broad: s, merge: .3 }, (r) => [
+        leaf(r, .76, .017, [], .14), leaf(r, .7, .02, [], .22), leaf(r, .62, .021, [], .26), leaf(r, .52, .022, [], .28),
+        ...feather(r, 1, .004, .013, 1, .24),
+      ], 11),
+      layer('grass-far', 14, { spacing: 1.15 * s, from: at(48, 96), to: at(180, 320), facing: 1, widen: 150, broad: s, merge: 1 }, (r) => [
+        leaf(r, .74, .15, [], .35), leaf(r, .66, .17, [], .5), leaf(r, .6, .15, [], .62), leaf(r, .7, .12, [], .66),
+        { ...leaf(r, .95, .055, [], .5), plume: [.25, .7], gate: r() },
+      ], 13),
+    ];
   }
 }

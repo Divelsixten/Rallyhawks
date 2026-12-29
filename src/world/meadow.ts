@@ -1,6 +1,6 @@
 // The same air mass moves the instanced plants and the colour on distant slopes.
 import * as THREE from 'three/webgpu';
-import { dot, float, uniform, length, mix, positionWorld, saturate, sin, smoothstep, texture, time, vec2, vec3 } from 'three/tsl';
+import { cameraPosition, dot, float, uniform, length, mix, positionWorld, saturate, sin, smoothstep, texture, time, vec2, vec3 } from 'three/tsl';
 import { buildCoverMap } from './relief';
 import { U } from '../look/uniforms';
 
@@ -20,13 +20,36 @@ export function breeze(xz: V2, phase: N): N {
 // including on devices with coarse shadow maps. Release it while airborne.
 export const carAxis = uniform(new THREE.Vector2(1,0));
 
+/** Soil and dead stems under the grass. */
 export function meadowBase(dry: N) {
-  return mix(vec3(.071,.115,.053),vec3(.35,.222,.071),dry);
+  return mix(vec3(.071,.095,.04),vec3(.25,.158,.058),dry);
 }
 
-export function petalCover(mask: N) {
-  return smoothstep(.42,.84,mask);
+/** Leaves, from sage in the hollows to straw on the crests. */
+export function strawTone(dry: N) {
+  return mix(vec3(.142,.165,.056),vec3(.40,.252,.074),dry);
 }
+
+/** Pale feather-grass plumes (Stipa), the bright strokes of the steppe. */
+export const PLUME = vec3(.49,.35,.155);
+
+/** Where feather grass stands, 0..1: broad drifts, a few stems everywhere, hardly any among the poppies. */
+export function featherCover(drift: N, poppy: N) {
+  return smoothstep(.44,.66,drift).mul(.66).add(.06).mul(float(1).sub(poppy.mul(.9)));
+}
+
+/** The closed canopy seen from far away. The far tufts and the bare terrain beyond them share it. */
+export function canopyTone(dry: N, feather: N, gust: N) {
+  return mix(strawTone(dry).mul(.74),PLUME.mul(.78),feather.mul(.42)).mul(gust.mul(.46).add(.72));
+}
+
+/** Where poppies stand, 0..1: the baked drifts, broken up by clearings (`patch` = detail.g at 61 m). */
+export function poppyCover(mask: N, patch: N) {
+  return smoothstep(.36,.9,mask).mul(smoothstep(.36,.58,patch).mul(.8).add(.08));
+}
+
+/** Reach of the grass layers relative to full quality: nearer in, the ground takes over earlier. */
+export const plantReach = uniform(1);
 
 export function terrainMaterial(maskTex: THREE.DataTexture, detail: THREE.DataTexture, size: number) {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0 });
@@ -45,7 +68,7 @@ export function terrainMaterial(maskTex: THREE.DataTexture, detail: THREE.DataTe
   const broken = stone.g.sub(.5).mul(.86).add(stone.b.sub(.5).mul(.28));
   const edge = dist.add(broken).add(dirt.g.sub(.5).mul(.78));
   const lane = float(1).sub(smoothstep(5.01,5.95,edge));
-  const verge = float(1).sub(smoothstep(5.45,7.34,edge));
+  const verge = float(1).sub(smoothstep(5.3,6.5,edge));
   const rut = (d: N, w: number) => float(1).sub(smoothstep(.03,w,d.abs()));
   const tyre = dist.sub(.76).add(broken.mul(.38));
   const worn = rut(tyre,.53).mul(.12).add(rut(tyre,.18).mul(.068))
@@ -59,21 +82,21 @@ export function terrainMaterial(maskTex: THREE.DataTexture, detail: THREE.DataTe
     .add(vec3(.084,.065,.044).mul(smoothstep(.76,.925,stone.a)));
   const shoulder = mix(vec3(.157,.093,.045),gravel,stone.g.mul(.8)).mul(float(1).sub(chips.mul(.31)));
 
-  // The corrugated understorey carries the same sweeping highlights as the individual leaves.
+  // Under the grass lies shaded litter. Where the plants thin out with distance, the ground
+  // takes over the colour of their canopy, with the same drifts and the same gusts.
   const gust = breeze(p,drift.g);
   const dry = saturate(m.b.add(drift.g.sub(.5).mul(.4)));
-  const base = meadowBase(dry);
-  const light = smoothstep(-.68,.93,gust.add(strand.r.sub(.5).mul(.76)));
-  // As individual stems taper, their wind-swept footprints still catch light.
+  const light = smoothstep(-.8,.95,gust.add(strand.r.sub(.5).mul(.7)));
+  const eye = length(p.sub(vec2(cameraPosition.x,cameraPosition.z)));
+  const far = smoothstep(10,36,eye);
   // Sample the atlas in metres with a small distortion to hide repetition.
-  const far = smoothstep(10,36,length(p.sub(U.carPos.xz)));
   const coverUV = p.sub(vec2(.31,.2).mul(gust)).add(drift.rg.mul(4.6)).div(20.36);
   const cover = texture(buildCoverMap(),coverUV);
-  const glints = cover.r.sub(.5).mul(.8).add(dirt.b.sub(.5).mul(.26));
-  const grass = base.mul(float(.85).add(strand.g.mul(.32)).add(drift.g.sub(.5).mul(.34))
-    .add(glints).add(light.mul(.3)))
-    .add(vec3(.076,.065,.022).mul(light));
-  const patch = petalCover(m.a.add(strand.g.sub(.5).mul(.32)));
+  const glints = cover.r.sub(.5).mul(.62).add(dirt.b.sub(.5).mul(.26)).add(strand.g.sub(.5).mul(.3));
+  const litter = meadowBase(dry).mul(glints.add(.62));
+  const canopy = canopyTone(dry,featherCover(drift.r,m.a),light).mul(glints.add(1));
+  const grass = mix(litter,canopy,smoothstep(26,95,eye.div(plantReach)));
+  const patch = poppyCover(m.a.add(strand.g.sub(.5).mul(.2)),texture(detail,p.div(61)).g);
   const haze = smoothstep(.22,.76,stone.g.mul(.45).add(strand.g.mul(.25)).add(drift.g.mul(.3)));
   const petals = cover.g.mul(1.18).add(dirt.b.sub(.51).mul(.61)).mul(far);
   const flowers = patch.mul(saturate(petals.add(haze.mul(.24))));

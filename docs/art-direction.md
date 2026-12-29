@@ -20,6 +20,8 @@ Visual target for Rallyhawks: **Art of Rally × It Was Dry Yesterday**, with den
 - Use instanced WebGPU grass with a TSL wind-wave shader as the primary living texture of the landscape.
 - Blend grass base color with the underlying terrain color so blades grow seamlessly out of the ground.
 - Catch warm rim/grazing sunlight on grass tips; keep wind math per-clump for performance.
+- Grass is a closed surface, not single blades: three nested layers (`src/world/grass.ts`) carry it to about 300 m, then the terrain takes over the same canopy colour (`canopyTone` in `src/world/meadow.ts`).
+- Pale feather-grass plumes (Stipa) stand in drifts and carry the light of the gusts.
 
 ## 5. Cars & UI
 - Cars use matte/semi-matte rally liveries with grounded contact shadows and subtle wear/dirt.

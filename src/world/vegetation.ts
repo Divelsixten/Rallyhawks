@@ -1,0 +1,282 @@
+// Shared by the grass and the poppies: tiled instancing, ground lookup, wind and car contact.
+//
+// A layer is one patch geometry (cells x cells plants) drawn once per tile. The CPU keeps the tiles
+// that are in view, in range and actually grow something, nearest first. The vertex shader puts each
+// plant on the ground, so a layer costs one draw call and no work for plants nobody can see.
+import * as THREE from 'three/webgpu';
+import {
+  Fn, attribute, cameraPosition, cameraViewMatrix, clamp, cos, cross, dot, float, floor, fract, length, max, mix, normalize, sin,
+  smoothstep, texture, vec2, vec3, vec4,
+} from 'three/tsl';
+import { fogU } from '../look/fog';
+import type { PlantQuality } from '../look/quality';
+import { U } from '../look/uniforms';
+import { breeze, carAxis } from './meadow';
+import { DEM_RES, HALF_WORLD, HEIGHT_RES, WORLD_SIZE } from './playground';
+
+export type N = THREE.Node<'float'>;
+export type V2 = THREE.Node<'vec2'>;
+export type V3 = THREE.Node<'vec3'>;
+export type V4 = THREE.Node<'vec4'>;
+
+/** The baked textures every ground plant reads. */
+export interface Ground {
+  heightTex: THREE.DataTexture;
+  /** r road, g signed road distance, b dryness, a poppies. */
+  maskTex: THREE.DataTexture;
+  detail: THREE.DataTexture;
+  /** Terrain normal x, z packed to 0..1. */
+  slopeTex: THREE.DataTexture;
+  minY: number;
+  maxY: number;
+}
+
+/** Direction the steppe wind blows toward (x, z). The swell in `breeze` travels the same way. */
+const WIND = vec2(0.84, 0.54);
+
+// ---------------------------------------------------------------- shader side
+
+/** Piecewise planar interpolation on the exact triangles of the physics surface. */
+export function groundHeight(g: Ground, xz: V2): N {
+  const size = DEM_RES + 1;
+  const f = clamp(xz.div(WORLD_SIZE).add(.5).mul(DEM_RES), 0, DEM_RES - .0001);
+  const cell = floor(f);
+  const uv = cell.add(.5).div(size);
+  const local = f.sub(cell);
+  const upper = local.x.add(local.y).greaterThan(1).select(float(1), float(0));
+  const read = (at: V2) => {
+    const h = texture(g.heightTex, at).level(float(0)) as unknown as V4;
+    return h.r.mul(65280 / 65535).add(h.g.mul(255 / 65535));
+  };
+  const h10 = read(uv.add(vec2(1 / size, 0)));
+  const h01 = read(uv.add(vec2(0, 1 / size)));
+  const corner = read(uv.add(upper.div(size)));
+  const a = mix(local.x, float(1).sub(local.y), upper);
+  const b = mix(local.y, float(1).sub(local.x), upper);
+  return corner.add(h10.sub(corner).mul(a)).add(h01.sub(corner).mul(b)).mul(g.maxY - g.minY).add(g.minY);
+}
+
+/** Every plant is lit as the surface it covers. The slope and the lean are painted in by `slopeLight`. */
+export const upNormal = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz as unknown as V3;
+
+/** Direct light on the slope under a plant, tipped by `lean`, relative to flat ground. */
+export function slopeLight(g: Ground, xz: V2, lean: V2): N {
+  const uv = clamp(xz.div(WORLD_SIZE).add(.5), 0, 1).mul(DEM_RES / (DEM_RES + 1)).add(.5 / (DEM_RES + 1));
+  const n = (texture(g.slopeTex, uv).level(float(0)) as unknown as V4).xy.sub(.5).mul(2);
+  const up = float(1).sub(dot(n, n)).max(.05).sqrt();
+  const lit = dot(normalize(vec3(n.x.add(lean.x), up, n.y.add(lean.y))), fogU.toSun).div(max(fogU.toSun.y, .1));
+  return clamp(lit, .35, 1.6) as N;
+}
+
+/** Three stable randoms per world cell (Hoskins' hash without sine: the same on every GPU). */
+export const cellRandom = Fn(([cell]: [V2]) => {
+  const p = fract(vec3(cell.x, cell.y, cell.x).mul(vec3(.1031, .103, .0973))).toVar();
+  p.addAssign(dot(p, p.yxz.add(33.33)));
+  return fract(p.xxy.add(p.yzz).mul(p.zyx));
+});
+
+/** 0..1: is this place far enough from the piste, and inside the playable terrain? */
+export function growth(xz: V2, mask: V4, from: number, to: number, ragged: N): N {
+  // The packed distance only means something near the road; the road mask says where that is.
+  const lateral = mask.g.sub(.5).mul(32).abs().add(ragged);
+  const beside = smoothstep(from, to, lateral);
+  const open = float(1).sub(smoothstep(0, .06, mask.r));
+  const inside = float(1).sub(smoothstep(HALF_WORLD - 16, HALF_WORLD - 3, max(xz.x.abs(), xz.y.abs())));
+  return max(beside, open).mul(inside) as N;
+}
+
+export const maskAt = (g: Ground, xz: V2): V4 =>
+  texture(g.maskTex, xz.div(WORLD_SIZE).mul((HEIGHT_RES - 1) / HEIGHT_RES).add(.5)).level(float(0)) as unknown as V4;
+
+/** 0 = lull, 1 = the crest of a gust. */
+export const gustAt = (xz: V2, phase: N): N => smoothstep(-.8, .95, breeze(xz, phase)) as N;
+
+/** Pushed aside and down under the chassis (x, z = push direction × strength, y = strength). Zero in the air. */
+export function carContact(xz: V2, y: N): V3 {
+  const d = xz.sub(U.carPos.xz);
+  const along = max(dot(d, carAxis).abs().sub(1.35), 0);
+  const across = max(d.x.mul(carAxis.y).sub(d.y.mul(carAxis.x)).abs().sub(.55), 0);
+  const press = float(1).sub(smoothstep(.12, 1.25, length(vec2(along, across))))
+    .mul(float(1).sub(smoothstep(.75, 1.95, U.carPos.y.sub(y))));
+  const away = d.div(max(length(d), .05));
+  return vec3(away.x.mul(press), press, away.y.mul(press)) as V3;
+}
+
+/**
+ * Horizontal lean of a plant's tip in plant heights: a steady set downwind, the gust, and the car.
+ * `supple` scales the wind part.
+ */
+export function plantLean(gust: N, contact: V3, supple: N | number): V2 {
+  const calm = float(1).sub(contact.y.mul(.8));
+  return WIND.mul(gust.mul(.55).add(.24).mul(supple).mul(calm)).add(contact.xz.mul(.85)) as V2;
+}
+
+/** Bend a stem point at relative height t along a parabola and lower it, so the stem keeps its length. */
+export function bent(lean: V2, t: N, height: N, contact: N): V3 {
+  const reach = lean.mul(height).mul(t.mul(t));
+  const drop = clamp(dot(lean, lean).mul(.42), 0, .55).mul(t.mul(t));
+  return vec3(reach.x, t.sub(drop).mul(height).mul(float(1).sub(contact.mul(.72))), reach.y) as V3;
+}
+
+export const rotated = (v: V2, angle: N): V2 =>
+  vec2(v.x.mul(cos(angle)).add(v.y.mul(sin(angle))), v.y.mul(cos(angle)).sub(v.x.mul(sin(angle)))) as V2;
+
+/** Horizontal axis across the view, for blades that must never disappear edge-on. */
+export const acrossView = (at: V3): V2 => normalize(cross(vec3(0, 1, 0), at.sub(cameraPosition))).xz as V2;
+
+/** Plants shrink away over a band, each at its own distance, so no ring shows. */
+export const rangeFade = (distance: N, from: number, to: number, seed: N): N =>
+  float(1).sub(smoothstep(0, (to - from) * .35, distance.sub(seed.mul((to - from) * .65).add(from)))) as N;
+
+/** The tile's first cell plus the vertex's own cell inside the patch. */
+export const worldCell = (own: V2): V2 => own.add(attribute('aTile', 'vec2') as unknown as V2) as V2;
+
+// ---------------------------------------------------------------- CPU side
+
+/** CPU copy of the ground, for choosing tiles. */
+export class GroundIndex {
+  constructor(private g: Ground) {}
+
+  height(x: number, z: number): number {
+    const d = this.g.heightTex.image.data as Uint8Array;
+    const at = (v: number) => Math.min(DEM_RES, Math.max(0, Math.round((v / WORLD_SIZE + .5) * DEM_RES)));
+    const k = 4 * (at(x) + at(z) * (DEM_RES + 1));
+    return this.g.minY + (this.g.maxY - this.g.minY) * (d[k] * 256 + d[k + 1]) / 65535;
+  }
+
+  /** Mask channel 0..1 (0 road, 2 dryness, 3 poppies). */
+  mask(x: number, z: number, channel: number): number {
+    const at = (v: number) => Math.min(HEIGHT_RES - 1, Math.max(0, Math.floor((v / WORLD_SIZE + .5) * HEIGHT_RES)));
+    return (this.g.maskTex.image.data as Uint8Array)[4 * (at(x) + at(z) * HEIGHT_RES) + channel] / 255;
+  }
+}
+
+export interface LayerOptions {
+  name: string;
+  /** Plants per tile side, and their spacing (m). */
+  cells: number;
+  spacing: number;
+  /** Draw tiles between these distances from the camera (m). */
+  inner: number;
+  outer: number;
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  /** Does anything grow at this point? A tile without a single such sample is never drawn. */
+  grows: (x: number, z: number) => boolean;
+  ground: GroundIndex;
+}
+
+export class TileLayer {
+  readonly mesh: THREE.Mesh;
+  /** Tile side (m). */
+  readonly size: number;
+  private readonly side: number;
+  private readonly first: number;
+  private readonly midY: Float32Array;
+  private readonly radius: Float32Array; // 0 = nothing grows here, -1 = not measured yet
+  private readonly tiles: THREE.InstancedBufferAttribute;
+  private readonly geometry: THREE.InstancedBufferGeometry;
+  private readonly sphere = new THREE.Sphere();
+  private readonly found: { tx: number; tz: number; d: number }[] = [];
+
+  constructor(private o: LayerOptions) {
+    const size = (this.size = o.cells * o.spacing);
+    this.first = Math.floor(-HALF_WORLD / size);
+    this.side = Math.ceil(HALF_WORLD / size) - this.first;
+    this.midY = new Float32Array(this.side ** 2);
+    this.radius = new Float32Array(this.side ** 2).fill(-1);
+
+    const reach = Math.ceil(o.outer / size) + 1;
+    this.tiles = new THREE.InstancedBufferAttribute(new Float32Array(2 * (2 * reach + 1) ** 2), 2);
+    this.tiles.setUsage(THREE.DynamicDrawUsage);
+    const geo = (this.geometry = new THREE.InstancedBufferGeometry());
+    geo.setIndex(o.geometry.index);
+    for (const [k, a] of Object.entries(o.geometry.attributes)) geo.setAttribute(k, a);
+    geo.setAttribute('aTile', this.tiles);
+    geo.instanceCount = 0;
+    this.mesh = new THREE.Mesh(geo, o.material);
+    this.mesh.name = o.name;
+    this.mesh.frustumCulled = false;
+    this.mesh.receiveShadow = true;
+  }
+
+  /** Bounds of one tile and whether anything grows on it, measured the first time it comes into range. */
+  private survey(i: number, j: number, k: number): number {
+    const { grows, ground } = this.o;
+    const n = Math.max(3, Math.ceil(this.size / 2) + 1); // the mask has 2 m texels
+    let lo = Infinity, hi = -Infinity, any = false;
+    for (let b = 0; b < n; b++) for (let a = 0; a < n; a++) {
+      const x = (this.first + i + a / (n - 1)) * this.size, z = (this.first + j + b / (n - 1)) * this.size;
+      const y = ground.height(x, z);
+      lo = Math.min(lo, y);
+      hi = Math.max(hi, y);
+      any ||= grows(x, z);
+    }
+    this.midY[k] = (lo + hi) / 2 + .5;
+    return (this.radius[k] = any ? Math.hypot(this.size * Math.SQRT1_2, (hi - lo) / 2 + 1) + .6 : 0);
+  }
+
+  /** Tiles drawn after the last update. */
+  get visible(): number {
+    return this.geometry.instanceCount;
+  }
+
+  update(eye: THREE.Vector3, frustum: THREE.Frustum): void {
+    const { inner, outer, cells } = this.o;
+    const { size, side, first, found, sphere } = this;
+    found.length = 0;
+    const lo = (v: number) => Math.max(0, Math.floor((v - outer) / size) - first);
+    const hi = (v: number) => Math.min(side - 1, Math.floor((v + outer) / size) - first);
+    for (let j = lo(eye.z); j <= hi(eye.z); j++) for (let i = lo(eye.x); i <= hi(eye.x); i++) {
+      const k = i + j * side;
+      const x = (first + i + .5) * size, z = (first + j + .5) * size;
+      const d = Math.hypot(x - eye.x, z - eye.z);
+      if (d - size > outer) continue;
+      const r = this.radius[k] < 0 ? this.survey(i, j, k) : this.radius[k];
+      if (!r || d - r > outer || d + r < inner) continue;
+      sphere.center.set(x, this.midY[k], z);
+      sphere.radius = r;
+      if (frustum.intersectsSphere(sphere)) found.push({ tx: (first + i) * cells, tz: (first + j) * cells, d });
+    }
+    found.sort((a, b) => a.d - b.d); // near plants hide the ones behind them before they are shaded
+    const to = this.tiles.array as Float32Array;
+    found.forEach((t, k) => {
+      to[2 * k] = t.tx;
+      to[2 * k + 1] = t.tz;
+    });
+    this.tiles.needsUpdate = true;
+    this.geometry.instanceCount = found.length;
+    this.mesh.visible = found.length > 0;
+  }
+
+  dispose(): void {
+    this.geometry.dispose();
+    this.o.material.dispose();
+  }
+}
+
+/** A few layers that share one lifetime; a quality change rebuilds them all. */
+export abstract class Field {
+  readonly group = new THREE.Group();
+  private layers: TileLayer[] = [];
+  private readonly frustum = new THREE.Frustum();
+  private readonly clip = new THREE.Matrix4();
+
+  protected abstract build(q: PlantQuality): TileLayer[];
+
+  setQuality(q: PlantQuality): void {
+    for (const l of this.layers) {
+      this.group.remove(l.mesh);
+      l.dispose();
+    }
+    this.layers = this.build(q);
+    this.group.add(...this.layers.map((l) => l.mesh));
+  }
+
+  /** After the camera moved. */
+  update(camera: THREE.PerspectiveCamera): void {
+    camera.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
+    for (const l of this.layers) l.update(camera.position, this.frustum);
+  }
+}

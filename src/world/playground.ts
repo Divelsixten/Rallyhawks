@@ -445,12 +445,31 @@ export interface Playground {
   group: THREE.Group;
   heightTex: THREE.DataTexture;
   maskTex: THREE.DataTexture;
+  /** Tileable noise shared by the terrain and the plants. */
+  detail: THREE.DataTexture;
+  /** Terrain normal x, z packed to 0..1, so plants can take the light of the slope they stand on. */
+  slopeTex: THREE.DataTexture;
   minY: number;
   maxY: number;
   road: Road;
   lapLengthM: number;
   surfaceAt: SurfaceQuery;
   spawn(): { position: THREE.Vector3; yawDeg: number };
+}
+
+/** The terrain's vertex normals as a texture (r = x, g = z), filtered between the vertices. */
+function bakeSlope(normal: THREE.BufferAttribute): THREE.DataTexture {
+  const n = DEM_RES + 1;
+  const data = new Uint8Array(n * n * 4);
+  for (let k = 0; k < n * n; k++) {
+    data[4 * k] = Math.round((normal.getX(k) * .5 + .5) * 255);
+    data[4 * k + 1] = Math.round((normal.getZ(k) * .5 + .5) * 255);
+    data[4 * k + 3] = 255;
+  }
+  const map = new THREE.DataTexture(data, n, n, THREE.RGBAFormat, THREE.UnsignedByteType);
+  map.magFilter = map.minFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
 }
 
 export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RAPIER.World): Playground {
@@ -469,6 +488,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     pos.setY(i, sampleBaked(baked.heightGrid, pos.getX(i), pos.getZ(i)));
   }
   geo.computeVertexNormals();
+  const slopeTex = bakeSlope(geo.getAttribute('normal') as THREE.BufferAttribute);
 
   const detail = buildDetailMap();
   const terrain = new THREE.Mesh(geo, terrainMaterial(baked.maskTex, detail, WORLD_SIZE));
@@ -521,6 +541,8 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     group,
     heightTex: baked.heightTex,
     maskTex: baked.maskTex,
+    detail,
+    slopeTex,
     minY: baked.minY,
     maxY: baked.maxY,
     road,

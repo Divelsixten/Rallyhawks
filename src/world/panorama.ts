@@ -96,7 +96,7 @@ export function buildPanorama(half: number, grid: number, edge: Sample, dem: Sam
   const frost = new THREE.Color(.42,.57,.72), ice = new THREE.Color(1.18,1.1,.9);
   const sun = new THREE.Vector3(-.36,.326,.87).normalize();
   const normal = new THREE.Vector3();
-  const sage = new THREE.Color(.081,.128,.067), straw = new THREE.Color(.358,.259,.105);
+  const sage = new THREE.Color(.132,.142,.06), straw = new THREE.Color(.385,.268,.098);
   const mist = new THREE.Color(.38,.45,.492);
   for (let k=0;k<positions.length/3;++k) {
     const x=positions[k*3],y=positions[k*3+1],z=positions[k*3+2];
