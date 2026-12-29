@@ -25,7 +25,7 @@ describe('kazakh steppe DEM circuit', () => {
     }
   });
 
-  it('builds a ~2.5 km+ DEM rally circuit that spawns on gravel and reports steppe grass off-road', async () => {
+  it('builds a DEM rally circuit that spawns on gravel and reports steppe grass off-road', async () => {
     const rapier = await initPhysics();
     const world = createWorld(rapier);
     const pg = buildPlayground(loadDem(), rapier, world);

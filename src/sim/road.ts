@@ -1,9 +1,11 @@
-// The stage road: the centreline sampled every 2 m, with progress `s` along it (handoff §6, UE
-// AStageActor). There are no checkpoints: progress is the car projected onto the centreline.
+// Road centreline in metres. Closed circuits repeat their first point at the lap distance.
+// The circuit clock uses oriented timing lines independently of the nearest-point query.
 // Positions are three metres (x, y up, z); "right" is the side to the right of the travel direction.
 import { Vector3 } from 'three';
 
 export interface RoadData {
+  /** Closed paths include a final copy of their first sample at the full lap distance. */
+  closed?: boolean;
   /** Flat [x, y, z, ...] in three metres. */
   p: number[];
   half_width: number[];
@@ -37,7 +39,10 @@ export class Road {
   readonly dz: Float64Array;
   private grid = new Map<string, number[]>();
 
+  private readonly closed: boolean;
+
   constructor(d: RoadData) {
+    this.closed = !!d.closed;
     const n = (this.n = d.s.length);
     this.x = new Float64Array(n);
     this.y = new Float64Array(n);
@@ -52,7 +57,8 @@ export class Road {
       this.z[i] = d.p[i * 3 + 2];
     }
     for (let i = 0; i < n; i++) {
-      const a = Math.max(0, i - 1), c = Math.min(n - 1, i + 1);
+      const a = this.closed && i === 0 ? n - 2 : Math.max(0, i - 1);
+      const c = this.closed && i === n - 1 ? 1 : Math.min(n - 1, i + 1);
       const ddx = this.x[c] - this.x[a], ddz = this.z[c] - this.z[a];
       const l = Math.hypot(ddx, ddz) || 1;
       this.dx[i] = ddx / l;
@@ -86,12 +92,18 @@ export class Road {
     return best < Infinity ? Math.sqrt(best) : GRID * 2;
   }
 
-  /** Nearest point on the centreline: within ±25 samples of `hint` when given (UE ProjectToRoad). */
+  /** Open stages use a hint to disambiguate hairpins. Search the whole short circuit on recovery. */
   project(p: Vector3, hint = -1): Projection {
     const dist = (i: number) => (this.x[i] - p.x) ** 2 + (this.z[i] - p.z) ** 2 + (this.y[i] - p.y) ** 2;
     let best = -1;
     let bestD = Infinity;
-    if (hint >= 0 && hint < this.n) {
+    if (this.closed) {
+      // The last sample duplicates sample zero. Include both adjacent segments below.
+      for (let i = 0; i < this.n - 1; i++) {
+        const d = dist(i);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+    } else if (hint >= 0 && hint < this.n) {
       for (let i = Math.max(0, hint - WINDOW); i <= Math.min(this.n - 1, hint + WINDOW); i++) {
         const d = dist(i);
         if (d < bestD) {
@@ -129,11 +141,11 @@ export class Road {
       const qx = this.x[a] + abx * t, qz = this.z[a] + abz * t;
       return { t, d: (p.x - qx) ** 2 + (p.z - qz) ** 2 };
     };
-    let a = Math.max(0, best - 1), b = a + 1;
+    let a = this.closed && best === 0 ? this.n - 2 : Math.max(0, best - 1), b = a + 1;
     let r = seg(a, b);
     if (best + 1 < this.n) {
       const r2 = seg(best, best + 1);
-      if (r2.d < r.d || best === 0) {
+      if (r2.d < r.d || (best === 0 && (!this.closed || r2.d === r.d))) {
         a = best;
         b = best + 1;
         r = r2;
@@ -152,7 +164,7 @@ export class Road {
       lateral,
       halfWidth: this.halfWidth[a] + (this.halfWidth[b] - this.halfWidth[a]) * t,
       height: p.y - py,
-      index: t < 0.5 ? a : b,
+      index: t < 0.5 ? a : (this.closed && b === this.n - 1 ? 0 : b),
     };
   }
 

@@ -24,6 +24,8 @@ export class Simulation {
   /** Interpolated pose for rendering. */
   readonly renderPos = new Vector3();
   readonly renderRot = new Quaternion();
+  /** Observe each completed physics step, even when multiple steps share a frame. */
+  onStep: ((dt: number) => void) | null = null;
   steps = 0;
   /** Past this many steps per frame the game slows down instead of spiralling (headless runs raise it). */
   maxSteps = MAX_STEPS_PER_FRAME;
@@ -80,6 +82,7 @@ export class Simulation {
       }
       this.acc = Math.max(0, this.acc - PHYSICS_DT); // a teleport in perStep snaps acc to 0
       this.steps++;
+      this.onStep?.(PHYSICS_DT);
     }
     this.lastStepMs = performance.now() - t0;
     const alpha = this.acc / PHYSICS_DT;

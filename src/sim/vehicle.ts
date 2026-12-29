@@ -379,7 +379,7 @@ export class Vehicle {
     this.hasPrevAccel = false;
     this.clutchKickTimer = this.clutchKickCooldown = 0;
     this.prevClutchKick = false;
-    this.compressionBoostTimer = this.prevAirTime = this.launchCooldown = 0;
+    this.airTime = this.compressionBoostTimer = this.prevAirTime = this.launchCooldown = 0;
     this.wasGrounded = true;
     this.readBody();
   }

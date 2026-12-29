@@ -1,3 +1,27 @@
+# Rallyhawks • Steppe circuit
+
+The playable loop measures 2,136.97 m in plan. The road has a nominal width of 10.8 m. The centreline includes the return segment. The terrain and jump shapes are unchanged.
+
+## Clock and recovery
+
+The local clock starts above 5 km/h in the horizontal plane. It uses the 120 Hz simulation clock. A slow client can run behind wall time. Do not use these times as an online race authority.
+
+Drive forwards through three broad timing lines in order at 25%, 50% and 75% of the route. Each line extends 100 m to either side. Finish between the posts in the forward direction. The clock interpolates the crossing within a physics step. There is no penalty for grass. If you miss a timing line, the clock continues until you complete the sequence. The best time applies to this session.
+
+R and automatic recovery return the car to the road. The clock keeps the elapsed time and the sectors already reached. A reset does not count as a crossing. Driving off the physical map at ±520 m on either axis also triggers recovery.
+
+## Tests
+
+Run `npm test` for the unit and integration tests. Run `npm run test:handling` for the Steppe driving check. The test uses the shipped DEM and Swift tuning. It launches a fresh car 55 m before each crest with a steering and speed controller. The table reports the mean speed and maximum absolute lateral offset within 12 m of the crest. Air time is the longest continuous interval with all wheels off the ground in the measured run. The first full lap begins from rest. The second has a flying start. The controller is for repeatable comparisons only. The results do not predict human lap times.
+
+The application entry point is src/main.ts. Circuit logic lives in src/game/circuit.ts. The driving check lives in tools/check/steppe.ts.
+
+---
+
+# Historical reference
+
+The remainder of this file describes an earlier game. Menus, career, stages and the old browser checks do not describe the active build.
+
 # Technical reference
 
 This page gives the technical details of the web game: the controls, the URL options,

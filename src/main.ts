@@ -22,6 +22,7 @@ import type { FxJson } from './fx/config';
 import { CarEvents, mainSurface } from './game/carEvents';
 import { events as fxEvents } from './game/events';
 import { createRenderer, dofOptions, gpuName, lookOverrides, type DofJson } from './boot';
+import { attachCircuit } from './game/circuit';
 import { buildPlayground, type DemMeta, type SteppeDem } from './world/playground';
 import { GrassField } from './world/grass';
 import { PoppyField } from './world/poppies';
@@ -83,34 +84,12 @@ async function main() {
   fxEvents.on('landing', (e) => chase.triggerLanding(e.strength));
   fxEvents.on('impact', (e) => chase.triggerImpact(Math.min(e.speed / 60, 1.5)));
 
-  // Lenient recovery: R puts you cleanly back onto the nearest point on the steppe rally loop
-  let roadHint = 0;
-  const recoverToRoad = () => {
-    const proj = playground.road.project(vehicle.position, roadHint);
-    roadHint = proj.index;
-    const i = proj.index;
-    const yawDeg = (Math.atan2(playground.road.dz[i], playground.road.dx[i]) * 180) / Math.PI;
-    vehicle.teleport(new THREE.Vector3(playground.road.x[i], playground.road.y[i] + 0.55, playground.road.z[i]), yawDeg);
-    sim.snap();
+  let lastAirPeak = 0;
+  let airHoldTimer = 0;
+  const { clock, recover } = attachCircuit(sim, arcade, playground, () => {
     chase.snap();
-  };
-  arcade.findReset = () => {
-    const proj = playground.road.project(vehicle.position, roadHint);
-    const i = proj.index;
-    return {
-      position: new THREE.Vector3(playground.road.x[i], playground.road.y[i] + 0.55, playground.road.z[i]),
-      yawDeg: (Math.atan2(playground.road.dz[i], playground.road.dx[i]) * 180) / Math.PI,
-    };
-  };
-
-  const spawn = () => {
-    const p = playground.spawn();
-    vehicle.teleport(p.position, p.yawDeg);
-    sim.snap();
-    chase.snap();
-    roadHint = 0;
-  };
-  spawn();
+    lastAirPeak = airHoldTimer = 0;
+  });
 
   const gpu = gpuName(renderer);
   const pixels = innerWidth * innerHeight * renderer.getPixelRatio() ** 2;
@@ -186,15 +165,6 @@ async function main() {
     setTimeout(() => boot.remove(), 500);
   }
 
-  // Circuit lap timing & jump air-time display
-  let lap = 1;
-  let lapTime = 0;
-  let lapStarted = false;
-  let passedHalf = false;
-  let bestLap: number | null = null;
-  let lastAirPeak = 0;
-  let airHoldTimer = 0;
-
   let last = performance.now();
   const tick = (now: number) => {
     const dt = Math.min((now - last) / 1000, 0.05);
@@ -202,7 +172,7 @@ async function main() {
 
     const { input, actions } = controls.poll();
     if (actions.has('camera')) chase.cycle();
-    if (actions.has('recover')) recoverToRoad();
+    if (actions.has('recover')) recover();
     if (actions.has('assist')) vehicle.setTractionAssist(!vehicle.tractionAssist);
     if (vehicle.transmission === 'manual') {
       if (actions.has('shiftUp')) vehicle.shiftUp();
@@ -213,20 +183,6 @@ async function main() {
       carEvents.step(vehicle, stepDt);
       return inp;
     });
-
-    // Lap clock starts on first movement and completes on crossing Start/Finish after passing halfway
-    if (!lapStarted && vehicle.speedKmh > 5) lapStarted = true;
-    if (lapStarted) lapTime += dt;
-    const proj = playground.road.project(vehicle.position, roadHint);
-    roadHint = proj.index;
-    const frac = proj.s / playground.lapLengthM;
-    if (frac > 0.35 && frac < 0.65) passedHalf = true;
-    if (passedHalf && frac < 0.12 && lapTime > 12) {
-      if (bestLap === null || lapTime < bestLap) bestLap = lapTime;
-      lap++;
-      lapTime = 0;
-      passedHalf = false;
-    }
 
     // Track live air-time and briefly hold peak jump time on touchdown
     if (vehicle.airTime >= 0.25) {
@@ -274,9 +230,9 @@ async function main() {
       if (next) look.setQuality(next.tier, next.scale);
     }
 
-    pgHud.update(vehicle.speedKmh, vehicle.gear, camState.surface, lap, lapTime, bestLap, airDisplay);
+    pgHud.update(vehicle.speedKmh, vehicle.gear, camState.surface, clock.lap, clock.elapsed, clock.best, airDisplay);
     if (showDebug) {
-      debugHud.extra = `${CAR_ID} · ${look.qualityName} · ${chase.presetName} · lap ${lap} · sim ${sim.lastStepMs.toFixed(1)} ms · draw ${renderMs.toFixed(1)} ms · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`;
+      debugHud.extra = `${CAR_ID} · ${look.qualityName} · ${chase.presetName} · lap ${clock.lap} · sim ${sim.lastStepMs.toFixed(1)} ms · draw ${renderMs.toFixed(1)} ms · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`;
       debugHud.frame(now, innerWidth, innerHeight);
     }
     requestAnimationFrame(tick);

@@ -1,8 +1,8 @@
 // Minimal Swiss-editorial HUD for the Kazakh Steppe Rally Circuit (lap timer, air-time pill, telemetry).
-function fmtTime(s: number): string {
-  const m = Math.floor(s / 60);
-  const sec = s - m * 60;
-  return `${m}:${sec < 10 ? '0' : ''}${sec.toFixed(1)}`;
+export function fmtTime(s: number): string {
+  const tenths = Math.round(s * 10);
+  const seconds = Math.floor(tenths / 10) % 60;
+  return `${Math.floor(tenths / 600)}:${String(seconds).padStart(2, '0')}.${tenths % 10}`;
 }
 
 export class PlaygroundHud {

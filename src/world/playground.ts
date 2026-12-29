@@ -1,7 +1,7 @@
 // Kazakh Steppe Rally Circuit (Assy Plateau / Trans-Ili Alatau real DEM).
 // Features:
 //  - Real SE Kazakhstan DEM valley heightmap + distant snow-capped Tian Shan mountain panorama
-//  - Flowing ~2.7 km wide gravel rally loop (10.8 m wide for multiplayer) with 4 sculpted jump crests (yumps)
+//  - Flowing ~2.14 km wide gravel rally loop (10.8 m wide for multiplayer) with 4 sculpted jump crests (yumps)
 //  - Exact 16-bit RG heightmap DataTexture (NearestFilter) + RGBA8 road/biome/poppy mask for GPU grass & poppies
 //  - Steppe sandstone outcrops, subtle rally corner markers, start/finish gate — zero houses, zero pine forests
 import * as THREE from 'three/webgpu';
@@ -87,7 +87,7 @@ export function poppyPatchAt(x: number, z: number): number {
 }
 
 /**
- * Flowing ~2.7 km closed Kazakh Steppe rally loop with sweeping fast corners, S-bends,
+ * Flowing ~2.14 km closed Kazakh Steppe rally loop with sweeping fast corners, S-bends,
  * a wide hairpin, and 4 pronounced Group-B jump crests ("yumps").
  */
 function buildSteppeCircuit(dem: SteppeDem, count = 320): RoadSample[] {
@@ -543,9 +543,15 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     sList.push(s.s);
     surfIdx.push(0);
   }
-  const road = new Road({ p: pFlat, half_width: halfWidths, s: sList, surface: surfIdx, surfaces: ['gravel'] });
   const last = loop[loop.length - 1];
   const lapLengthM = last.s + Math.hypot(loop[0].x - last.x, loop[0].z - last.z);
+
+  // Repeat the start at the full distance so interpolation covers the final segment too.
+  pFlat.push(pFlat[0], pFlat[1], pFlat[2]);
+  halfWidths.push(ROAD_HALF_WIDTH);
+  sList.push(lapLengthM);
+  surfIdx.push(0);
+  const road = new Road({ p: pFlat, half_width: halfWidths, s: sList, surface: surfIdx, surfaces: ['gravel'], closed: true });
 
   const surfaceAt: SurfaceQuery = (_c, _f, point): Surface =>
     sampleBaked(baked.roadGrid, point.x, point.z) < ROAD_HALF_WIDTH + 0.6 ? 'gravel' : 'grass';
