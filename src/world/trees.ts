@@ -1,0 +1,205 @@
+// The trees of the Altai foothills: Siberian spruce, larch, birch and dead snags. Each is modelled three times
+// (close, middle, shadow) from the same seed, and drawn once more as a small picture for the distance.
+import * as THREE from 'three/webgpu';
+import { TILE, foliageAtlas, tileUV, type Picture } from './foliage';
+import { mulberry32, noise } from './relief';
+
+/** 0 = close, 1 = middle, 2 = only the shadow. */
+export type Detail = 0 | 1 | 2;
+export const SPRUCE = 0, LARCH = 1, BIRCH = 2, SNAG = 3;
+
+export interface TreeKind {
+  kind: number;
+  seed: number;
+  /** Height, trunk radius, height of the lowest bough and longest bough (m). */
+  tall: number;
+  trunk: number;
+  foot: number;
+  reach: number;
+  /** Boughs per whorl, distance between whorls at the foot (m). */
+  per: number;
+  gap: number;
+  /** Shape of the crown: 1 = straight cone, less = fuller. */
+  taper: number;
+}
+
+/** Variants, in the order of the picture strip. */
+export const TREES: TreeKind[] = [
+  { kind: SPRUCE, seed: 31, tall: 14, trunk: .23, foot: 1.5, reach: 2.7, per: 5, gap: .5, taper: .8 },
+  { kind: SPRUCE, seed: 48, tall: 15.5, trunk: .25, foot: 2.6, reach: 2.3, per: 5, gap: .56, taper: .55 },
+  { kind: SPRUCE, seed: 65, tall: 5, trunk: .075, foot: .25, reach: 1.45, per: 5, gap: .3, taper: .95 },
+  { kind: LARCH, seed: 82, tall: 15, trunk: .24, foot: 3.4, reach: 2.6, per: 6, gap: .44, taper: .6 },
+  { kind: LARCH, seed: 91, tall: 12.5, trunk: .2, foot: 2.4, reach: 2.7, per: 6, gap: .44, taper: .75 },
+  { kind: BIRCH, seed: 17, tall: 11, trunk: .13, foot: 2.8, reach: 2.6, per: 2, gap: .3, taper: .35 },
+  { kind: BIRCH, seed: 29, tall: 9, trunk: .1, foot: 2.1, reach: 2.2, per: 2, gap: .3, taper: .4 },
+  { kind: SNAG, seed: 77, tall: 8, trunk: .2, foot: 1, reach: 1.3, per: 2, gap: .45, taper: .5 },
+];
+
+type V = [number, number, number];
+
+/**
+ * position, normal: soft, as if the crown were a solid body. uv: foliage atlas.
+ * aPart: x 1 = wood, y light from the shaded inside to the tips, z how far the wind moves it (m at full gust / .1), w phase.
+ */
+export function treeGeometry(o: TreeKind, detail: Detail): THREE.BufferGeometry {
+  const r = mulberry32(o.seed), p: number[] = [], n: number[] = [], uv: number[] = [], part: number[] = [], index: number[] = [];
+  const crook = (r() - .5) * .5, veer = r() * 6.283;
+  const axis = (y: number): [number, number] => {
+    const t = Math.max(0, y) / o.tall, bow = crook * Math.sin(t * Math.PI) + (o.kind === BIRCH ? t * t * .7 : 0);
+    return [Math.cos(veer) * bow, Math.sin(veer) * bow];
+  };
+  const vertex = (q: V, normal: V, tu: [number, number], wood: number, light: number, flex: number, phase: number) => {
+    const l = Math.hypot(...normal) || 1;
+    p.push(...q);
+    n.push(normal[0] / l, normal[1] / l, normal[2] / l);
+    uv.push(...tu);
+    part.push(wood, light, flex, phase);
+    return p.length / 3 - 1;
+  };
+  const quad = (a: number, b: number, c: number, d: number) => index.push(a, b, c, b, d, c);
+
+  // trunk, flaring into the roots
+  const sides = [9, 5, 3][detail], top = o.kind === SNAG ? o.tall * .97 : o.tall;
+  const levels = detail === 0 ? [-.4, 0, .15, .4, .9, 1.8, 3, 4.5, 6, 8, 10, 12] : detail === 1 ? [-.4, .3, 1.8, 6] : [-.4, 5];
+  const rings = [...levels.filter((y) => y < top - .8), top];
+  const radius = (y: number) => o.trunk * ((1 - Math.max(0, y) / o.tall) ** .8 + .05 + (o.kind === SNAG ? .3 : 0) + .6 * Math.exp(-Math.max(0, y) * 3.4));
+  rings.forEach((y, j) => {
+    const [cx, cz] = axis(y);
+    for (let i = 0; i <= sides; i++) {
+      const a = i / sides * 6.2832, root = 1 + Math.exp(-Math.max(y, 0) * 4) * .4 * Math.sin(a * 4 + o.seed) + (noise(i % sides + o.seed, y * 2) - .5) * .16;
+      const k = vertex([cx + Math.cos(a) * radius(y) * root, y, cz + Math.sin(a) * radius(y) * root], [Math.cos(a), 0, Math.sin(a)], [i / sides, y], 1, .5, 0, 0);
+      if (i && j) quad(k - sides - 2, k - 1, k - sides - 1, k);
+    }
+  });
+
+  /** A bare branch: two crossed slivers. */
+  const stick = (from: V, to: V, w: number, flex: number, phase: number) => {
+    const dx = to[0] - from[0], dz = to[2] - from[2], l = Math.hypot(dx, dz) || 1;
+    for (const [sx, sy, sz] of detail ? [[-dz / l * w, w * .5, dx / l * w]] : [[-dz / l * w, 0, dx / l * w], [0, w, 0]]) {
+      const a = vertex([from[0] - sx, from[1] - sy, from[2] - sz], [dx, l, dz], [0, 0], 1, .35, 0, phase);
+      vertex([from[0] + sx, from[1] + sy, from[2] + sz], [dx, l, dz], [0, 0], 1, .35, 0, phase);
+      vertex(to, [dx, l, dz], [0, 0], 1, .5, flex, phase);
+      index.push(a, a + 1, a + 2);
+    }
+  };
+
+  const bough = (y: number, yaw: number, length: number, t: number) => {
+    const c = Math.cos(yaw), s = Math.sin(yaw), [ox, oz] = axis(y), phase = r(), k0 = r(), k1 = r(), k2 = r();
+    const soft = (q: V): V => [q[0] - ox, (.55 + .35 * t) * length + (q[1] - y) * .4, q[2] - oz];
+    if (o.kind === SNAG) {
+      stick([ox, y, oz], [ox + c * length, y + length * (k0 * .5 - .3), oz + s * length], .022, .2, phase);
+      return;
+    }
+    if (o.kind === BIRCH) {
+      // up and out, then weeping sprays along the outer part
+      const rise = length * (.9 - t * .2), end: V = [ox + c * length, y + rise, oz + s * length];
+      stick([ox, y, oz], end, .035 * (1 - t * .6), .5, phase);
+      const count = [9, 4, 1][detail], size = [.95, 1.5, 2.7][detail] * (.75 + k0 * .5);
+      for (let i = 0; i < count; i++) {
+        const f = detail === 2 ? .75 : .3 + .75 * i / (count - 1), turn = yaw + i * 1.9 + k1 * 3, u = Math.cos(turn) * size / 2, w = Math.sin(turn) * size / 2;
+        const x = ox + c * length * f + Math.sin(i * 2.4 + k2 * 6) * .3, h = y + rise * f + (.3 + .25 * Math.sin(i * 5.1 + k1 * 9)) * size, z = oz + s * length * f + Math.cos(i * 2.4 + k2 * 6) * .3;
+        const q: V[] = [[x - u, h, z - w], [x + u, h, z + w], [x - u * .9, h - size, z - w * .9], [x + u * .9, h - size, z + w * .9]];
+        const v = q.map((e, j) => vertex(e, [e[0] - ox, .6 * length + (j < 2 ? .5 : -.2), e[2] - oz], tileUV(TILE.birch, .03 + .94 * (j & 1), .01 + .96 * (j >> 1)), 0, (.35 + .6 * f) * (j < 2 ? 1 : .8), j < 2 ? .5 : 1.3, phase + i * .37));
+        quad(v[0], v[2], v[1], v[3]);
+      }
+      return;
+    }
+    const larch = o.kind === LARCH, steps = [3, 1, 1][detail], start = larch ? .1 + t * .5 : -.42 + t * .95, curl = larch ? .3 : .7;
+    const wide = length * (larch ? .27 : .4) * (larch ? [.85, .85, 1.7] : [1, 1.25, 1.7])[detail], roll = (k0 - .5) * (larch ? 1.7 : .7), sag = larch ? .12 : .38;
+    let x = 0, h = y, last: number[] = [], hung: number[] = [];
+    const skirt = length * (.3 + k1 * .16) * [1, 1.25, 1.5][detail];
+    for (let i = 0; i <= steps; i++) {
+      const f = i / steps, light = .1 + .9 * f ** 1.2, flex = f * f * Math.min(1.4, length * .55);
+      const mid: V = [ox + c * x, h, oz + s * x];
+      const edge = (q: number): V => { const e = wide * Math.cos(roll * q); return [mid[0] - s * e * q, mid[1] - wide * sag + wide * Math.sin(roll) * q, mid[2] + c * e * q]; };
+      const row = [-1, 0, 1].map((q) => { const e = q ? edge(q) : mid; return vertex(e, soft(e), tileUV(larch ? TILE.larch : TILE.spruce, .012 + .975 * f, .5 + q * .485), 0, Math.min(1, light + Math.abs(q) * .12), flex + Math.abs(q) * .12 * length, phase); });
+      if (i) { quad(last[0], row[0], last[1], row[1]); quad(last[1], row[1], last[2], row[2]); }
+      last = row;
+      if (!larch) {
+        const low: V = [mid[0], mid[1] - skirt * (1 - .45 * f), mid[2]];
+        const pair = [mid, low].map((e, q) => vertex(e, soft(e), tileUV(TILE.curtain, .02 + .96 * f, .005 + q * .97), 0, light * (q ? .75 : .6), flex * (1 + q * .7) + q * .25, phase + q * .13));
+        if (i) quad(hung[0], pair[0], hung[1], pair[1]);
+        hung = pair;
+      }
+      const pitch = start + curl * f * f;
+      x += Math.cos(pitch) * length / steps;
+      h += Math.sin(pitch) * length / steps;
+    }
+  };
+
+  // Every bough takes the same randoms at every detail, so the three trees match.
+  if (detail < 2 && o.foot > 1) for (let y = .8; y < o.foot + 1; y += detail ? .7 : .3) {
+    const a = r() * 6.283, l = .35 + r() * .8, [x, z] = axis(y);
+    stick([x, y, z], [x + Math.cos(a) * l, y - l * .25, z + Math.sin(a) * l], .014, .15, r());
+  }
+  const shape = mulberry32(o.seed + 7), skip = [1, o.kind === LARCH ? 1 : 2, 3][detail];
+  let turn = shape() * 6, whorl = 0;
+  for (let y = o.foot; y < o.tall - .3; whorl++) {
+    const t = (y - o.foot) / (o.tall - o.foot), here = whorl % skip === 0;
+    turn += .55;
+    for (let i = 0; i < o.per; i++) {
+      const at = y + (shape() - .5) * o.gap * .5, yaw = turn + i / o.per * 6.283 + (shape() - .5) * .5, broken = shape() < (o.kind === SPRUCE ? .06 : .14);
+      const under = Math.min(1, .62 + (y - o.foot) * .2), length = (.22 + (o.reach - .22) * (1 - t) ** o.taper) * under * (.74 + shape() * .42) * (o.kind === BIRCH ? .55 + Math.sin(t * Math.PI) * .5 : 1);
+      if (here && !broken && !(detail === 2 && i === o.per - 1 && o.per > 3)) bough(at, yaw, length, t);
+    }
+    y += o.gap * (1 - t * .45);
+  }
+  // the leader closes the top
+  if (o.kind === SPRUCE || o.kind === LARCH) for (let i = 0; i < 2; i++) {
+    const [x, z] = axis(o.tall), a = i * 1.57, w = .22, tile = o.kind === LARCH ? TILE.larch : TILE.spruce;
+    const v = [[-1, -.9], [1, -.9], [-1, .35], [1, .35]].map(([q, h]) => vertex([x + Math.cos(a) * w * q, o.tall + h, z + Math.sin(a) * w * q], [q * Math.cos(a), 1.2, q * Math.sin(a)], tileUV(tile, .5 + (h + .9) * .39, .5 + q * .3), 0, .9, .5, .3));
+    quad(v[0], v[1], v[2], v[3]);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 4));
+  geo.setIndex(index);
+  return geo;
+}
+
+/** Texels of one tree in the strip of pictures, and the frame they show around its foot (m, for a tree `tall` high). */
+export const SHOT = { width: 128, height: 256 };
+export const frame = (o: TreeKind) => ({ half: o.reach * 1.22, tall: o.tall + .75 });
+
+/** The close trees seen from the side, one beside the other: no camera needed, so tests and server can build it too. */
+export function portraits(): Picture {
+  const S = 2, w = SHOT.width * S, h = SHOT.height * S, atlas = foliageAtlas()[3];
+  const strip: Picture = { data: new Uint8Array(SHOT.width * SHOT.height * TREES.length * 4), width: SHOT.width * TREES.length, height: SHOT.height };
+  TREES.forEach((o, t) => {
+    const geo = treeGeometry(o, 0), P = geo.attributes.position.array, U = geo.attributes.uv.array, A = geo.attributes.aPart.array, I = geo.index!.array, f = frame(o);
+    const depth = new Float32Array(w * h).fill(-Infinity), shot = new Uint8Array(w * h * 4);
+    for (let i = 0; i < I.length; i += 3) {
+      const v = [I[i], I[i + 1], I[i + 2]], X = v.map((k) => (P[3 * k] / f.half * .5 + .5) * w), Y = v.map((k) => (1 - P[3 * k + 1] / f.tall) * h);
+      const area = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0]);
+      if (Math.abs(area) < 1e-6) continue;
+      for (let y = Math.max(0, Math.floor(Math.min(...Y))); y <= Math.min(h - 1, Math.max(...Y)); y++) for (let x = Math.max(0, Math.floor(Math.min(...X))); x <= Math.min(w - 1, Math.max(...X)); x++) {
+        const b = ((x + .5 - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (y + .5 - Y[0])) / area, c = ((X[1] - X[0]) * (y + .5 - Y[0]) - (x + .5 - X[0]) * (Y[1] - Y[0])) / area, a = 1 - b - c;
+        if (a < 0 || b < 0 || c < 0) continue;
+        const mix = (from: ArrayLike<number>, size: number, at: number) => a * from[size * v[0] + at] + b * from[size * v[1] + at] + c * from[size * v[2] + at];
+        const z = mix(P, 3, 2), k = x + y * w, wood = A[4 * v[0]] > .5;
+        if (z <= depth[k]) continue;
+        const q = 4 * (Math.min(atlas.width - 1, Math.floor(mix(U, 2, 0) * atlas.width)) + Math.min(atlas.height - 1, Math.floor(mix(U, 2, 1) * atlas.height)) * atlas.width);
+        if (!wood && !(atlas.data[q + 3] > 127)) continue;
+        depth[k] = z;
+        shot[4 * k] = wood ? 128 : atlas.data[q];
+        shot[4 * k + 1] = wood ? 255 : atlas.data[q + 1];
+        shot[4 * k + 2] = 255 * Math.min(1, mix(A, 4, 1) * (.72 + .28 * Math.min(1, Math.max(-1, z / o.reach))));
+        shot[4 * k + 3] = 255;
+      }
+    }
+    for (let y = 0; y < SHOT.height; y++) for (let x = 0; x < SHOT.width; x++) {
+      const sum = [0, 0, 0, 0];
+      for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+        const k = 4 * (x * S + i + (y * S + j) * w);
+        if (shot[k + 3]) for (let c = 0; c < 4; c++) sum[c] += c < 3 ? shot[k + c] : 1;
+      }
+      const to = 4 * (x + t * SHOT.width + y * strip.width);
+      for (let c = 0; c < 3; c++) strip.data[to + c] = sum[3] ? sum[c] / sum[3] : 60;
+      strip.data[to + 3] = x && x < SHOT.width - 1 && y ? 255 * sum[3] / S ** 2 : 0;
+    }
+  });
+  return strip;
+}

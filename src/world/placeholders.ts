@@ -1,22 +1,12 @@
-// Stand-ins for the village and the forest: right in size, place and collision, not in detail.
+// Stand-ins for the village: right in size, place and collision, not in detail.
 // They are here to prove the course; proper models replace them later.
 import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Course, PathIndex, Station } from './course';
-import { noise, sat } from './relief';
-import { spruce, spruceMaterial } from './spruce';
-import { HALF_WORLD, WATER_Y } from './terrain';
+import { WATER_Y } from './terrain';
 
 type Height = (x: number, z: number) => number;
 type Rng = () => number;
-
-/** 0..1: conifers on the mountain foot and around the forest descent. */
-export function forestAt(x: number, z: number, h: number): number {
-  const foot = sat((h - 58) / 10) * sat((x - 230) / 60) * sat((330 - z) / 60);
-  const descent = sat((x - 520) / 50) * sat((z + 250) / 40) * sat((330 - z) / 50) * sat((h - 27) / 8);
-  return sat(Math.max(foot, descent) * 1.5 + noise(x / 47, z / 47) * .9 - .75);
-}
 
 function instances(name: string, geometry: THREE.BufferGeometry, material: THREE.Material, list: THREE.Matrix4[], tints: THREE.Color[]): THREE.InstancedMesh {
   const mesh = new THREE.InstancedMesh(geometry, material, list.length);
@@ -28,60 +18,6 @@ function instances(name: string, geometry: THREE.BufferGeometry, material: THREE
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.computeBoundingSphere();
   return mesh;
-}
-
-function conifer(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const part = (geo: THREE.BufferGeometry, y: number, colour: string) => {
-    geo.translate(0, y, 0);
-    const c = new THREE.Color(colour), n = geo.getAttribute('position').count;
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: n * 3 }, (_, i) => c.toArray()[i % 3]), 3));
-    parts.push(geo);
-  };
-  part(new THREE.CylinderGeometry(.12, .2, 1.8, 5, 1, true), .7, '#5b4a3a');
-  part(new THREE.ConeGeometry(1.75, 3.6, 7, 1, true), 3.1, '#3f4f38');
-  part(new THREE.ConeGeometry(1.35, 3.2, 7, 1, true), 5.1, '#4a5a3e');
-  part(new THREE.ConeGeometry(.85, 3, 7, 1, true), 7.2, '#566546');
-  return mergeGeometries(parts);
-}
-
-/** Where `real` says so, the trees are the finished spruces. Trees in square groves, so whole groves drop out of the view and the shadow maps. */
-export function buildForest(height: Height, roads: PathIndex[], rng: Rng, rapier: typeof RAPIER, world: RAPIER.World, real: (x: number, z: number) => boolean): THREE.Group {
-  const group = new THREE.Group();
-  group.name = 'forest-placeholder';
-  const spruces = [0, 1, 2].map(() => ({ at: [] as THREE.Matrix4[], tint: [] as THREE.Color[] }));
-  const groves = new Map<string, { at: THREE.Matrix4[]; tint: THREE.Color[] }>();
-  const geometry = conifer();
-  const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, vertexColors: true, flatShading: true });
-  const o = new THREE.Object3D(), size = 100;
-  for (let i = 0; i < 26000; i++) {
-    const x = 180 + rng() * (HALF_WORLD - 190), z = -HALF_WORLD + 10 + rng() * (HALF_WORLD + 330);
-    const keep = rng(), scale = .75 + rng() * .7, turn = rng() * Math.PI * 2, tone = .8 + rng() * .35;
-    const h = height(x, z);
-    if (keep > forestAt(x, z, h) * .75) continue;
-    const gap = Math.min(...roads.map((r) => { const q = r.nearest(x, z); return q.dist - q.half; }));
-    if (gap < 3.2) continue;
-    o.position.set(x, h - .15, z);
-    o.rotation.y = turn;
-    o.scale.set(scale, scale * (.9 + keep * .4), scale);
-    o.updateMatrix();
-    const key = `${Math.floor(x / size)},${Math.floor(z / size)}`;
-    const finished = real(x, z);
-    let grove = finished ? spruces[i % 3] : groves.get(key);
-    if (!grove) groves.set(key, (grove = { at: [], tint: [] }));
-    grove.at.push(o.matrix.clone());
-    grove.tint.push(new THREE.Color(tone, tone, tone * .95));
-    if (gap < 40) world.createCollider(rapier.ColliderDesc.cylinder(2, .24 * scale).setTranslation(x, h + 1.8, z));
-  }
-  spruces.forEach((g, i) => {
-    if (!g.at.length) return;
-    const tree = instances('spruce', spruce(31 + i * 17), spruceMaterial(), g.at, g.tint);
-    const shade = instances('spruce-shade', spruce(31 + i * 17, true), new THREE.MeshBasicNodeMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }), g.at, g.tint);
-    tree.castShadow = shade.receiveShadow = false;
-    group.add(tree, shade);
-  });
-  for (const g of groves.values()) group.add(instances('grove', geometry, material, g.at, g.tint));
-  return group;
 }
 
 /** Unit house: walls and a gable roof along x, base at y = 0. */

@@ -25,14 +25,14 @@ export interface Ground {
   /** r road, g signed road distance, b dryness, a poppies. */
   maskTex: THREE.DataTexture;
   detail: THREE.DataTexture;
-  /** Terrain normal x, z packed to 0..1. */
+  /** r, g: terrain normal x, z packed to 0..1. b: metres inside the living soil / 8. a: under trees, 0..1. */
   slopeTex: THREE.DataTexture;
   minY: number;
   maxY: number;
 }
 
 /** Direction the steppe wind blows toward (x, z). The swell in `breeze` travels the same way. */
-const WIND = vec2(0.84, 0.54);
+export const WIND = vec2(0.84, 0.54);
 
 // ---------------------------------------------------------------- shader side
 
@@ -87,6 +87,10 @@ export function growth(xz: V2, mask: V4, from: number, to: number, ragged: N): N
 
 export const maskAt = (g: Ground, xz: V2): V4 =>
   texture(g.maskTex, xz.div(WORLD_SIZE).mul(DEM_RES / HEIGHT_RES).add(.5)).level(float(0)) as unknown as V4;
+
+/** 0..1: under trees. */
+export const woodAt = (g: Ground, xz: V2): N =>
+  (texture(g.slopeTex, xz.div(WORLD_SIZE).mul(DEM_RES / HEIGHT_RES).add(.5)).level(float(0)) as unknown as V4).w as unknown as N;
 
 /** 0 = lull, 1 = the crest of a gust. */
 export const gustAt = (xz: V2, phase: N): N => smoothstep(-.8, .95, breeze(xz, phase)) as N;
@@ -148,6 +152,12 @@ export class GroundIndex {
   mask(x: number, z: number, channel: number): number {
     const at = (v: number) => Math.min(DEM_RES, Math.max(0, Math.round((v / WORLD_SIZE + .5) * DEM_RES)));
     return (this.g.maskTex.image.data as Uint8Array)[4 * (at(x) + at(z) * HEIGHT_RES) + channel] / 255;
+  }
+
+  /** 0..1: under trees. */
+  wood(x: number, z: number): number {
+    const at = (v: number) => Math.min(DEM_RES, Math.max(0, Math.round((v / WORLD_SIZE + .5) * DEM_RES)));
+    return (this.g.slopeTex.image.data as Uint8Array)[4 * (at(x) + at(z) * HEIGHT_RES) + 3] / 255;
   }
 }
 

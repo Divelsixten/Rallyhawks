@@ -36,6 +36,14 @@ function follow(c: CircuitClock, direction = 1, end = 1) {
 }
 
 describe('Steppe timing and recovery', () => {
+  it('keeps every tree off the road and its boughs out of the way', () => {
+    expect(pg.trees.length).toBeGreaterThan(3000);
+    for (const t of pg.trees) {
+      const at = pg.road.project(new Vector3(t.x, t.y, t.z));
+      expect(Math.abs(at.lateral)).toBeGreaterThan(3.2);
+    }
+  });
+
   it('projects across the last segment and wraps despite a stale hint', () => {
     const road = pg.road;
     expect(road.length).toBeCloseTo(pg.lapLengthM, 6);
