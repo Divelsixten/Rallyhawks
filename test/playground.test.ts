@@ -3,6 +3,8 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three/webgpu';
 import { createWorld, initPhysics } from '../src/sim/physics';
 import { buildPlayground, DEM_RES, HALF_WORLD, HEIGHT_RES, WATER_Y, WORLD_SIZE, meadowDryness, poppyPatchAt, type DemMeta, type Playground, type SteppeDem } from '../src/world/playground';
+import type { WheelState } from '../src/sim/vehicle';
+import { HALF, Soil } from '../src/world/soil';
 import { gridToWorld } from '../src/world/terrain';
 
 function loadDem(): SteppeDem {
@@ -68,8 +70,7 @@ describe('Altai ground', () => {
     const r = () => (state = (state * 16807) % 2147483647) / 2147483647;
     for (let i = 0; i < 400; i++) {
       const x = (r() - .5) * (WORLD_SIZE - 4), z = (r() - .5) * (WORLD_SIZE - 4), y = pg.heightAt(x, z);
-      const near = pg.road.project(new THREE.Vector3(x, y, z));
-      if (near.s > pg.track.range[0] - 5 && near.s < pg.track.range[1] + 5 && Math.abs(near.lateral) < near.halfWidth + 5) continue; // lies under the track
+      if (pg.soil.locate(x, z, 3)) continue; // lowered under the living soil
       const ray = new rapier.Ray({ x, y: y + .4, z }, { x: 0, y: -1, z: 0 });
       const hit = world.castRay(ray, 2, true, undefined, undefined, undefined, undefined, (c) => c.shapeType() === rapier.ShapeType.HeightField);
       expect(hit!.timeOfImpact).toBeCloseTo(.4, 2);
@@ -80,26 +81,35 @@ describe('Altai ground', () => {
     expect(pg.heightTex.magFilter).toBe(THREE.NearestFilter);
   });
 
-  it('lays the rally track over the terrain without holes, spikes or ledges at its rim', () => {
-    const drop = (x: number, z: number) => {
-      const y = pg.heightAt(x, z) + 1.5;
-      const hit = world.castRay(new rapier.Ray({ x, y, z }, { x: 0, y: -1, z: 0 }), 4, true, undefined, undefined, undefined, undefined,
-        (c) => !c.parent() && (c.shapeType() === rapier.ShapeType.TriMesh || c.shapeType() === rapier.ShapeType.HeightField));
-      return hit ? y - hit.timeOfImpact : -Infinity;
-    };
-    let deepest = 0;
-    for (const r of pg.track.rows.filter((_, i) => i % 7 === 0)) {
-      let before = NaN;
-      for (let l = -r.half - 6; l <= r.half + 6; l += .1) {
-        const x = r.x - r.tz * l, z = r.z + r.tx * l, y = drop(x, z), plain = pg.heightAt(x, z);
-        expect(y - plain).toBeGreaterThan(-.46); // a hole would show the lowered terrain at -.55
-        expect(y - plain).toBeLessThan(.65);
-        expect(Math.abs(y - before) || 0).toBeLessThan(.16);
-        if (Math.abs(l) < r.half) deepest = Math.max(deepest, plain - y);
-        before = y;
-      }
+  it('meets the plain ground all around the living soil', () => {
+    const { soil } = pg;
+    for (let s = 0; s <= soil.length; s += .5) for (const l of [-HALF + .03, HALF - .03]) expect(Math.abs(soil.h[soil.index(s, l)])).toBeLessThan(.012);
+    for (let l = -HALF; l < HALF; l += .1) for (const s of [.02, soil.length - .02]) expect(Math.abs(soil.h[soil.index(s, l)])).toBeLessThan(.012);
+    for (const h of soil.h) if (!(h > -.27 && h < .3)) throw new Error(`soil at ${h} m`);
+    for (const [s, l] of [[12.3, 2.2], [58, -5], [71.7, 6.4], [103, 0]]) {
+      const back = soil.locate(...soil.world(s, l))!;
+      expect(back.s).toBeCloseTo(s, 1);
+      expect(back.l).toBeCloseTo(l, 2);
     }
-    expect(deepest).toBeGreaterThan(.1); // there are ruts to feel
+  });
+
+  it('gives way under a sliding wheel, piles the earth up beside it, and does so the same way every time', () => {
+    const run = () => {
+      const soil = new Soil(pg.course, [2010, 2030], pg.heightAt), before = soil.h.slice();
+      const [x0, z0] = soil.world(9, 4), [x1, z1] = soil.world(12, 4);
+      const wheel = { inContact: true, contactPoint: new THREE.Vector3(), latSlipCms: 500, longSlipCms: 0 } as WheelState;
+      const forward = new THREE.Vector3(x1 - x0, 0, z1 - z0).normalize();
+      for (let i = 0; i <= 40; i++) {
+        wheel.contactPoint.set(x0 + (x1 - x0) * i / 40, 0, z0 + (z1 - z0) * i / 40);
+        soil.work(0, wheel, forward, 1, 1 / 120);
+      }
+      const change = (l: number) => { let d = 0; for (let s = 9.5; s < 11.5; s += .04) d += soil.h[soil.index(s, l)] - before[soil.index(s, l)]; return d / 50; };
+      return { rut: change(4), side: change(4.16), soil };
+    };
+    const a = run(), b = run();
+    expect(a.rut).toBeLessThan(-.015);
+    expect(a.side).toBeGreaterThan(.004);
+    expect(a.soil.h.every((h, k) => h === b.soil.h[k])).toBe(true);
   });
 
   it('shows exactly one level of detail per chunk, fine ones near the camera', () => {

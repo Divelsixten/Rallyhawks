@@ -33,7 +33,24 @@ export interface DriverInput {
 export const noInput = (): DriverInput => ({ throttle: 0, brake: 0, steer: 0, digitalSteer: false, handbrake: false });
 
 /** Surface under a wheel: from the collider (and triangle) the wheel ray hit. */
-export type SurfaceQuery = (collider: RAPIER.Collider, featureId: number | undefined, point: Vector3) => Surface;
+export interface SoilHit {
+  /** Along the ray (m). */
+  distance: number;
+  normal: Vector3;
+  /** Grip relative to the surface's, and rolling resistance on top of it (1 = doubled). */
+  grip: number;
+  drag: number;
+}
+
+/** Ground that gives way (world/soil.ts). Where it lies, wheels feel it instead of the colliders. */
+export interface SoilContact {
+  /** undefined: no soil here, ask the colliders. null: soil, but out of the wheel's reach. */
+  contact(top: Vector3, down: Vector3, reach: number): SoilHit | null | undefined;
+  /** After each step: wheel `i`, its heading, and its load relative to rest. */
+  work(i: number, wheel: WheelState, forward: Vector3, loadShare: number, dt: number): void;
+}
+
+export type SurfaceQuery = (collider: RAPIER.Collider | null, featureId: number | undefined, point: Vector3) => Surface;
 
 export interface WheelState {
   inContact: boolean;
@@ -63,6 +80,9 @@ export interface WheelState {
   groundSpeedCms: number;
   /** Friction multiplier from the arcade layers (handbrake, power slide); 1 without them. */
   arcadeGrip: number;
+  /** From soft ground (SoilHit); 1 and 0 elsewhere. */
+  soilGrip: number;
+  soilDrag: number;
 }
 
 /** Hooks the arcade layers (slice 3) provide; each runs at the point UE's RallyCar::Tick does. */
@@ -239,6 +259,7 @@ export class Vehicle {
   private world: RAPIER.World;
   private rapier: typeof RAPIER;
   private surfaceAt: SurfaceQuery;
+  soil: SoilContact | null = null;
   private prevCompression = [0, 0, 0, 0];
   private hadContact = [false, false, false, false];
   private comLocal = new Vector3();
@@ -283,7 +304,7 @@ export class Vehicle {
       this.wheels.push({
         inContact: false, surface: 'none', contactPoint: new Vector3(), normal: new Vector3(0, 1, 0),
         compression: 0, load: 0, omega: 0, angle: 0, latSlipCms: 0, longSlipCms: 0, spinCms: 0, slipAngleDeg: 0,
-        groundSpeedCms: 0, arcadeGrip: 1,
+        groundSpeedCms: 0, soilGrip: 1, soilDrag: 0, arcadeGrip: 1,
       });
     }
 
@@ -542,21 +563,26 @@ export class Vehicle {
         .applyQuaternion(this.quaternion).add(this.position);
       const len = d.raise + d.drop + R;
       const ray = new this.rapier.Ray(top, down);
-      const hit = this.world.castRayAndGetNormal(ray, len, true, undefined, undefined, undefined, this.body);
-      if (!hit) {
+      const soft = this.soil?.contact(top, down, len);
+      const hit = soft === undefined ? this.world.castRayAndGetNormal(ray, len, true, undefined, undefined, undefined, this.body) : null;
+      w.soilGrip = soft?.grip ?? 1;
+      w.soilDrag = soft?.drag ?? 0;
+      if (!hit && !soft) {
         w.inContact = false;
         w.surface = 'none';
         w.compression = -d.drop;
         w.load = 0;
         this.hadContact[i] = false;
+        this.soil?.work(i, w, this.forward, 0, dt);
         continue;
       }
-      const e = hit.timeOfImpact - R; // travel down from full compression
+      const distance = soft ? soft.distance : hit!.timeOfImpact, normal = soft ? soft.normal : hit!.normal;
+      const e = distance - R; // travel down from full compression
       w.inContact = true;
       w.compression = d.raise - e;
-      w.contactPoint.copy(top).addScaledVector(down, hit.timeOfImpact);
-      w.normal.set(hit.normal.x, hit.normal.y, hit.normal.z);
-      w.surface = this.surfaceAt(hit.collider, (hit as { featureId?: number }).featureId, w.contactPoint);
+      w.contactPoint.copy(top).addScaledVector(down, distance);
+      w.normal.set(normal.x, normal.y, normal.z);
+      w.surface = this.surfaceAt(hit?.collider ?? null, (hit as { featureId?: number } | null)?.featureId, w.contactPoint);
       this.wheelsInContact++;
     }
     // snow: ice under the wheels on the road surfaces (UE UpdateIce)
@@ -887,7 +913,7 @@ export class Vehicle {
       if (engineBraking && d.driven) brakeT += t.engineBrake * this.rpm;
       // Chaos ApplyInput: the handbrake replaces the wheel's brake torque while it is held
       if (handbrake > 0 && !d.front && d.axle.handbrake_torque > 0) brakeT = handbrake * d.axle.handbrake_torque;
-      if (w.inContact) brakeT += TYRE.rollingResistance * w.load * R;
+      if (w.inContact) brakeT += TYRE.rollingResistance * (1 + w.soilDrag) * w.load * R;
 
       if (!w.inContact) {
         // free wheel: drive and brakes only
@@ -914,7 +940,7 @@ export class Vehicle {
       const arcadeGrip = this.arcade ? this.arcade.wheelGrip(this, i) : 1;
       w.arcadeGrip = arcadeGrip;
       const tireProf = SURFACE_TIRE_PROFILE[w.surface] ?? SURFACE_TIRE_PROFILE.gravel;
-      const muBase = this.surfaceGrip(i);
+      const muBase = this.surfaceGrip(i) * w.soilGrip;
       const boostGrip = this.compressionBoostTimer > 0 ? 1.25 : 1;
       const muLat = muBase * arcadeGrip * tireProf.latMult * boostGrip;
       const muLong = muBase * tireProf.longMult * boostGrip;
@@ -997,6 +1023,7 @@ export class Vehicle {
       this.fx.copy(this.up).multiplyScalar(w.load)
         .addScaledVector(this.fwdW, F.fx)
         .addScaledVector(this.rightW, F.fy);
+      this.soil?.work(i, w, this.fwdW, w.load / d.staticLoad, dt);
       body.addForceAtPoint(this.fx, this.centre, true);
     }
   }

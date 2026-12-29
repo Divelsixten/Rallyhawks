@@ -8,6 +8,7 @@ import { createWorld, initPhysics, PHYSICS_DT } from '../../src/sim/physics';
 import { Simulation } from '../../src/sim/simulation';
 import { loadCarTuning } from '../../src/sim/tuning';
 import { noInput, Vehicle } from '../../src/sim/vehicle';
+import { CELL } from '../../src/world/soil';
 import { buildPlayground } from '../../src/world/playground';
 
 const json = (name: string) => JSON.parse(readFileSync('public/data/' + name + '.json', 'utf8'));
@@ -29,6 +30,7 @@ const rounded = (n: number) => Number(n.toFixed(3));
 function start(s: number) {
   const v = new Vehicle(r, world, t, pg.surfaceAt, car.wheel_pos_cm);
   v.arcade = createArcade(v);
+  v.soil = pg.soil;
   const sim = new Simulation(world, v);
   world.step();
   const p = s === 0 ? pg.spawn() : road.pose(s, 1, 0, .30);
@@ -115,6 +117,36 @@ for (const [style, grip] of [['steady', 5], ['fast', 8]] as const) {
   world.removeRigidBody(v.body);
   console.log({ style, laps_s: laps, beyond_edge_m: rounded(off), at_m: Math.round(where), longest_air_s: rounded(air) });
   if (laps.length !== 2) throw new Error('Two laps expected');
+}
+
+// The living soil remembers every pass. After a long race it must still carry a car at speed.
+{
+  const [from, to] = pg.soil.range, first = pg.soil.h.slice(), rows = [];
+  for (let pass = 1; pass <= 24; pass++) {
+    const { v, sim } = start(from - 25), pace = paceNotes(pass % 2 ? 8 : 5);
+    v.launch(14);
+    sim.snap();
+    let time = 0, off = 0, slowest = 99, tilt = 1, airborne = 0, wall = 0;
+    for (; time < 25; time += step) {
+      const p = road.project(v.position);
+      if (p.s > to + 5) break;
+      const t0 = performance.now();
+      drive(v, sim, p.s, pace[Math.floor(p.s + v.speedKmh / 3.6 * .35)] * 3.6);
+      wall += performance.now() - t0;
+      if (p.s < from) continue;
+      off = Math.max(off, Math.abs(p.lateral));
+      slowest = Math.min(slowest, v.speedKmh);
+      tilt = Math.min(tilt, v.up.y);
+      if (v.wheelsInContact < 2) airborne += step;
+    }
+    world.removeRigidBody(v.body);
+    if (time >= 25 || off > 3.2 || tilt < .85) throw new Error(`Soil pass ${pass}: ${rounded(time)} s, ${rounded(off)} m off, tilt ${rounded(tilt)}`);
+    if ([1, 2, 11, 12, 23, 24].includes(pass)) rows.push({ pass, seconds: rounded(time), slowest_kmh: rounded(slowest), max_offset_m: rounded(off), airborne_s: rounded(airborne), step_ms: rounded(wall / (time / step)) });
+  }
+  console.table(rows);
+  let deepest = 0, moved = 0;
+  pg.soil.h.forEach((h, k) => { deepest = Math.min(deepest, h); if (Math.abs(h - first[k]) > .01) moved++; });
+  console.log({ deepest_m: rounded(deepest), reshaped_m2: Math.round(moved * CELL * CELL) });
 }
 
 // The forks are rough and narrow, but must stay drivable from end to end.

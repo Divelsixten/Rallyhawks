@@ -1,0 +1,152 @@
+// How the soil looks: colour, crumbs and light from the living height map (soil.ts).
+import * as THREE from 'three/webgpu';
+import {
+  attribute, cameraPosition, cameraViewMatrix, dot, float, length, max, mix, normalize, positionGeometry, positionWorld,
+  saturate, sin, smoothstep, texture, uv, vec2, vec3, vec4,
+} from 'three/tsl';
+import { fogU } from '../look/fog';
+import { carShade } from './meadow';
+import { mulberry32 } from './relief';
+import { CELL, HALF, type Soil } from './soil';
+
+type N = THREE.Node<'float'>;
+type V2 = THREE.Node<'vec2'>;
+type V3 = THREE.Node<'vec3'>;
+type V4 = THREE.Node<'vec4'>;
+
+/** Soil height (m) at map coordinates, for vertices. */
+export const soilAt = (soil: Soil, at: V2): V4 => texture(soil.texture, at).level(float(0)) as unknown as V4;
+
+/**
+ * Loose earth seen from above, 2.5 m to a side, tileable: r height of crumbs and clods, g grit (0 = none, else
+ * its tone), b fine grain, a needles and bits of bark. Painted once from a few thousand small shapes.
+ */
+function buildCrumbMap(): THREE.DataTexture {
+  const size = 1024, bytes = new Uint8Array(size * size * 4), r = mulberry32(60617);
+  const height = new Float32Array(size * size), wrap = (v: number) => v & (size - 1);
+  for (let k = 0; k < size * size; k++) {
+    bytes[4 * k + 2] = 90 + r() * 90;
+    height[k] = .1 + r() * .04;
+  }
+  const crumb = (radius: number, lift: number, grit: number) => {
+    const cx = r() * size, cy = r() * size, turn = r() * Math.PI, c = Math.cos(turn), s = Math.sin(turn), long = .65 + r() * .35;
+    const corners = 3 + Math.floor(r() * 3), phase = r() * 6, tone = 70 + r() * 185;
+    for (let y = -Math.ceil(radius); y <= radius; y++) for (let x = -Math.ceil(radius); x <= radius; x++) {
+      const u = x * c + y * s, v = (y * c - x * s) / long, a = Math.atan2(v, u);
+      const d = Math.hypot(u, v) / (radius * (.82 + .18 * Math.cos(corners * a + phase)));
+      if (d >= 1) continue;
+      const k = wrap(Math.floor(cx + x)) + wrap(Math.floor(cy + y)) * size;
+      const h = .1 + lift * Math.pow(1 - d * d, .75) * (1 + .12 * Math.cos(a + phase));
+      if (h <= height[k]) continue;
+      height[k] = h;
+      bytes[4 * k + 1] = grit ? tone : 0;
+    }
+  };
+  for (let i = 0; i < 420; i++) crumb(8 + r() * 13, .3 + r() * .5, 0);
+  for (let i = 0; i < 2600; i++) crumb(4 + r() * 7, .16 + r() * .32, 0);
+  for (let i = 0; i < 14000; i++) crumb(1.5 + r() * 2.6, .05 + r() * .13, 0);
+  for (let i = 0; i < 2300; i++) crumb(1.8 + r() ** 3 * 6, .12 + r() * .24, 1);
+  for (let i = 0; i < 5200; i++) {
+    const x = r() * size, y = r() * size, a = r() * Math.PI, n = 9 + r() * 14, tone = 110 + r() * 145, bow = (r() - .5) * .03;
+    for (let j = 0; j < n; j++) bytes[4 * (wrap(Math.floor(x + j * Math.cos(a + bow * j))) + wrap(Math.floor(y + j * Math.sin(a + bow * j))) * size) + 3] = tone;
+  }
+  for (let k = 0; k < size * size; k++) bytes[4 * k] = Math.min(255, height[k] * 255);
+  const map = new THREE.DataTexture(bytes, size, size, THREE.RGBAFormat);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.magFilter = THREE.LinearFilter;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.anisotropy = 8;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+  return map;
+}
+
+export function soilMaterial(soil: Soil, detail: THREE.DataTexture, plain: V3): THREE.MeshStandardNodeMaterial {
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
+  const at = uv() as unknown as V2, map = soil.texture;
+  const step = vec2(1 / soil.nl, 1 / soil.ns), length_m = soil.ns * CELL;
+  // skirts hang below the ground to hide the seams between levels of detail
+  const drop = attribute('aDrop', 'float') as unknown as N;
+  mat.positionNode = (positionGeometry as unknown as V3).add(vec3(0, soilAt(soil, at).r.sub(drop), 0));
+
+  const read = (du: number, dv: number) => texture(map, at.add(step.mul(vec2(du, dv)))) as unknown as V4;
+  const state = read(0, 0).toVar() as unknown as V4;
+  const h = state.r as unknown as N, fresh = saturate(state.g) as unknown as N, pack = saturate(state.b) as unknown as N, cover = saturate(state.a) as unknown as N;
+  const e = read(1, 0).r, w = read(-1, 0).r, n = read(0, 1).r, s = read(0, -1).r;
+  const ring = read(5, 0).r.add(read(-5, 0).r).add(read(0, 5).r).add(read(0, -5).r).mul(.25);
+
+  // frame of the road, and the plain ground's slope
+  const T = normalize(attribute('aAlong', 'vec3') as unknown as V3).toVar() as unknown as V3;
+  const U0 = normalize(attribute('aUp', 'vec3') as unknown as V3).toVar() as unknown as V3;
+  const R = vec3(T.z.negate(), 0, T.x) as unknown as V3;
+
+  const p = vec2(positionWorld.x, positionWorld.z) as unknown as V2;
+  const eye = length(positionWorld.sub(cameraPosition)) as unknown as N;
+  const crisp = float(1).sub(smoothstep(9, 34, eye)) as unknown as N;
+  const crumbs = buildCrumbMap();
+  const turned = vec2(p.x.mul(.819).sub(p.y.mul(.574)), p.x.mul(.574).add(p.y.mul(.819))) as unknown as V2;
+  const fine = texture(crumbs, p.div(2.56)).toVar() as unknown as V4;
+  const broad = texture(crumbs, turned.div(6.1)).toVar() as unknown as V4;
+  const px = 1 / 1024;
+  const macro = texture(detail, p.div(9.3)).toVar() as unknown as V4, wide = texture(detail, p.div(31)) as unknown as V4;
+
+  // ---- light: the map's relief, plus crumbs below its resolution
+  const loose = saturate(float(1).sub(pack).mul(.8).add(fresh.mul(.45)).add(.12)).toVar() as unknown as N;
+  const bump = (q: V2, scale: number) => {
+    const c = texture(crumbs, q).r;
+    return vec2(texture(crumbs, q.add(vec2(px * 1.5, 0))).r.sub(c), texture(crumbs, q.add(vec2(0, px * 1.5))).r.sub(c)).mul(scale);
+  };
+  const g1 = bump(p.div(2.56) as unknown as V2, 2.5), g2 = bump(turned.div(6.1) as unknown as V2, 2.1);
+  const grain = g1.add(vec2(g2.x.mul(.819).add(g2.y.mul(.574)), g2.y.mul(.819).sub(g2.x.mul(.574)))).mul(loose).mul(crisp);
+  const steep = float(1).sub(smoothstep(22, 60, eye).mul(.6)).mul(1 / (2 * CELL));
+  const world = normalize(U0.sub(T.mul(n.sub(s).mul(steep))).sub(R.mul(e.sub(w).mul(steep))).sub(vec3(grain.x, 0, grain.y)));
+  mat.normalNode = cameraViewMatrix.mul(vec4(world, 0)).xyz;
+
+  // The shadow maps are too coarse for ruts, so march a few steps towards the sun through the map itself.
+  const sunFlat = max(length(fogU.toSun.xz), .001);
+  const sunS = dot(vec2(T.x, T.z), fogU.toSun.xz).div(sunFlat), sunL = dot(vec2(R.x, R.z), fogU.toSun.xz).div(sunFlat);
+  const rise = fogU.toSun.y.div(sunFlat).mul(.8);
+  let blocked = float(0) as unknown as N;
+  for (const d of [.07, .13, .22, .36, .56]) {
+    const there = texture(map, at.add(vec2(sunL.mul(d / (2 * HALF)), sunS.mul(d / length_m)))).r;
+    blocked = max(blocked, there.sub(h).sub(rise.mul(d)).div(.012 + d * .05)) as unknown as N;
+  }
+  const lit = float(1).sub(saturate(blocked).mul(.62));
+
+  // ---- colour, from what the soil has been through
+  const patchy = saturate(macro.r.mul(1.5).sub(.25).add(broad.b.sub(.5).mul(.35))) as unknown as N;
+  const duff = mix(vec3(.115, .058, .030), vec3(.20, .118, .062), patchy);           // needle mould, reddish
+  const ochre = mix(vec3(.27, .165, .085), vec3(.36, .242, .135), macro.g);          // dry, dusty edges
+  const beaten = mix(vec3(.225, .158, .104), vec3(.33, .243, .165), saturate(wide.r.mul(1.3).sub(.15).add(fine.b.sub(.5).mul(.3)))); // greyish, polished
+  const torn = mix(vec3(.052, .029, .017), vec3(.108, .06, .034), broad.b.mul(.6).add(macro.b.mul(.5))); // dark humus
+  const dryness = smoothstep(-.02, .06, h.sub(ring).mul(1.5).add(h.mul(.5)).add(macro.g.sub(.5).mul(.12)));
+  const raw = mix(duff, ochre, dryness.mul(.75).mul(float(1).sub(cover.mul(.7))));
+  let tone = mix(raw, beaten, smoothstep(.42, .86, pack.add(macro.r.sub(.5).mul(.3)))) as unknown as V3;
+  tone = mix(tone, torn, saturate(fresh.mul(1.25).add(macro.g.sub(.55).mul(fresh)))) as unknown as V3;
+  // moss and low green where nobody drives
+  const mossy = smoothstep(.45, .95, cover.add(macro.g.sub(.5).mul(.9))).mul(smoothstep(.35, .62, wide.g.add(macro.b.mul(.2))));
+  tone = mix(tone, mix(vec3(.05, .066, .02), vec3(.118, .135, .042), fine.b.mul(.6).add(patchy.mul(.5))), mossy.mul(.8)) as unknown as V3;
+  // hollows keep last night's damp
+  const damp = smoothstep(-.035, -.13, h.add(macro.r.sub(.5).mul(.09))).mul(float(1).sub(fresh.mul(.4))).toVar() as unknown as N;
+  tone = tone.mul(mix(vec3(1), vec3(.46, .43, .42), damp)) as unknown as V3;
+
+  // crumbs, grit and needles, each its own tone
+  const relief = fine.r.mul(.62).add(broad.r.mul(.38)) as unknown as N;
+  tone = tone.mul(mix(float(1), relief.mul(1.75).add(.42), loose.mul(crisp).add(.1).min(1))) as unknown as V3;
+  const gritHere = smoothstep(.15, .3, fine.g).mul(smoothstep(.36, .62, macro.b.mul(.5).add(loose.mul(.42)).add(wide.g.mul(.2)))).mul(crisp) as unknown as N;
+  const gritTone = mix(vec3(.10, .08, .065), vec3(.30, .245, .185), fine.g).mul(mix(vec3(1), vec3(1.1, .9, .72), saturate(sin(fine.g.mul(61)).mul(.5).add(.5))));
+  tone = mix(tone, gritTone, gritHere.mul(.7)) as unknown as V3;
+  const litter = smoothstep(.2, .4, fine.a).mul(saturate(cover.mul(.8).add(loose.mul(.35)).sub(fresh.mul(.6)))).mul(crisp) as unknown as N;
+  tone = mix(tone, mix(vec3(.16, .075, .032), vec3(.40, .235, .10), fine.a), litter.mul(.75)) as unknown as V3;
+
+  const hollow = saturate(float(1).add(h.sub(ring).mul(9))).mul(.55).add(.5);
+  tone = tone.mul(hollow).mul(lit) as unknown as V3;
+
+  // into the plain ground at the rim
+  const side = at.x.sub(.5).abs().mul(2 * HALF), end = at.y.min(float(1).sub(at.y)).mul(length_m);
+  const ragged = macro.g.sub(.5).mul(2.4);
+  const own = float(1).sub(smoothstep(6, 7.7, side.add(ragged.mul(.5)))).mul(smoothstep(1, 7.5, end.add(ragged)));
+  mat.colorNode = mix(plain, tone, own).mul(float(1).sub(carShade(p)));
+  mat.roughnessNode = mix(float(1), float(.66), damp.mul(own));
+  return mat;
+}

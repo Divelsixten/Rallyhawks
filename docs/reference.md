@@ -8,7 +8,17 @@ The drivable terrain covers 1,800 m on each side. The heights come from public e
 
 One grid of 901 × 901 heights (2 m apart) feeds the mesh, the Rapier height field and the plants, all with the same triangle split. The mesh is drawn in 15 × 15 chunks with three levels of detail. Skirts hide the seams. In the coverage map, red records the road and the bare shore, green stores the signed offset from the centre of the road, blue controls dryness and alpha drives the poppy patches. The offset is relative to a 10.8 m road: inside the road it scales with the local width, outside it counts metres from the edge.
 
-Between the two distances in `rough` (the forest descent) the road is a worked-in rally track (`src/world/track.ts`): a finer ribbon mesh with ruts, thrown-up lips, outer banks, ditches and leaning bends. It lies over the lowered terrain and is both the picture and the surface the wheels touch. `SHAPE` holds every depth and height in one place.
+### Living soil
+
+Between the two distances in `soil` (the forest bend) the road is a height map that wheels change (`src/world/soil.ts`). It has 4 cm cells in road coordinates, 110 m long and 16 m wide. Each cell holds its height, how freshly it was torn up, how hard it is packed and how much still grows on it.
+
+- `contact` gives the wheels their ground, grip and drag. `work` presses, digs and throws earth after each physics step. Loose earth slides off steep edges. `EARTH` holds every value that sets the feel.
+- `wearIn` drives 31 cars over the road at load, with the same stamp the player's wheels use. The result depends only on the wheels' paths, so equal paths give equal ground on every client.
+- `soilLook.ts` colours and lights the map. `soilGround.ts` draws it in chunks. `forestFloor.ts` adds stones, low plants, litter and roots; they all read the same map, so they sink, lie down and disappear with it.
+- Only changed cells go to the GPU, in blocks of up to 128 × 128.
+- The body of the car has its own ground 0.2 m below the road there; the terrain mesh lies 0.45 m lower. Neither shows.
+
+The trees next to this stretch are finished spruces (`src/world/spruce.ts`).
 
 The outer hills follow a coarser survey of the region. The ranges on the skyline are procedural. These distant meshes are scenery only. Yellow posts mark the crests. Direction boards sit outside bends.
 
@@ -24,7 +34,7 @@ R and automatic recovery return the car to the road. The clock keeps the elapsed
 
 ## Tests
 
-Run `npm test` for the unit and integration tests. Run `npm run test:handling` for the driving check. The test uses the shipped DEM and Swift tuning. It launches a fresh car 55 m before each crest with a steering and speed controller. The table reports the mean speed and maximum absolute lateral offset within 12 m of the crest. Air time is the longest continuous interval with all wheels off the ground in the measured run. Two laps follow in a steady and in a fast style, the first from rest and the second with a flying start. The controller then drives both forks. The controller is for repeatable comparisons only. The results do not predict human lap times.
+Run `npm test` for the unit and integration tests. Run `npm run test:handling` for the driving check. The test uses the shipped DEM and Swift tuning. It launches a fresh car 55 m before each crest with a steering and speed controller. The table reports the mean speed and maximum absolute lateral offset within 12 m of the crest. Air time is the longest continuous interval with all wheels off the ground in the measured run. Two laps follow in a steady and in a fast style, the first from rest and the second with a flying start. The controller then drives 24 times over the living soil and once over both forks. The controller is for repeatable comparisons only. The results do not predict human lap times.
 
 The application entry point is src/main.ts. Circuit logic lives in src/game/circuit.ts. The driving check lives in tools/check/altai.ts.
 

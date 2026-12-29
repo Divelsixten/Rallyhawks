@@ -5,6 +5,17 @@ export const sat = (t: number) => Math.max(0, Math.min(1, t));
 export const ease = (t: number) => t * t * (3 - 2 * t);
 export const blend = (a: number, b: number, t: number) => a + (b - a) * t;
 
+/** Deterministic PRNG for repeatable scenery across multiplayer clients. */
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function hash(x: number, y: number) {
   let h = (Math.imul(x + 1777, 0x1f123bb5) ^ Math.imul(y - 39, 0x05491333)) >>> 0;
   h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
