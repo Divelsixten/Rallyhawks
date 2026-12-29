@@ -170,6 +170,11 @@ export class Look {
       this.lastAspect = cam.aspect;
       if (this.csm.camera) this.csm.updateFrustums();
     }
+    // the sun on the screen; its shafts fade out as it leaves the view
+    const ahead = this.tmp.copy(this.cond.sun.dir).negate().dot(cam.getWorldDirection(new THREE.Vector3()));
+    const sunAt = this.tmp.copy(this.cond.sun.dir).multiplyScalar(-1000).add(cam.position).project(cam);
+    if (ahead > .05) postU.sunAt.value.set(sunAt.x * .5 + .5, this.sunRow(sunAt.y));
+    postU.shafts.value = .95 * THREE.MathUtils.smoothstep(ahead, .3, .85);
     if (lens) {
       postU.motionBlur.value = lens.motionBlur;
       postU.chroma.value = lens.chroma;
@@ -188,6 +193,11 @@ export class Look {
       clear: true,
       scale: (this.opts.dof.scale ?? 1) * gameplayScale,
     });
+  }
+
+  /** Screen rows count from the top. */
+  private sunRow(ndcY: number): number {
+    return .5 - ndcY * .5;
   }
 
   render(): void {

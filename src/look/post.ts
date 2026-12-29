@@ -42,6 +42,8 @@ export interface PostQuality {
   headlightShadows: boolean;
   /** Render scale: below 1 the scene and the post chain run on fewer pixels and FSR 1 upscales. */
   scale: number;
+  /** Steps of the light shafts towards the sun, 0 = none. */
+  shaftTaps: number;
   /** Height fog once per pixel in this chain instead of per vertex in every material (fog.ts). */
   postFog: boolean;
 }
@@ -70,6 +72,10 @@ export const postU = {
   projInverse: uniform(new THREE.Matrix4()),
   camWorld: uniform(new THREE.Matrix4()),
   camPos: uniform(new THREE.Vector3()),
+  // light shafts: where the sun stands on the screen, and how strongly it shines into the lens
+  sunAt: uniform(new THREE.Vector2(.5, .8)),
+  shafts: uniform(0),
+  shaftColor: uniform(new THREE.Color(1, .72, .4)),
   // dynamic lens effects driven by ChaseCamera telemetry
   motionBlur: uniform(0),
   carScreenPos: uniform(new THREE.Vector2(0.5, 0.35)),
@@ -241,6 +247,27 @@ export class Post {
       a.thickness.value = 1;
       this.aoNode = a;
       hdr = hdr.mul(mix(float(1), a.getTextureNode().r, postU.aoIntensity)) as V3;
+    }
+
+    // ---- light shafts: march from each pixel towards the sun and count how much open sky lies on the way. Trunks and
+    // crowns in front of the sun cut the glowing haze into beams.
+    const shaftTaps = quality.shaftTaps;
+    if (shaftTaps > 0) {
+      const march = Fn(() => {
+        const at = uv() as unknown as V2, step1 = postU.sunAt.sub(at).mul(.85 / shaftTaps), start = rand(at.mul(7.13));
+        const sum = float(0).toVar();
+        for (let i = 0; i < shaftTaps; i++) {
+          const q = at.add(step1.mul(start.add(i))), inside = step(0, q.x).mul(step(q.x, 1)).mul(step(0, q.y)).mul(step(q.y, 1));
+          const near1 = exp(length(q.sub(postU.sunAt).mul(vec2(postU.aspect, 1))).mul(-3.2));
+          sum.addAssign(step(.99999, depth.sample(clamp(q, 0, 1)).r).mul(near1).mul(inside).mul(1 - .5 * i / shaftTaps));
+        }
+        return vec4(sum.div(shaftTaps), 0, 0, 1);
+      });
+      const beams = rtt(march(), null, null, { resolutionScale: .25 * scale, type: THREE.HalfFloatType });
+      this.owned.push(beams);
+      const px = postU.invSize.mul(3), c0 = uv() as unknown as V2; // the coarse picture is smoothed once more
+      const soft = [[-1, -1], [1, -1], [-1, 1], [1, 1]].reduce((s, [x, y]) => s.add(beams.sample(c0.add(px.mul(vec2(x, y)))).r), float(0) as unknown as N).mul(.25);
+      hdr = hdr.add(postU.shaftColor.mul(soft).mul(postU.shafts)) as V3;
     }
 
     // ---- exposure and bloom (threshold in exposed units, like the original)
