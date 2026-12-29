@@ -1,201 +1,140 @@
-// Wild Kazakh steppe red poppies (Papaver pavoninum) — toroidal WebGPU/TSL instanced pass.
-// Blooms only in natural sweeping patches (maskTex.a), sharing exact DEM height, wind-wave gusts,
-// and car-bending physics with GrassField so flowers sway in total harmony with the steppe grass.
+// Wild steppe poppies (Papaver pavoninum) in drifts between the grass. Same ground, wind and car
+// contact as the grass; beyond the last blossoms the terrain carries the red on (poppyCover).
 import * as THREE from 'three/webgpu';
 import {
-  attribute, cameraViewMatrix, cos, dot, float, floor, fract, length, max, mix, normalize,
-  positionLocal, sin, smoothstep, texture, uniform, vec2, vec3, vec4,
+  attribute, cameraPosition, dot, float, length, mix, normalize, positionLocal, pow, saturate, smoothstep, texture,
+  vec2, vec3,
 } from 'three/tsl';
-import { HALF_WORLD, HEIGHT_RES, WORLD_SIZE } from './playground';
-import { fieldFade, plantOffset, sampleHeightTSL, steppeWindGustTSL } from './grass';
+import { fogU } from '../look/fog';
+import type { PlantQuality } from '../look/quality';
+import { poppyCover } from './meadow';
+import {
+  Field, GroundIndex, TileLayer, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean, rangeFade,
+  rotated, slopeLight, upNormal, worldCell, type Ground, type N, type V2, type V3, type V4,
+} from './vegetation';
 
-type N = THREE.Node<'float'>;
-type V2 = THREE.Node<'vec2'>;
-type V3 = THREE.Node<'vec3'>;
-
-const POPPY_CELL = 1.05; // m between poppy cluster cells
+const STEM = 0, HEART = .45, PETAL = 1;
 
 /**
- * One cluster = 3 slender stems with cupped 4-petal poppy heads (30 triangles per cluster).
- * uv.x = 0 for stem, 1 for petals, 0.5 for dark center; uv.y = height factor (0 root -> 1 blossom).
+ * Patch of clusters with three flowers each. Close up a flower is a stem and a cupped, four-lobed
+ * bowl around a dark heart; far away a folded diamond is enough.
  */
-function buildPoppyClusterGeometry(gridN: number): THREE.InstancedBufferGeometry {
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-  const flowers = 3;
-
-  for (let f = 0; f < flowers; f++) {
-    const a = (f / flowers) * Math.PI * 2 + f * 0.55;
-    const ox = Math.cos(a) * (0.14 + f * 0.05);
-    const oz = Math.sin(a) * (0.14 + f * 0.05);
-    const h = .64 + f * .146;
-    const sw = .011;
-
-    // Slender stem quad
-    const sb = positions.length / 3;
-    const px = -Math.sin(a) * sw;
-    const pz = Math.cos(a) * sw;
-    positions.push(
-      ox - px, -0.04, oz - pz,
-      ox + px, -0.04, oz + pz,
-      ox - px * 0.7, h, oz - pz * 0.7,
-      ox + px * 0.7, h, oz + pz * 0.7,
-    );
-    uvs.push(0, 0, 0, 0, 0, 1, 0, 1);
-    indices.push(sb, sb + 1, sb + 2, sb + 1, sb + 3, sb + 2);
-
-    // Cupped 4-petal poppy blossom (octagonal shallow bowl centered at (ox, h, oz))
-    const cb = positions.length / 3;
-    const r = .113 + (f % 2) * .026;
-    // Dark stamen center slightly recessed inside the cup
-    positions.push(ox, h, oz);
-    uvs.push(0.45, 1);
-    const petals = 8;
-    for (let p = 0; p < petals; p++) {
-      const pa = (p / petals) * Math.PI * 2 + a;
-      const radius = r * (p % 2 === 0 ? 1 : .78);
-      const cupLift = (p % 2 === 0 ? .081 : .034) + .042 * Math.sin(pa + f);
-      positions.push(ox + Math.cos(pa) * radius, h + cupLift, oz + Math.sin(pa) * radius);
-      uvs.push(1, 1);
+function patchGeometry(cells: number, close: boolean): THREE.BufferGeometry {
+  const position: number[] = [], flower: number[] = [], own: number[] = [], index: number[] = [];
+  let state = 23;
+  const r = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  for (let z = 0; z < cells; z++) for (let x = 0; x < cells; x++) for (let f = 0; f < 3; f++) {
+    const a = r() * Math.PI * 2, out = .08 + r() * .34;
+    const rx = Math.cos(a) * out, rz = Math.sin(a) * out, height = .6 + r() * .34;
+    const base = () => position.length / 3;
+    const point = (px: number, py: number, pz: number, t: number, part: number) => {
+      position.push(px, py, pz); // offset from the stem axis
+      flower.push(rx, rz, height, t);
+      own.push(x, z, part);
+    };
+    if (close) {
+      const s = base(), w = .007, c = Math.cos(a) * w, d = Math.sin(a) * w;
+      point(-d, 0, c, 0, STEM); point(d, 0, -c, 0, STEM); point(-d * .7, 0, c * .7, 1, STEM); point(d * .7, 0, -c * .7, 1, STEM);
+      index.push(s, s + 1, s + 2, s + 1, s + 3, s + 2);
     }
-    for (let p = 0; p < petals; p++) {
-      const next = (p + 1) % petals;
-      indices.push(cb, cb + 1 + p, cb + 1 + next);
-    }
-  }
-
-  const geo = new THREE.InstancedBufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-
-  const count = gridN * gridN;
-  const cells = new Float32Array(count * 2);
-  let k = 0;
-  for (let j = 0; j < gridN; j++) {
-    for (let i = 0; i < gridN; i++) {
-      cells[k++] = i;
-      cells[k++] = j;
+    // every head nods its own way
+    const tilt = .15 + r() * .5, nod = r() * Math.PI * 2, size = .062 + r() * .03;
+    const head = (u: number, v: number, lift: number, part: number) => {
+      const along = u * Math.cos(nod) + v * Math.sin(nod);
+      point(u - along * (1 - Math.cos(tilt)) * Math.cos(nod) + lift * Math.sin(tilt) * Math.cos(nod),
+        lift * Math.cos(tilt) - along * Math.sin(tilt),
+        v - along * (1 - Math.cos(tilt)) * Math.sin(nod) + lift * Math.sin(tilt) * Math.sin(nod), 1, part);
+    };
+    const h = base();
+    if (close) {
+      head(0, 0, -.012, HEART);
+      const rim = 8;
+      for (let p = 0; p < rim; p++) {
+        const lobe = p % 2 === 0, q = (p / rim) * Math.PI * 2 + a, reach = size * (lobe ? 1.12 : .84);
+        head(Math.cos(q) * reach, Math.sin(q) * reach, size * (lobe ? .52 : .7), PETAL - r() * .12);
+        index.push(h, h + 1 + p, h + 1 + ((p + 1) % rim));
+      }
+    } else {
+      const k = size * 1.45;
+      head(-k, 0, k * .4, PETAL); head(k, 0, k * .4, PETAL); head(0, -k, k * .55, PETAL); head(0, k, k * .55, PETAL);
+      index.push(h, h + 2, h + 1, h, h + 1, h + 3);
     }
   }
-  geo.setAttribute('aCell', new THREE.InstancedBufferAttribute(cells, 2));
-  geo.instanceCount = count;
-  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), WORLD_SIZE);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geo.setAttribute('aFlower', new THREE.Float32BufferAttribute(flower, 4)); // root x, root z, height, height along the stem
+  geo.setAttribute('aOwn', new THREE.Float32BufferAttribute(own, 3)); // cell x, cell z, part
+  geo.setIndex(index);
   return geo;
 }
 
-export class PoppyField {
-  readonly mesh: THREE.Mesh;
-  private readonly centerU = uniform(new THREE.Vector2(0, 0));
-  private readonly spanU = uniform(1);
-  private gridN: number;
+function poppyMaterial(g: Ground, spacing: number, from: [number, number] | null, to: [number, number], widen: number): THREE.MeshStandardNodeMaterial {
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
+  const flower = attribute('aFlower', 'vec4') as unknown as V4;
+  const own = attribute('aOwn', 'vec3') as unknown as V3;
+  const local = positionLocal as unknown as V3;
+  const t = flower.w as unknown as N;
+  const part = own.z as unknown as N;
 
-  constructor(
-    private heightTex: THREE.DataTexture,
-    private maskTex: THREE.DataTexture,
-    private minY: number,
-    private maxY: number,
-    gridN = 116,
-  ) {
-    this.gridN = gridN;
-    this.spanU.value = gridN * POPPY_CELL;
-    this.mesh = new THREE.Mesh(buildPoppyClusterGeometry(gridN), this.buildMaterial());
-    this.mesh.name = 'steppe-poppies';
-    this.mesh.frustumCulled = false;
-    this.mesh.castShadow = false;
-    this.mesh.receiveShadow = true;
+  const cell = worldCell(own.xy as unknown as V2);
+  const rnd = cellRandom(cell.add(511) as unknown as V2).toVar();
+  const centre = cell.add(.5).add(rnd.xy.sub(.5).mul(.9)).mul(spacing).toVar() as unknown as V2;
+  const angle = rnd.z.mul(Math.PI * 2) as unknown as N;
+  const root = centre.add(rotated(flower.xy as unknown as V2, angle)).toVar() as unknown as V2;
+  const mask = maskAt(g, centre).toVar() as unknown as V4;
+  const distance = length(centre.sub(vec2(cameraPosition.x, cameraPosition.z))).toVar() as unknown as N;
+  const seed = rnd.y as unknown as N;
+
+  // Random thresholds feather the drifts out into single flowers.
+  const dense = poppyCover(mask.a as unknown as N, texture(g.detail, centre.div(61)).level(float(0)).g as unknown as N);
+  const blooms = smoothstep(rnd.z.mul(.65), rnd.z.mul(.65).add(.18), dense);
+  let size = blooms.mul(growth(centre, mask, 6, 8.2, rnd.x.sub(.5) as unknown as N)).mul(rangeFade(distance, to[0], to[1], seed));
+  if (from) size = size.mul(float(1).sub(rangeFade(distance, from[0], from[1], seed)));
+  size = size.mul(smoothstep(.9, 2.6, distance)).mul(rnd.y.mul(.4).add(.8));
+
+  const ground = groundHeight(g, root).toVar() as unknown as N;
+  const gust = gustAt(centre, rnd.y.mul(2.2) as unknown as N).toVar() as unknown as N;
+  const contact = carContact(root, ground).toVar() as unknown as V3;
+  const lean = plantLean(gust, contact, .75).toVar() as unknown as V2;
+  const turned = rotated(local.xz as unknown as V2, angle);
+  const grown = size.mul(distance.div(widen).add(1));
+  const spine = bent(lean, t, flower.z.mul(size) as unknown as N, contact.y as unknown as N);
+  mat.positionNode = vec3(root.x, ground.sub(.03), root.y).add(spine).add(vec3(turned.x, local.y, turned.y).mul(grown));
+
+  mat.normalNode = upNormal;
+  const light = slopeLight(g, centre, turned.mul(3).add(lean.mul(.2)) as unknown as V2);
+
+  // Brick to carmine petals, darker toward the heart, translucent against the sun.
+  const petal = mix(vec3(.27, .016, .02), vec3(.43, .042, .026), rnd.x);
+  const head = mix(vec3(.05, .012, .014), petal, smoothstep(HEART, .9, part));
+  const eye = vec3(root.x, ground, root.y);
+  const into = pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 3).mul(smoothstep(.5, 1, part));
+  mat.colorNode = mix(vec3(.12, .14, .055).mul(t.mul(.7).add(.3)), head, smoothstep(.15, .35, part))
+    .mul(into.mul(vec3(.7, .4, .3)).add(1)).mul(gust.mul(.2).add(.9)).mul(light).toVarying('v_poppyCol');
+  return mat;
+}
+
+export class PoppyField extends Field {
+  private readonly index: GroundIndex;
+
+  constructor(private readonly g: Ground, quality: PlantQuality) {
+    super();
+    this.index = new GroundIndex(g);
+    this.group.name = 'steppe-poppies';
+    this.setQuality(quality);
   }
 
-  setDensity(grassGrid: number): void {
-    const next = Math.max(56, Math.round(grassGrid * 0.54));
-    if (next === this.gridN) return;
-    this.gridN = next;
-    this.spanU.value = next * POPPY_CELL;
-    const old = this.mesh.geometry;
-    this.mesh.geometry = buildPoppyClusterGeometry(next);
-    old.dispose();
-  }
-
-  update(carPos: THREE.Vector3, camForwardXZ: THREE.Vector3): void {
-    this.centerU.value.set(carPos.x + camForwardXZ.x * 13, carPos.z + camForwardXZ.z * 13);
-  }
-
-  private buildMaterial(): THREE.MeshStandardNodeMaterial {
-    const mat = new THREE.MeshStandardNodeMaterial({
-      roughness: 0.84,
-      metalness: 0,
-      side: THREE.DoubleSide,
+  protected build(q: PlantQuality): TileLayer[] {
+    const grows = (x: number, z: number) => this.index.mask(x, z, 3) > .36 && this.index.mask(x, z, 0) < .97;
+    const spacing = Math.sqrt(q.spacing), far = q.reach;
+    const near: [number, number] = [24 * far, 46 * far], away: [number, number] = [95 * far, 175 * far];
+    const layer = (name: string, close: boolean, from: [number, number] | null, to: [number, number], widen: number) => new TileLayer({
+      name, cells: 9, spacing, inner: from?.[0] ?? 0, outer: to[1], ground: this.index, grows,
+      geometry: patchGeometry(9, close), material: poppyMaterial(this.g, spacing, from, to, widen),
     });
-
-    const cell = attribute('aCell', 'vec2') as unknown as V2;
-    const uvAttr = attribute('uv', 'vec2') as unknown as V2;
-    const part = uvAttr.x as unknown as N; // 0 = stem, 0.45 = dark center, 1 = scarlet petals
-    const tip = uvAttr.y as unknown as N;
-
-    const span = this.spanU as unknown as N;
-    const halfSpan = span.mul(0.5);
-
-    // Hash integer world cells so camera motion cannot perturb a blade's random seed.
-    const worldCell = cell.add(floor(this.centerU.sub(halfSpan).div(POPPY_CELL)));
-    const baseXZ = worldCell.mul(POPPY_CELL) as V2;
-
-    const h1 = fract(sin(dot(worldCell, vec2(157.3, 289.1))).mul(43758.5453)) as N;
-    const h2 = fract(sin(dot(worldCell, vec2(313.7, 141.9))).mul(43758.5453)) as N;
-    const h3 = fract(sin(dot(worldCell, vec2(461.1, 397.3))).mul(43758.5453)) as N;
-
-    const jitter = vec2(h1.sub(0.5), h2.sub(0.5)).mul(POPPY_CELL * 0.9);
-    const clumpXZ = baseXZ.add(jitter) as V2;
-
-    const worldUv = clumpXZ.div(WORLD_SIZE).mul((HEIGHT_RES-1)/HEIGHT_RES).add(.5);
-    const mask = texture(this.maskTex, worldUv).level(float(0));
-    const roadMask = mask.r as unknown as N;
-    const poppyMask = mask.a as unknown as N;
-
-    // Only bloom inside natural sweeping steppe poppy carpets (soft organic edge, never uniform grid)
-    const distFromCenter = length(clumpXZ.sub(this.centerU));
-    const ringFade = fieldFade(distFromCenter,halfSpan,h1);
-    const insideBounds = float(1).sub(smoothstep(float(HALF_WORLD - 22), float(HALF_WORLD - 5), max(clumpXZ.x.abs(), clumpXZ.y.abs())));
-    const roadClear = float(1).sub(smoothstep(0.08, 0.45, roadMask));
-    // Threshold against per-cell random so patch borders feather organically into scattered solo poppies
-    const patchDensity = smoothstep(float(0.36), float(0.76), poppyMask);
-    const bloomKeep = smoothstep(h3.mul(0.65), h3.mul(0.65).add(0.18), patchDensity);
-    const randSize = float(0.75).add(h2.mul(0.55));
-    const clumpScale = roadClear.mul(ringFade).mul(insideBounds).mul(bloomKeep).mul(randSize) as N;
-
-    const rotA = h1.mul(6.2831853);
-    const cr = cos(rotA);
-    const sr = sin(rotA);
-    const loc = positionLocal as unknown as V3;
-    const rotPos = vec3(
-      loc.x.mul(cr).add(loc.z.mul(sr)),
-      loc.y,
-      loc.z.mul(cr).sub(loc.x.mul(sr)),
-    ).mul(clumpScale);
-
-    // Exact same wind waves + car bending as GrassField so poppies move with the steppe grass
-    const gust = steppeWindGustTSL(clumpXZ, h2);
-    const groundY = sampleHeightTSL(this.heightTex, clumpXZ, this.minY, this.maxY);
-    const bend = plantOffset(clumpXZ,groundY,gust,tip,clumpScale,rotPos.y);
-    mat.positionNode = vec3(clumpXZ.x,groundY,clumpXZ.y).add(rotPos).add(bend);
-
-    const nWorld = normalize(vec3(gust.mul(0.24), float(0.95), gust.mul(0.16)));
-    mat.normalNode = cameraViewMatrix.mul(vec4(nWorld, 0)).xyz.toVarying('v_poppyNormal').normalize();
-
-    // Natural muted Kazakh scarlet-vermilion petals + dark charcoal center + olive stem (never neon!)
-    const stemCol = vec3(0.14, 0.16, 0.065);
-    const centerCol = vec3(0.03, 0.025, 0.025);
-    const crimson = vec3(.37,.014,.027);
-    const vermilion = vec3(.56,.048,.037);
-    const petalCol = mix(crimson, vermilion, h1);
-    const headCol = mix(centerCol, petalCol, smoothstep(0.42, 0.85, part));
-    mat.colorNode = mix(stemCol, headCol, smoothstep(0.15, 0.35, part)).toVarying('v_poppyCol');
-
-    return mat;
-  }
-
-  dispose(): void {
-    this.mesh.geometry.dispose();
-    (this.mesh.material as THREE.Material).dispose();
+    return [layer('poppies-near', true, null, near, 90), layer('poppies-far', false, near, away, 70)];
   }
 }

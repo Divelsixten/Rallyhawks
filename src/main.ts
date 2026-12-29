@@ -107,17 +107,15 @@ async function main() {
   });
   look.setCondition('afternoon');
 
-  const grass = new GrassField(playground.heightTex, playground.maskTex, playground.minY, playground.maxY, look.quality.grassGrid);
-  const poppies = new PoppyField(playground.heightTex, playground.maskTex, playground.minY, playground.maxY, Math.round(look.quality.grassGrid * 0.54));
-  scene.add(grass.mesh, poppies.mesh);
+  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants)];
+  scene.add(...plants.map((p) => p.group));
 
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, { enabled: params.get('fx') !== '0' });
   fx.setQuality(look.qualityName);
   const carEvents = new CarEvents();
 
   look.onQuality = (q, name) => {
-    grass.setDensity(q.grassGrid);
-    poppies.setDensity(q.grassGrid);
+    for (const p of plants) p.setQuality(q.plants);
     fx.setQuality(name);
   };
 
@@ -126,15 +124,12 @@ async function main() {
     forward: new THREE.Vector3(1, 0, 0),
     velocity: vehicle.velocity,
   };
-  const camDir = new THREE.Vector3();
 
   // Warm shaders once before hiding the boot screen
   camState.forward.set(1, 0, 0).applyQuaternion(sim.renderRot);
   carAxis.value.set(camState.forward.x,camState.forward.z).normalize();
   chase.update(0, camState);
-  chase.camera.getWorldDirection(camDir).setY(0).normalize();
-  grass.update(sim.renderPos, camDir);
-  poppies.update(sim.renderPos, camDir);
+  for (const p of plants) p.update(chase.camera);
   look.update(0, sim.renderPos, innerWidth, innerHeight, chase.lens);
   fx.warmup();
   look.render();
@@ -218,9 +213,7 @@ async function main() {
 
     carAxis.value.set(camState.forward.x,camState.forward.z).normalize();
     chase.update(dt, camState);
-    chase.camera.getWorldDirection(camDir).setY(0).normalize();
-    grass.update(sim.renderPos, camDir);
-    poppies.update(sim.renderPos, camDir);
+    for (const p of plants) p.update(chase.camera);
     look.update(dt, sim.renderPos, innerWidth, innerHeight, chase.lens);
     fx.update(dt, vehicle, sim.renderPos, sim.renderRot, look);
 
