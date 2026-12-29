@@ -19,7 +19,7 @@ const binary = (name: string) => {
 const r = await initPhysics();
 const world = createWorld(r);
 const pg = buildPlayground({ meta: json('altai-dem'), valley: binary('altai-dem'), horizon: binary('altai-horizon'), course: json('altai-course') }, r, world);
-const car = json('cars/swift');
+const car = json('cars/vaz2108');
 const t = loadCarTuning(json('cars_tuning'), car, 'swift');
 const road = pg.road;
 const L = road.length;

@@ -1,9 +1,12 @@
 // A car GLB from tools/blender/export_car_glb.py: one body mesh with the material slots
 // as glTF materials, and four wheel nodes (wheel_fl/fr/rl/rr) with their origin at the
 // wheel centre. Paint1/2/3 and Rim vertices are white; the livery colours them.
+// Cars from tools/convert/car.mjs keep their own textures and have more that moves: each wheel hangs in a
+// hub (hub_fl/...) that steers and rises with it, and there is a steering_wheel.
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { CarData, Livery } from '../data';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { loadGlb } from '../data';
 import { cm } from '../ue';
 import { carMaterial } from '../look/materials';
@@ -22,7 +25,11 @@ export interface CarModel {
   pose(steer: number, wheels: { angle: number; compression: number }[]): void;
 }
 
-const loader = new GLTFLoader();
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+/** Turns of the steering wheel per turn of the front wheels. */
+const STEERING_RATIO = 9;
+/** Parts of a textured car that close its outline in the shadow maps; the rest would only cost triangles. */
+const CASTS = /^(carcass_2108R|carcass_2|outer|wheels)$/;
 
 export async function loadCarModel(car: CarData): Promise<CarModel> {
   const gltf = await loadGlb(loader, `assets/cars/${car.id}.glb`);
@@ -36,6 +43,11 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     if (!mesh.isMesh) return;
     const old = mesh.material as THREE.Material;
     const slot = old.name;
+    if ((old as THREE.MeshStandardMaterial).map) {
+      mesh.castShadow = CASTS.test(slot);
+      mesh.receiveShadow = !old.transparent;
+      return;
+    }
     if (!mats.has(slot)) mats.set(slot, carMaterial(slot));
     mesh.material = mats.get(slot)!;
     old.dispose();
@@ -43,14 +55,16 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     mesh.receiveShadow = true;
   });
 
-  const wheels = {} as Record<WheelKey, THREE.Object3D>;
+  const wheels = {} as Record<WheelKey, THREE.Object3D>, hubs = {} as Record<WheelKey, THREE.Object3D>;
   for (const k of WHEELS) {
     const w = gltf.scene.getObjectByName(`wheel_${k}`);
     if (!w) throw new Error(`${car.id}.glb: no wheel_${k}`);
     w.rotation.order = 'YZX'; // steer about Y after spinning about the axle (Z)
-    w.userData.restY = w.position.y;
+    const hub = hubs[k] = gltf.scene.getObjectByName(`hub_${k}`) ?? w;
+    hub.userData.restY = hub.position.y;
     wheels[k] = w;
   }
+  const steeringWheel = gltf.scene.getObjectByName('steering_wheel'), lean = steeringWheel?.quaternion.clone(), roll = new THREE.Quaternion(), AXIS = new THREE.Vector3(1, 0, 0);
 
   let livery = car.liveries[0];
   let grime = 0;
@@ -79,13 +93,14 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     },
     pose(steer, state) {
       WHEELS.forEach((k, i) => {
-        const w = wheels[k];
+        const w = wheels[k], hub = hubs[k];
         w.rotation.z = -state[i].angle; // rolling forward (+X) turns the wheel about -Z
-        w.rotation.y = k[0] === 'f' ? -steer : 0;
-        w.position.y = w.userData.restY + state[i].compression;
+        hub.rotation.y = k[0] === 'f' ? -steer : 0;
+        hub.position.y = hub.userData.restY + state[i].compression;
       });
+      if (steeringWheel) steeringWheel.quaternion.copy(lean!).multiply(roll.setFromAxisAngle(AXIS, steer * STEERING_RATIO));
     },
   };
-  model.setLivery(car.liveries[0]);
+  if (livery) model.setLivery(livery);
   return model;
 }
