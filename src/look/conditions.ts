@@ -3,7 +3,6 @@
 // turns it into plain numbers in three's units: directions in three axes, colours linear, fog per
 // metre. Colours in the file: "#hex" is sRGB (decoded to linear), arrays are linear already.
 import * as THREE from 'three/webgpu';
-import { applyLook, type WeatherDef } from '../game/weather';
 
 type Json = Record<string, unknown>;
 
@@ -133,10 +132,9 @@ export function pickCondition(json: ConditionsJson, asked: string | null, stage:
 }
 
 /** A condition, with the weather's look on top when one is given (weather.json look ops, UE ApplyLook). */
-export function resolveCondition(json: ConditionsJson, name: string, stage: string, weather?: WeatherDef | null): Condition {
+export function resolveCondition(json: ConditionsJson, name: string, stage = ''): Condition {
   let c = deepMerge(json.defaults, json.conditions[name]);
-  c = deepMerge(c, json.stage_overrides[stage]?.[name]);
-  if (weather) c = applyLook(c, weather, name);
+  c = deepMerge(c, json.stage_overrides?.[stage]?.[name]);
   const sun = c.sun as Json, sunP = (sun.props ?? {}) as Json;
   const sky = ((c.sky_light as Json)?.props ?? {}) as Json;
   const fog = (c.fog as Json) ?? {}, fp = (fog.props ?? {}) as Json;

@@ -37,8 +37,19 @@ export interface AudioManifest {
   music: Record<string, MusicEntry>;
 }
 
-export { loadVolumes, saveVolumes, type UserVolumes } from '../settings';
-import { loadVolumes, saveVolumes, type UserVolumes } from '../settings';
+export interface UserVolumes {
+  master: number;
+  muted: boolean;
+  groups: Record<Group, number>;
+}
+
+const DEFAULT_VOLUMES: UserVolumes = {
+  master: 0.85,
+  muted: false,
+  groups: { engine: 1, surface: 1, sfx: 1, ambience: 0.7, crowd: 0, music: 0, ui: 1, weather: 0 },
+};
+export const loadVolumes = (): UserVolumes => ({ ...DEFAULT_VOLUMES, groups: { ...DEFAULT_VOLUMES.groups } });
+export const saveVolumes = (_v: UserVolumes): void => {};
 
 /** Where the listener is (on the car, like UE's listener override) and which way is right on screen. */
 export interface Listener {
