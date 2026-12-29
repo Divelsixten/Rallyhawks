@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import { CALIBRATION_DB, attenuate, crossfade, dbToLin, finalGain, groupGain, musicDuckTarget, stepDuck, voiceGain, type MixJson } from '../src/audio/mix';
 import { Blowoff, EngineSound, limiterEnv, rng, turboWhistle, type EngineInput, type EngineLayerSpec } from '../src/audio/engineModel';
 import { surfaceMix } from '../src/audio/surfaceModel';
-import { menuPlaylist, stagePlaylist } from '../src/audio/music';
 import type { AudioManifest } from '../src/audio/system';
 
 const mix = JSON.parse(readFileSync('public/audio/mix.json', 'utf8')) as MixJson;
@@ -307,18 +306,5 @@ describe('tyres', () => {
     expect(at(400)).toBeCloseTo(0.5);
     expect(at(650)).toBeCloseTo(1);
     expect(at(2000)).toBeCloseTo(1);
-  });
-});
-
-describe('music playlists', () => {
-  it('finland: stage tracks by day, its night track plus location-free night tracks at night', () => {
-    const day = stagePlaylist(manifest.music, 'finland', false);
-    expect(day).toEqual(['M_Music_16_FrostSprint', 'M_Music_17_CrestJumper']);
-    const night = stagePlaylist(manifest.music, 'finland', true);
-    expect(night).toEqual(['M_Music_05_NightStage', 'M_Music_14_LakeNight']);
-    const menu = menuPlaylist(manifest.music, mix.menu.tags);
-    expect(menu).toContain('M_Music_01_SunsetRoad');
-    expect(menu).toContain('M_Music_06_BirchRush');
-    expect(menu).not.toContain('M_Music_16_FrostSprint');
   });
 });

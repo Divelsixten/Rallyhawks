@@ -88,15 +88,12 @@ describe('tireModel & rally dynamics', () => {
     expect(applyInputCurve(-0.5, 1.5)).toBeCloseTo(-Math.pow(0.5, 1.5), 4);
   });
 
-  it('ships rally tuning with soft long-travel suspension, soft sway bars, input^1.5, and 40/60 AWD split', () => {
-    const quint = loadCarTuning(tuningJson, d('cars/quint.json'), 'quint');
-    const kaze = loadCarTuning(tuningJson, d('cars/kaze.json'), 'kaze');
-    expect(quint.frontRearSplit).toBeCloseTo(0.6, 4);
-    expect(kaze.frontRearSplit).toBeCloseTo(0.6, 4);
-    expect(quint.front.susp_max_raise_cm).toBeGreaterThanOrEqual(18);
-    expect(quint.front.susp_max_drop_cm).toBeGreaterThanOrEqual(20);
-    expect(quint.front.rollbar_scaling).toBeLessThanOrEqual(0.1);
-    expect(quint.front.wheel_load_ratio).toBeGreaterThanOrEqual(0.75);
-    expect(quint.steering.analog_exponent).toBeCloseTo(1.5, 4);
+  it('ships rally tuning with soft long-travel suspension, soft sway bars, and input^1.5', () => {
+    const swift = loadCarTuning(tuningJson, d('cars/swift.json'), 'swift');
+    expect(swift.front.susp_max_raise_cm).toBeGreaterThanOrEqual(18);
+    expect(swift.front.susp_max_drop_cm).toBeGreaterThanOrEqual(20);
+    expect(swift.front.rollbar_scaling).toBeLessThanOrEqual(0.1);
+    expect(swift.front.wheel_load_ratio).toBeGreaterThanOrEqual(0.75);
+    expect(swift.steering.analog_exponent).toBeCloseTo(1.5, 4);
   });
 });

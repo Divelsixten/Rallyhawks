@@ -51,9 +51,9 @@ function gzipGlbs(): Plugin {
   };
 }
 
-// Serve the app at / in both dev and build for AI Studio hosting.
+// Relative base so the built site works both at / and under /Rallyhawks/ on GitHub Pages.
 export default defineConfig(({ command }) => ({
-  base: '/',
+  base: './',
   server: {
     host: '0.0.0.0',
     port: 3000,
