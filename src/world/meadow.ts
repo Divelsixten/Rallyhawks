@@ -33,9 +33,9 @@ export function strawTone(dry: N) {
 /** Pale feather-grass plumes (Stipa), the bright strokes of the steppe. */
 export const PLUME = vec3(.49,.35,.155);
 
-/** Where feather grass stands, 0..1: broad drifts, a few stems everywhere, hardly any among the poppies. */
-export function featherCover(drift: N, poppy: N) {
-  return smoothstep(.44,.66,drift).mul(.66).add(.06).mul(float(1).sub(poppy.mul(.9)));
+/** Where feather grass stands, 0..1: broad drifts, a few stems everywhere, hardly any among the poppies or in the damp woods. */
+export function featherCover(drift: N, poppy: N, dry: N) {
+  return smoothstep(.44,.66,drift).mul(.66).add(.06).mul(float(1).sub(poppy.mul(.9))).mul(smoothstep(.22,.42,dry));
 }
 
 /** The closed canopy seen from far away. The far tufts and the bare terrain beyond them share it. */
@@ -94,12 +94,12 @@ export function terrainMaterial(maskTex: THREE.DataTexture, detail: THREE.DataTe
   const cover = texture(buildCoverMap(),coverUV);
   const glints = cover.r.sub(.5).mul(.62).add(dirt.b.sub(.5).mul(.26)).add(strand.g.sub(.5).mul(.3));
   const litter = meadowBase(dry).mul(glints.add(.62));
-  const canopy = canopyTone(dry,featherCover(drift.r,m.a),light).mul(glints.add(1));
+  const canopy = canopyTone(dry,featherCover(drift.r,m.a,m.b),light).mul(glints.add(1));
   const grass = mix(litter,canopy,smoothstep(26,95,eye.div(plantReach)));
   const patch = poppyCover(m.a.add(strand.g.sub(.5).mul(.2)),texture(detail,p.div(61)).g);
   const haze = smoothstep(.22,.76,stone.g.mul(.45).add(strand.g.mul(.25)).add(drift.g.mul(.3)));
   const petals = cover.g.mul(1.18).add(dirt.b.sub(.51).mul(.61)).mul(far);
-  const flowers = patch.mul(saturate(petals.add(haze.mul(.24))));
+  const flowers = patch.mul(saturate(petals.add(haze.mul(.1))));
   const reds = mix(vec3(.27,.014,.025),vec3(.47,.03,.035),light);
   const meadow = mix(grass,reds,flowers);
   const floor = mix(mix(meadow,shoulder,verge.mul(m.r)),gravel,lane.mul(smoothstep(.08,.5,m.r)));

@@ -3,7 +3,7 @@ import type { Vector3 } from 'three';
 import type { Road } from '../sim/road';
 import type { Arcade } from '../sim/arcade';
 import type { Simulation } from '../sim/simulation';
-import { HALF_WORLD, type Playground } from '../world/playground';
+import { HALF_WORLD, WATER_Y, type Playground } from '../world/playground';
 
 type Point = Pick<Vector3, 'x' | 'z'>;
 type Line = ReturnType<Road['sampleAt']> & { reach: number };
@@ -62,9 +62,9 @@ export class CircuitClock {
   }
 }
 
-/** Edge of the physical terrain. The mountain panorama beyond it has no collider. */
-export function outsideTerrain(position: Vector3, halfSize: number, minY: number): boolean {
-  return Math.abs(position.x) >= halfSize || Math.abs(position.z) >= halfSize || position.y < minY - 3;
+/** Off the edge of the terrain (the panorama beyond it has no collider) or afloat in the lake. */
+export function outsideTerrain(position: Vector3): boolean {
+  return Math.abs(position.x) >= HALF_WORLD || Math.abs(position.z) >= HALF_WORLD || position.y < WATER_Y - .5;
 }
 
 /** Share the same timing and recovery logic between the live game and the Rapier test. */
@@ -87,7 +87,7 @@ export function attachCircuit(sim: Simulation, arcade: Arcade, pg: Playground, o
   arcade.findReset = () => roadPose(0.35 - vehicle.a.recover_drop_cm / 100);
   arcade.onRecovered = snap;
   sim.onStep = dt => {
-    if (outsideTerrain(vehicle.position, HALF_WORLD, pg.minY)) recover();
+    if (outsideTerrain(vehicle.position)) recover();
     else clock.step(dt, vehicle.position, vehicle.velocity);
   };
   const spawn = pg.spawn();

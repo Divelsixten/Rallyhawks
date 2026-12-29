@@ -3,8 +3,8 @@
 import * as THREE from 'three/webgpu';
 import { float } from 'three/tsl';
 import { occluder } from '../look/materials';
+import type { Station } from './course';
 
-type Station = { x: number; z: number; s: number; tx: number; tz: number; curvature: number };
 type Ground = (x:number, z:number) => number;
 
 const carbon = new THREE.Color('#252b30');
@@ -56,7 +56,7 @@ function finishBanner(width: number) {
   return face;
 }
 
-export function courseMarks(loop: Station[], ground: Ground, halfWidth: number, crests: number[]) {
+export function courseMarks(loop: Station[], ground: Ground, crests: number[], village: [number, number]) {
   const group = new THREE.Group();
   group.name = 'course-marks';
   const posts: THREE.Matrix4[] = [], colours: THREE.Color[] = [];
@@ -78,7 +78,7 @@ export function courseMarks(loop: Station[], ground: Ground, halfWidth: number, 
   };
 
   station(loop[0],0);
-  const span = halfWidth + 1.3;
+  const span = loop[0].half + 1.3;
   for (const sign of [-1,1]) {
     const z = span * sign;
     box(0,3.46,z,.36,8.1,.36,carbon);
@@ -93,11 +93,11 @@ export function courseMarks(loop: Station[], ground: Ground, halfWidth: number, 
 
   // One reflective face per marker. Each stripe points into the actual bend.
   const v = new THREE.Vector3();
-  for (let i=6; i<loop.length; i+=4) {
+  for (let i=6; i<loop.length; i+=6) {
     const s=loop[i];
-    if (Math.abs(s.curvature)<.095 || crests.some(crest => Math.abs(crest-s.s)<7)) continue;
+    if (Math.abs(s.curvature)<.0085 || (s.s>village[0]-15 && s.s<village[1]+15) || crests.some(crest => Math.abs(crest-s.s)<7)) continue;
     const turn = Math.sign(s.curvature);
-    station(s,-turn*(halfWidth+1.84),turn*.21);
+    station(s,-turn*(s.half+1.84),turn*.21);
     box(.08,.52,0,.104,1.55,.104,carbon);
     box(.08,.81,0,.108,.12,.108,linen);
     box(0,1.32,0,.095,.79,.84,carbon);
@@ -114,7 +114,7 @@ export function courseMarks(loop: Station[], ground: Ground, halfWidth: number, 
   for (const distance of crests) {
     const s = loop.reduce((a,b) => Math.abs(a.s-distance) < Math.abs(b.s-distance) ? a : b);
     for (const side of [-1,1]) {
-      station(s,side*(halfWidth+1.06));
+      station(s,side*(s.half+1.06));
       box(0,.57,0,.103,1.56,.103,carbon);
       box(0,1.47,0,.114,.4,.114,yellow);
       box(0,1.135,0,.114,.094,.114,linen);

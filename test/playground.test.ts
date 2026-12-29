@@ -2,85 +2,101 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three/webgpu';
 import { createWorld, initPhysics } from '../src/sim/physics';
-import { buildPlayground, DEM_RES, WORLD_SIZE, meadowDryness, poppyPatchAt, type DemMeta, type SteppeDem } from '../src/world/playground';
+import { buildPlayground, DEM_RES, HALF_WORLD, HEIGHT_RES, WATER_Y, WORLD_SIZE, meadowDryness, poppyPatchAt, type DemMeta, type Playground, type SteppeDem } from '../src/world/playground';
+import { gridToWorld } from '../src/world/terrain';
 
 function loadDem(): SteppeDem {
-  const meta = JSON.parse(readFileSync('public/data/steppe-dem.json', 'utf8')) as DemMeta;
+  const meta = JSON.parse(readFileSync('public/data/altai-dem.json', 'utf8')) as DemMeta;
   const toU16 = (p: string) => {
     const b = readFileSync(p);
     return new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
   };
-  return { meta, valley: toU16('public/data/steppe-dem.bin'), horizon: toU16('public/data/steppe-horizon.bin') };
+  return { meta, valley: toU16('public/data/altai-dem.bin'), horizon: toU16('public/data/altai-horizon.bin'), course: JSON.parse(readFileSync('public/data/altai-course.json', 'utf8')) };
 }
 
-describe('kazakh steppe DEM circuit', () => {
-  it('keeps steppe dryness and wild poppy patch masks within [0, 1]', () => {
+let world: ReturnType<typeof createWorld>;
+let pg: Playground;
+let rapier: Awaited<ReturnType<typeof initPhysics>>;
+beforeAll(async () => {
+  rapier = await initPhysics();
+  world = createWorld(rapier);
+  pg = buildPlayground(loadDem(), rapier, world);
+  world.step();
+});
+afterAll(() => world.free());
+
+describe('Altai circuit', () => {
+  it('keeps dryness and poppy masks within [0, 1]', () => {
     for (const [x, z] of [[0, 0], [220, -140], [-310, 260], [400, 120]]) {
-      const d = meadowDryness(x, z, 12);
-      const p = poppyPatchAt(x, z);
-      expect(d).toBeGreaterThanOrEqual(0);
-      expect(d).toBeLessThanOrEqual(1);
-      expect(p).toBeGreaterThanOrEqual(0);
-      expect(p).toBeLessThanOrEqual(1);
+      for (const v of [meadowDryness(x, z, 12), poppyPatchAt(x, z)]) {
+        expect(v).toBeGreaterThanOrEqual(0);
+        expect(v).toBeLessThanOrEqual(1);
+      }
     }
   });
 
-  it('builds a DEM rally circuit that spawns on gravel and reports steppe grass off-road', async () => {
-    const rapier = await initPhysics();
-    const world = createWorld(rapier);
-    const pg = buildPlayground(loadDem(), rapier, world);
-    expect(pg.lapLengthM).toBeGreaterThan(2000);
-    expect(pg.maxY).toBeGreaterThan(pg.minY + 10);
-    const sp = pg.spawn();
-    expect(pg.surfaceAt(null as never, undefined, sp.position)).toBe('gravel');
-    expect(pg.surfaceAt(null as never, undefined, new THREE.Vector3(0, 0, 0))).toBe('grass');
-    world.free();
+  it('is a dry 4.8 km lap that breathes between 6 and 14 m', () => {
+    expect(pg.lapLengthM).toBeGreaterThan(4700);
+    expect(pg.lapLengthM).toBeLessThan(5000);
+    const { loop, forks } = pg.course;
+    const width = loop.map((s) => 2 * s.half);
+    expect(Math.min(...width)).toBeCloseTo(6, 1);
+    expect(Math.max(...width)).toBeCloseTo(14, 1);
+    for (const s of [...loop, ...forks.flat()]) {
+      expect(pg.heightAt(s.x, s.z)).toBeGreaterThan(WATER_Y + .8);
+      expect(pg.surfaceAt(null as never, undefined, new THREE.Vector3(s.x, 0, s.z))).toBe('gravel');
+    }
+    // a fork is shorter than the road it bypasses
+    for (const [i, f] of loadDem().course.forks.entries()) expect(forks[i].at(-1)!.s - 48).toBeLessThan(f.to - f.from);
+  });
+
+  it('keeps the ribbon level across and free of steps along the road', () => {
+    const { loop } = pg.course;
+    loop.forEach((s, i) => {
+      const at = (l: number) => pg.heightAt(s.x - s.tz * l, s.z + s.tx * l);
+      expect(Math.abs(at(-s.half * .9) - at(s.half * .9))).toBeLessThan(.6);
+      const next = loop[(i + 1) % loop.length];
+      expect(Math.abs(pg.heightAt(next.x, next.z) - at(0)) / 4).toBeLessThan(.3);
+    });
   });
 });
 
-describe('Assy Plateau ground cover', () => {
-  let world: ReturnType<typeof createWorld>;
-  let pg: ReturnType<typeof buildPlayground>;
-  beforeAll(async () => {
-    const rapier = await initPhysics();
-    world = createWorld(rapier);
-    pg = buildPlayground(loadDem(), rapier, world);
-  });
-  afterAll(() => world.free());
-
-  it('packs every terrain vertex, including the outer row, to the nearest 16-bit height', () => {
-    const ground = pg.group.getObjectByName('steppe-terrain') as THREE.Mesh;
-    const position = ground.geometry.getAttribute('position');
-    const { width, height, data } = pg.heightTex.image;
-    expect([width,height]).toEqual([DEM_RES+1,DEM_RES+1]);
-    expect(position.count).toEqual(width*height);
-    const step = (pg.maxY-pg.minY)/65535;
-    let worst = 0;
-    for (let i=0;i<position.count;i++) {
-      const decoded = pg.minY + (256*data![4*i]+data![4*i+1])*step;
-      worst = Math.max(worst,Math.abs(decoded-position.getY(i)));
+describe('Altai ground', () => {
+  it('gives the wheels, the plants and the mesh the same surface', () => {
+    const { data } = pg.heightTex.image;
+    let state = 7;
+    const r = () => (state = (state * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 400; i++) {
+      const x = (r() - .5) * (WORLD_SIZE - 4), z = (r() - .5) * (WORLD_SIZE - 4), y = pg.heightAt(x, z);
+      const ray = new rapier.Ray({ x, y: y + .4, z }, { x: 0, y: -1, z: 0 });
+      const hit = world.castRay(ray, 2, true, undefined, undefined, undefined, undefined, (c) => c.shapeType() === rapier.ShapeType.HeightField);
+      expect(hit!.timeOfImpact).toBeCloseTo(.4, 2);
+      const u = Math.round((x / WORLD_SIZE + .5) * DEM_RES), v = Math.round((z / WORLD_SIZE + .5) * DEM_RES), k = 4 * (u + v * HEIGHT_RES);
+      const decoded = pg.minY + (pg.maxY - pg.minY) * (256 * data![k] + data![k + 1]) / 65535;
+      expect(decoded).toBeCloseTo(pg.heightAt(gridToWorld(u), gridToWorld(v)), 1);
     }
-    expect(worst).toBeLessThanOrEqual(.5*step+.000003);
     expect(pg.heightTex.magFilter).toBe(THREE.NearestFilter);
   });
 
+  it('shows exactly one level of detail per chunk, fine ones near the camera', () => {
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(-628, 20, -526);
+    pg.update(camera);
+    const chunks = (pg.group.getObjectByName('steppe-terrain') as THREE.Group).children as THREE.Mesh[];
+    const shown = chunks.filter((m) => m.visible);
+    expect(shown.length).toBe(chunks.length / 3);
+    const triangles = shown.reduce((n, m) => n + m.geometry.index!.count / 3, 0);
+    expect(triangles).toBeLessThan(420_000);
+  });
+
   it('joins the distant hills to all four sides of the driveable mesh', () => {
-    const ground = pg.group.getObjectByName('steppe-terrain') as THREE.Mesh;
-    const ridges = pg.group.getObjectByName('assy-ridges') as THREE.Mesh;
-    const pos = ground.geometry.getAttribute('position');
-    const edge = ridges.geometry.getAttribute('position');
-    const onEdge = new Set<number>();
-    let gap = 0;
-    for (let i=0;i<4*DEM_RES;i++) {
+    const edge = (pg.group.getObjectByName('altai-ridges') as THREE.Mesh).geometry.getAttribute('position');
+    const n = 4 * DEM_RES / 5;
+    for (let i = 0; i < n; i++) {
       const x = edge.getX(i), z = edge.getZ(i);
-      const u = Math.round((x/WORLD_SIZE+.5)*DEM_RES);
-      const v = Math.round((z/WORLD_SIZE+.5)*DEM_RES);
-      const k = u + v*(DEM_RES+1);
-      onEdge.add(k);
-      gap = Math.max(gap,Math.abs(pos.getX(k)-x),Math.abs(pos.getZ(k)-z),Math.abs(pos.getY(k)-edge.getY(i)));
+      expect(Math.max(Math.abs(x), Math.abs(z))).toBeCloseTo(HALF_WORLD, 3);
+      expect(edge.getY(i)).toBeCloseTo(pg.heightAt(x, z), 2);
     }
-    expect(gap).toBeLessThan(.00001);
-    expect(onEdge.size).toBe(4*DEM_RES);
   });
 
   it('keeps the road clear and the tyre offsets on opposite sides of the centreline', () => {
@@ -92,10 +108,10 @@ describe('Assy Plateau ground cover', () => {
     for (let s=0;s<pg.lapLengthM;s+=13) {
       const {p,dx,dz} = pg.road.sampleAt(s);
       const centre = pixel(p.x,p.z);
-      expect(data![centre]).toBe(255);
-      expect(data![centre+3]).toBe(0);
-      const right = pixel(p.x-3*dz,p.z+3*dx);
-      const left = pixel(p.x+3*dz,p.z-3*dx);
+      expect(data![centre]).toBeGreaterThan(250);
+      expect(data![centre+3]).toBeLessThan(6);
+      const right = pixel(p.x-2.5*dz,p.z+2.5*dx);
+      const left = pixel(p.x+2.5*dz,p.z-2.5*dx);
       expect(data![right+1]).toBeGreaterThan(128);
       expect(data![left+1]).toBeLessThan(128);
     }

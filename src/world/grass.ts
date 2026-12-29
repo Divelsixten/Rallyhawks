@@ -6,7 +6,7 @@
 // terrain share one wind (meadow.ts), one drift map for the plumes and one palette.
 import * as THREE from 'three/webgpu';
 import {
-  attribute, cameraPosition, cos, dot, float, length, max, mix, normalize, positionLocal, pow, saturate,
+  attribute, cameraPosition, cos, dot, float, length, max, mix, normalize, positionGeometry, pow, saturate,
   sign, sin, smoothstep, step, texture, vec2, vec3,
 } from 'three/tsl';
 import { fogU } from '../look/fog';
@@ -114,7 +114,7 @@ function grassMaterial(g: Ground, o: Range): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
   const stem = attribute('aStem', 'vec4') as unknown as V4;
   const look = attribute('aLook', 'vec4') as unknown as V4;
-  const local = positionLocal as unknown as V3;
+  const local = positionGeometry as unknown as V3; // positionLocal turns into the placed vertex before the colour is computed
   const t = local.y as unknown as N;
   const plume = look.x as unknown as N;
 
@@ -128,7 +128,7 @@ function grassMaterial(g: Ground, o: Range): THREE.MeshStandardNodeMaterial {
   const mask = maskAt(g, centre).toVar() as unknown as V4;
   const drift = texture(g.detail, centre.div(226)).level(float(0)).toVar() as unknown as V4;
   const dry = saturate(mask.b.add(drift.g.sub(.5).mul(.4)).add(rnd.x.sub(.5).mul(.24))) as unknown as N;
-  const cover = featherCover(drift.r as unknown as N, mask.a as unknown as N);
+  const cover = featherCover(drift.r as unknown as N, mask.a as unknown as N, mask.b as unknown as N);
 
   const ground = groundHeight(g, root).toVar() as unknown as N;
   const eye = vec3(root.x, ground, root.y).toVar() as unknown as V3;
@@ -162,9 +162,9 @@ function grassMaterial(g: Ground, o: Range): THREE.MeshStandardNodeMaterial {
   // Light only reaches down so far between the stems. Looking into the sun, tips and plumes glow.
   const shade = smoothstep(-.05, .95, t).mul(.78).add(.22);
   const depth = mix(shade, float(1), max(float(1).sub(edge).mul(.45), o.merge * .62));
-  const leafTone = strawTone(dry).mul(look.y).mul(rnd.z.mul(.26).add(.87)).mul(gust.mul(t).mul(.31).add(.49));
+  const leafTone = strawTone(dry).mul(look.y).mul(rnd.z.mul(.26).add(.87)).mul(gust.mul(t).mul(.62).add(.8));
   const body = mix(leafTone, canopyTone(dry, cover, gust).mul(1.08).mul(look.y), o.merge).mul(depth);
-  const silk = PLUME.mul(look.y).mul(gust.mul(.4).add(.46));
+  const silk = PLUME.mul(look.y).mul(gust.mul(.55).add(.72));
   const into = pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 3).mul(max(t.sub(.25), 0));
   const glow = vec3(.62, .46, .22).mul(into).mul(plume.mul(.6).add(.75)).add(1);
   mat.colorNode = mix(body, silk, plume).mul(glow).mul(light).toVarying('v_grassCol');

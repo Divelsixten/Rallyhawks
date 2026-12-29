@@ -1,5 +1,5 @@
-// Rallyhawks — Kazakh Steppe Rally Circuit (real SE Kazakhstan DEM, wild red poppies,
-// WebGPU wind-swept steppe grass, lenient crest-jumping physics, lap timer).
+// Rallyhawks — a rally circuit in the Kazakh Altai: real terrain, wind-swept steppe grass,
+// a lake, a village, and lenient crest-jumping physics.
 import './style.css';
 import * as THREE from 'three/webgpu';
 import { load, loadCar, publicUrl, type CameraData } from './data';
@@ -24,6 +24,7 @@ import { events as fxEvents } from './game/events';
 import { createRenderer, dofOptions, gpuName, lookOverrides, type DofJson } from './boot';
 import { attachCircuit } from './game/circuit';
 import { buildPlayground, type DemMeta, type SteppeDem } from './world/playground';
+import type { CourseData } from './world/course';
 import { carAxis } from './world/meadow';
 import { GrassField } from './world/grass';
 import { PoppyField } from './world/poppies';
@@ -47,19 +48,20 @@ async function main() {
   const pinnedQuality = qParam && QUALITY[qParam] ? qParam : null;
   const { renderer, backend } = await createRenderer(params, !pinnedQuality);
 
-  const [camCfg, car, tuningJson, rapier, conditions, fxCfg, demMeta, valleyDem, horizonDem] = await Promise.all([
+  const [camCfg, car, tuningJson, rapier, conditions, fxCfg, demMeta, valleyDem, horizonDem, courseData] = await Promise.all([
     load<CameraData & { dof: DofJson }>('camera.json'),
     loadCar(CAR_ID),
     load<Record<string, unknown>>('cars_tuning.json'),
     initPhysics(),
     load<ConditionsJson>('conditions.json'),
     load<FxJson>('fx.json'),
-    load<DemMeta>('steppe-dem.json'),
-    loadUint16('data/steppe-dem.bin'),
-    loadUint16('data/steppe-horizon.bin'),
+    load<DemMeta>('altai-dem.json'),
+    loadUint16('data/altai-dem.bin'),
+    loadUint16('data/altai-horizon.bin'),
+    load<CourseData>('altai-course.json'),
   ]);
 
-  const dem: SteppeDem = { meta: demMeta, valley: valleyDem, horizon: horizonDem };
+  const dem: SteppeDem = { meta: demMeta, valley: valleyDem, horizon: horizonDem, course: courseData };
   const scene = new THREE.Scene();
   const world = createWorld(rapier);
   const playground = buildPlayground(dem, rapier, world);
@@ -129,6 +131,7 @@ async function main() {
   camState.forward.set(1, 0, 0).applyQuaternion(sim.renderRot);
   carAxis.value.set(camState.forward.x,camState.forward.z).normalize();
   chase.update(0, camState);
+  playground.update(chase.camera);
   for (const p of plants) p.update(chase.camera);
   look.update(0, sim.renderPos, innerWidth, innerHeight, chase.lens);
   fx.warmup();
@@ -213,6 +216,7 @@ async function main() {
 
     carAxis.value.set(camState.forward.x,camState.forward.z).normalize();
     chase.update(dt, camState);
+    playground.update(chase.camera);
     for (const p of plants) p.update(chase.camera);
     look.update(dt, sim.renderPos, innerWidth, innerHeight, chase.lens);
     fx.update(dt, vehicle, sim.renderPos, sim.renderRot, look);

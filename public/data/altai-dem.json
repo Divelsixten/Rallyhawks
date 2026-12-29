@@ -1,0 +1,16 @@
+{
+  "source": "AWS Terrarium DEM, Bukhtarma reservoir, 49.305 N 84.1113 E",
+  "verticalScale": 0.8,
+  "valley": {
+    "res": 361,
+    "sizeM": 1800,
+    "minM": -8.0,
+    "scaleM": 226.596
+  },
+  "horizon": {
+    "res": 257,
+    "sizeM": 18000,
+    "minM": -8.0,
+    "scaleM": 406.098
+  }
+}

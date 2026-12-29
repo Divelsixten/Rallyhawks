@@ -12,7 +12,7 @@ import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { U } from '../look/uniforms';
 import { breeze, carAxis } from './meadow';
-import { DEM_RES, HALF_WORLD, HEIGHT_RES, WORLD_SIZE } from './playground';
+import { DEM_RES, HALF_WORLD, HEIGHT_RES, WORLD_SIZE } from './terrain';
 
 export type N = THREE.Node<'float'>;
 export type V2 = THREE.Node<'vec2'>;
@@ -38,7 +38,7 @@ const WIND = vec2(0.84, 0.54);
 
 /** Piecewise planar interpolation on the exact triangles of the physics surface. */
 export function groundHeight(g: Ground, xz: V2): N {
-  const size = DEM_RES + 1;
+  const size = HEIGHT_RES;
   const f = clamp(xz.div(WORLD_SIZE).add(.5).mul(DEM_RES), 0, DEM_RES - .0001);
   const cell = floor(f);
   const uv = cell.add(.5).div(size);
@@ -61,7 +61,7 @@ export const upNormal = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz as unknown as
 
 /** Direct light on the slope under a plant, tipped by `lean`, relative to flat ground. */
 export function slopeLight(g: Ground, xz: V2, lean: V2): N {
-  const uv = clamp(xz.div(WORLD_SIZE).add(.5), 0, 1).mul(DEM_RES / (DEM_RES + 1)).add(.5 / (DEM_RES + 1));
+  const uv = clamp(xz.div(WORLD_SIZE).add(.5), 0, 1).mul(DEM_RES / HEIGHT_RES).add(.5 / HEIGHT_RES);
   const n = (texture(g.slopeTex, uv).level(float(0)) as unknown as V4).xy.sub(.5).mul(2);
   const up = float(1).sub(dot(n, n)).max(.05).sqrt();
   const lit = dot(normalize(vec3(n.x.add(lean.x), up, n.y.add(lean.y))), fogU.toSun).div(max(fogU.toSun.y, .1));
@@ -86,7 +86,7 @@ export function growth(xz: V2, mask: V4, from: number, to: number, ragged: N): N
 }
 
 export const maskAt = (g: Ground, xz: V2): V4 =>
-  texture(g.maskTex, xz.div(WORLD_SIZE).mul((HEIGHT_RES - 1) / HEIGHT_RES).add(.5)).level(float(0)) as unknown as V4;
+  texture(g.maskTex, xz.div(WORLD_SIZE).mul(DEM_RES / HEIGHT_RES).add(.5)).level(float(0)) as unknown as V4;
 
 /** 0 = lull, 1 = the crest of a gust. */
 export const gustAt = (xz: V2, phase: N): N => smoothstep(-.8, .95, breeze(xz, phase)) as N;
@@ -140,13 +140,13 @@ export class GroundIndex {
   height(x: number, z: number): number {
     const d = this.g.heightTex.image.data as Uint8Array;
     const at = (v: number) => Math.min(DEM_RES, Math.max(0, Math.round((v / WORLD_SIZE + .5) * DEM_RES)));
-    const k = 4 * (at(x) + at(z) * (DEM_RES + 1));
+    const k = 4 * (at(x) + at(z) * HEIGHT_RES);
     return this.g.minY + (this.g.maxY - this.g.minY) * (d[k] * 256 + d[k + 1]) / 65535;
   }
 
   /** Mask channel 0..1 (0 road, 2 dryness, 3 poppies). */
   mask(x: number, z: number, channel: number): number {
-    const at = (v: number) => Math.min(HEIGHT_RES - 1, Math.max(0, Math.floor((v / WORLD_SIZE + .5) * HEIGHT_RES)));
+    const at = (v: number) => Math.min(DEM_RES, Math.max(0, Math.round((v / WORLD_SIZE + .5) * DEM_RES)));
     return (this.g.maskTex.image.data as Uint8Array)[4 * (at(x) + at(z) * HEIGHT_RES) + channel] / 255;
   }
 }

@@ -1,0 +1,138 @@
+// Repeatable Rapier runs. No renderer, browser, network or dependency on a local save.
+// node --import tsx tools/check/altai.ts
+import { readFileSync } from 'node:fs';
+import { CircuitClock, outsideTerrain } from '../../src/game/circuit';
+import { Road } from '../../src/sim/road';
+import { createArcade } from '../../src/sim/arcade';
+import { createWorld, initPhysics, PHYSICS_DT } from '../../src/sim/physics';
+import { Simulation } from '../../src/sim/simulation';
+import { loadCarTuning } from '../../src/sim/tuning';
+import { noInput, Vehicle } from '../../src/sim/vehicle';
+import { buildPlayground } from '../../src/world/playground';
+
+const json = (name: string) => JSON.parse(readFileSync('public/data/' + name + '.json', 'utf8'));
+const binary = (name: string) => {
+  const b = readFileSync('public/data/' + name + '.bin');
+  return new Uint16Array(b.buffer, b.byteOffset, b.byteLength / 2);
+};
+const r = await initPhysics();
+const world = createWorld(r);
+const pg = buildPlayground({ meta: json('altai-dem'), valley: binary('altai-dem'), horizon: binary('altai-horizon'), course: json('altai-course') }, r, world);
+const car = json('cars/swift');
+const t = loadCarTuning(json('cars_tuning'), car, 'swift');
+const road = pg.road;
+const L = road.length;
+const step = PHYSICS_DT;
+const idle = noInput();
+const rounded = (n: number) => Number(n.toFixed(3));
+
+function start(s: number) {
+  const v = new Vehicle(r, world, t, pg.surfaceAt, car.wheel_pos_cm);
+  v.arcade = createArcade(v);
+  const sim = new Simulation(world, v);
+  world.step();
+  const p = s === 0 ? pg.spawn() : road.pose(s, 1, 0, .30);
+  v.teleport(p.position, p.yawDeg);
+  sim.snap();
+  for (let i = 0; i < 180; i++) sim.advance(step, idle);
+  return { v, sim };
+}
+
+// Simple pursuit controller, kept outside the game. Use the actual analogue steering curve.
+function drive(v: Vehicle, sim: Simulation, s: number, target: number, path = road) {
+  const speed = v.speedKmh;
+  const look = Math.max(7, speed / 3.6 * .52);
+  const vec = path.sampleAt(path === road ? (s + look) % L : s + look).p.sub(v.position);
+  const angle = Math.atan2(v.forward.x * vec.z - v.forward.z * vec.x, v.forward.x * vec.x + v.forward.z * vec.z);
+  const wheel = Math.atan(2 * t.wheelbase * Math.sin(angle) / look) * 180 / Math.PI;
+  const goal = wheel / (t.steering.max_angle_deg * v.steerLockScale(speed));
+  const steer = Math.sign(goal) * Math.pow(Math.abs(goal) * 1.35, 1 / t.steering.analog_exponent);
+  const throttle = Math.min(1, Math.max(0, (target + 1 - speed) * .2));
+  const brake = Math.min(1, Math.max(0, (speed - target - 2) * .12));
+  sim.advance(step, { ...idle, throttle, steer, brake });
+}
+
+/** Speed (m/s) per metre of the lap: `grip` m/s² sideways, 7 m/s² on the brakes, the engine out of the bends. */
+function paceNotes(grip: number, top = 44): Float64Array {
+  const n = Math.floor(L), v = new Float64Array(n);
+  const { loop } = pg.course;
+  for (let i = 0; i < n; i++) {
+    const at = i / L * loop.length, k = Math.floor(at), a = Math.abs(loop[k].curvature), b = Math.abs(loop[(k + 1) % loop.length].curvature);
+    v[i] = Math.min(top, Math.sqrt(grip / Math.max(a + (b - a) * (at - k), 1e-5)));
+  }
+  for (let turn = 0; turn < 2; turn++) {
+    for (let i = 0; i < n; i++) { const p = v[(i + n - 1) % n]; v[i] = Math.min(v[i], Math.sqrt(p * p + 2 * Math.max(.8, 5.5 * (1 - p / 50)))); }
+    for (let i = n - 1; i >= 0; i--) { const p = v[(i + 1) % n]; v[i] = Math.min(v[i], Math.sqrt(p * p + 14)); }
+  }
+  return v;
+}
+
+function crest(s0: number, target: number) {
+  const { v, sim } = start(s0 - 55);
+  v.launch(target / 3.6);
+  v.gear = target < 100 ? 3 : 4;
+  sim.snap();
+  let sum = 0, count = 0, peak = 0, lateral = 0;
+  let ended = false;
+  for (let i = 0; i < 8 / step; i++) {
+    const p = road.project(v.position);
+    if (p.s >= s0 + 63 || Math.abs(p.lateral) > 26) break;
+    if (Math.abs(p.s - s0) < 12) {
+      sum += v.speedKmh;
+      count++;
+      lateral = Math.max(lateral, Math.abs(p.lateral));
+    }
+    drive(v, sim, p.s, target);
+    peak = Math.max(peak, v.airTime);
+    ended = p.s > s0 + 20 && v.wheelsInContact > 0;
+    if (peak > .25 && ended) break;
+  }
+  world.removeRigidBody(v.body);
+  if (!count || !ended || !Number.isFinite(peak)) throw new Error(`Incomplete run at ${Math.round(s0)} m, ${target} km/h`);
+  return { crest_m: Math.round(s0), target_kmh: target, mean_kmh: rounded(sum / count), max_offset_m: rounded(lateral), air_s: rounded(peak) };
+}
+
+console.log('Lap length (m)', rounded(L));
+console.table(pg.course.crests.flatMap(f => [90, 110, 130].map(speed => crest(f, speed))));
+
+for (const [style, grip] of [['steady', 5], ['fast', 8]] as const) {
+  const pace = paceNotes(grip);
+  const { v, sim } = start(0);
+  const clock = new CircuitClock(road);
+  clock.snap(v.position);
+  sim.onStep = dt => clock.step(dt, v.position, v.velocity);
+  const laps: number[] = [];
+  let off = 0, where = 0, air = 0;
+  for (let i = 0; i < 520 / step && clock.lap < 3; i++) {
+    const p = road.project(v.position), over = Math.abs(p.lateral) - p.halfWidth;
+    if (over > off) { off = over; where = p.s; }
+    air = Math.max(air, v.airTime);
+    if (outsideTerrain(v.position) || over > 30) throw new Error(`${style}: left the course at ${Math.round(p.s)} m`);
+    const last = clock.lap, time = clock.elapsed;
+    drive(v, sim, p.s, pace[Math.floor(p.s + v.speedKmh / 3.6 * .35) % pace.length] * 3.6);
+    if (last !== clock.lap) laps.push(rounded(time + step - clock.elapsed));
+  }
+  world.removeRigidBody(v.body);
+  console.log({ style, laps_s: laps, beyond_edge_m: rounded(off), at_m: Math.round(where), longest_air_s: rounded(air) });
+  if (laps.length !== 2) throw new Error('Two laps expected');
+}
+
+// The forks are rough and narrow, but must stay drivable from end to end.
+for (const [i, f] of pg.course.forks.entries()) {
+  const path = new Road({ p: f.flatMap(q => [q.x, pg.heightAt(q.x, q.z), q.z]), half_width: f.map(q => q.half), s: f.map(q => q.s), surface: f.map(() => 0), surfaces: ['gravel'] });
+  const { v, sim } = start(1);
+  const p = path.pose(2, 1, 0, .3);
+  v.teleport(p.position, p.yawDeg);
+  sim.snap();
+  let time = 0, off = 0;
+  for (; time < 60; time += step) {
+    const q = path.project(v.position);
+    if (q.s > path.length - 10) break;
+    off = Math.max(off, Math.abs(q.lateral));
+    drive(v, sim, q.s, 65, path);
+  }
+  world.removeRigidBody(v.body);
+  console.log({ fork: i, length_m: Math.round(path.length), seconds: rounded(time), max_offset_m: rounded(off) });
+  if (time >= 60 || off > 4) throw new Error(`Fork ${i} is blocked or too tight`);
+}
+world.free();
