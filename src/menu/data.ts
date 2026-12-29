@@ -118,7 +118,8 @@ export function dioramaConfig(menu: MenuJson, location: string): DioramaLocation
   return first ? { ...base, stage: first.id } : base;
 }
 
-export const locationOf = (d: MenuData, stage: string): string => stageMeta(d, stage)?.location ?? stage;
+export const locationOf = (d: MenuData, stage: string): string =>
+  (stage in d.menu.diorama.locations ? stage : stageMeta(d, stage)?.location ?? stage);
 
 /** The garage's lock line: which season unlocks a car (UE BuildGarage). */
 export function lockLine(d: MenuData, car: string, carLocked: boolean): string {

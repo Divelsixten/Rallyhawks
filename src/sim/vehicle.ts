@@ -11,6 +11,12 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
 import { SURFACE_FRICTION, torqueShare, type ArcadeTuning, type AxleTuning, type CarTuning, type Surface } from './tuning';
+import {
+  SURFACE_TIRE_PROFILE, applyInputCurve, applyLoadSensitivity, applyLsDiff, computeDynamicWheelLoads, pacejkaGrip,
+} from './tireModel';
+import {
+  computeDriftForwardPush, computeLandingBoostDuration, computeLaunchImpulse, computeMagneticDownforce,
+} from './arcadeHero';
 
 export interface DriverInput {
   throttle: number;
@@ -20,6 +26,8 @@ export interface DriverInput {
   /** Keyboard steering: the digital ramp (UE bDigitalSteer). */
   digitalSteer: boolean;
   handbrake: boolean;
+  /** Optional clutch-kick trigger (Shift / K on keyboard, A on gamepad). */
+  clutchKick?: boolean;
 }
 
 export const noInput = (): DriverInput => ({ throttle: 0, brake: 0, steer: 0, digitalSteer: false, handbrake: false });
@@ -102,9 +110,9 @@ export const TYRE = {
   wheelInertia: 0.8, // kg m^2 per wheel (tyre + rim + hub + brake)
   engineInertia: 0.05, // kg m^2, reflected through the gearing to the driven wheels
   /** Chaos wheel traction control: drive torque cap over what the tyre passes on. */
-  wheelTcMargin: 0.3,
+  wheelTcMargin: 0.14,
   /** Slip ratio where the wheel traction control starts to take the margin back. */
-  wheelTcSlip: 0.1,
+  wheelTcSlip: 0.12,
   /**
    * The traction-control share (estimateRearDriveShare) divides by a wheel's grip, which UE reads
    * from Chaos' suspension *spring* force (FWheelStatus.SpringForce), not the wheel load. UE's own
@@ -176,6 +184,7 @@ export class Vehicle {
   readonly iceWeight = [0, 0, 0, 0];
 
   // drivetrain
+  transmission: 'auto' | 'manual' = 'auto';
   gear = 1;
   rpm = 0;
   shiftTimer = 0;
@@ -199,10 +208,24 @@ export class Vehicle {
   readonly up = new Vector3(0, 1, 0);
   readonly right = new Vector3(0, 0, 1);
   forwardSpeed = 0; // m/s along the nose
+  accelFwd = 0; // m/s^2 smoothed longitudinal acceleration (+ = accelerating, - = braking)
+  accelLat = 0; // m/s^2 smoothed lateral acceleration (+ = accelerating right)
   bodySlipDeg = 0;
   yawRateDeg = 0; // UE sign: + = turning right
   wheelsInContact = 0;
   airTime = 0;
+  /** Remaining duration (s) of landing compression speed + grip boost reward. */
+  compressionBoostTimer = 0;
+  private prevAirTime = 0;
+  private launchCooldown = 0;
+  private wasGrounded = true;
+  clutchKickTimer = 0;
+  private prevFwdSpeed = 0;
+  private prevLatSpeed = 0;
+  private hasPrevAccel = false;
+  private clutchKickCooldown = 0;
+  private prevClutchKick = false;
+  private dynLoads: [number, number, number, number] = [0, 0, 0, 0];
 
   // arcade readouts (set by the arcade layers; zero without them)
   powerSlide = 0;
@@ -251,7 +274,8 @@ export class Vehicle {
         raise: axle.susp_max_raise_cm / 100,
         drop: axle.susp_max_drop_cm / 100,
         k,
-        c: 2 * axle.damping_ratio * Math.sqrt(k * corner),
+        // Slightly under-damped rally dampers so ruts & washboard give lively chassis bounce without flipping
+        c: 2 * axle.damping_ratio * Math.sqrt(k * corner) * 0.78,
         staticLoad: corner * G,
         driven,
         driveShare,
@@ -350,6 +374,13 @@ export class Vehicle {
     this.standstillBrakeTime = 0;
     this.turboBoost = 0;
     this.throttleInput = this.brakeInput = this.handbrakeInput = 0;
+    this.accelFwd = this.accelLat = 0;
+    this.prevFwdSpeed = this.prevLatSpeed = 0;
+    this.hasPrevAccel = false;
+    this.clutchKickTimer = this.clutchKickCooldown = 0;
+    this.prevClutchKick = false;
+    this.compressionBoostTimer = this.prevAirTime = this.launchCooldown = 0;
+    this.wasGrounded = true;
     this.readBody();
   }
 
@@ -365,25 +396,101 @@ export class Vehicle {
   // ---------------------------------------------------------------- step
   /** Everything before the world steps. */
   step(dt: number): void {
-    this.readBody();
+    this.readBody(dt);
     this.updateWheels(dt);
     if (this.gear > 0) this.lastDriveGear = this.gear;
     this.arcade?.beforeSteering(this, dt);
     this.updateSteering(dt);
     const { throttle, brake, handbrake } = this.standstillBrake(dt);
     this.updatePedals(dt, throttle, brake, handbrake);
+    this.updateClutchKick(dt);
     this.updateGearbox(dt, throttle, brake);
     this.updateTurbo(dt);
-    this.applyWheelForces(dt, this.throttleInput * this.throttleInput, this.brakeInput, this.handbrakeInput);
+    // Smooth non-linear throttle curve (input^1.5) for crisp modulation & snappy full deflection
+    const shapedThrottle = applyInputCurve(this.throttleInput, 1.5);
+    this.applyWheelForces(dt, shapedThrottle, this.brakeInput, this.handbrakeInput);
     this.applyAero();
-    this.airTime = this.wheelsInContact === 0 ? this.airTime + dt : 0;
+    this.updateArcadeHero(dt);
     this.arcade?.applyForces(this, dt);
     this.arcade?.afterForces(this, dt);
   }
 
+  /** Cast a downward ray beneath the car to estimate height & ground slope normal for landing alignment. */
+  groundBelow(maxDist = 10): { dist: number; normal: Vector3 } | null {
+    const ray = new this.rapier.Ray(this.position, { x: 0, y: -1, z: 0 });
+    const hit = this.world.castRayAndGetNormal(ray, maxDist, true, undefined, undefined, undefined, this.body);
+    if (!hit) return null;
+    return { dist: hit.timeOfImpact, normal: new Vector3(hit.normal.x, hit.normal.y, hit.normal.z).normalize() };
+  }
+
+  private updateArcadeHero(dt: number): void {
+    if (this.launchCooldown > 0) this.launchCooldown = Math.max(0, this.launchCooldown - dt);
+    if (this.compressionBoostTimer > 0) this.compressionBoostTimer = Math.max(0, this.compressionBoostTimer - dt);
+
+    const grounded = this.wheelsInContact >= 1;
+    // Track airtime & reward big landings with a snappy compression speed/grip boost!
+    if (!grounded) {
+      this.airTime += dt;
+      // Boosted Group B launch impulse when cresting a hill at speed
+      const impulse = computeLaunchImpulse({
+        wasGrounded: this.wasGrounded,
+        isGrounded: false,
+        forwardSpeedMs: this.forwardSpeed,
+        verticalVelMs: this.velocity.y,
+        forwardUpY: this.forward.y,
+        cooldownS: this.launchCooldown,
+      });
+      if (impulse > 0) {
+        const lv = this.body.linvel();
+        this.body.setLinvel({ x: lv.x, y: lv.y + impulse, z: lv.z }, true);
+        this.velocity.y += impulse;
+        this.launchCooldown = 0.65;
+      }
+      this.prevAirTime = this.airTime;
+    } else {
+      if (!this.wasGrounded && this.prevAirTime > 0.28) {
+        const boostS = computeLandingBoostDuration(this.prevAirTime);
+        if (boostS > 0) {
+          this.compressionBoostTimer = Math.max(this.compressionBoostTimer, boostS);
+          // Immediate punchy compression surge along the car's nose on 4-wheel touchdown
+          if (this.input.throttle > 0.2) {
+            this.addAccel(this.tmp.copy(this.forward).multiplyScalar(1.8), 1);
+          }
+        }
+      }
+      this.airTime = 0;
+      this.prevAirTime = 0;
+    }
+    this.wasGrounded = grounded;
+
+    // Sustained compression boost acceleration burst right after landing
+    if (this.compressionBoostTimer > 0 && grounded && this.input.throttle > 0.2) {
+      this.addAccel(this.tmp.copy(this.forward).multiplyScalar(5.2 * clamp(this.input.throttle, 0, 1)), dt);
+    }
+
+    // Drift-snap & forward push so sideways slides propel out of hairpins instead of bogging down
+    const driftPush = computeDriftForwardPush(this.bodySlipDeg, this.throttleInput, this.forwardSpeed, this.wheelsInContact);
+    if (driftPush > 0) {
+      this.addAccel(this.tmp.copy(this.forward).multiplyScalar(driftPush), dt);
+    }
+  }
+
+  private updateClutchKick(dt: number): void {
+    if (this.clutchKickCooldown > 0) this.clutchKickCooldown = Math.max(0, this.clutchKickCooldown - dt);
+    if (this.clutchKickTimer > 0) this.clutchKickTimer = Math.max(0, this.clutchKickTimer - dt);
+    const kick = !!this.input.clutchKick;
+    if (kick && !this.prevClutchKick && this.clutchKickCooldown <= 0 && this.gear > 0 && this.input.throttle > 0.2 && this.speedKmh > 12) {
+      this.clutchKickTimer = 0.24;
+      this.clutchKickCooldown = 0.55;
+      // Kick RPM up briefly to load the rear tires on re-engagement
+      this.rpm = Math.min(this.t.maxRpm * 0.96, this.rpm + 1200);
+    }
+    this.prevClutchKick = kick;
+  }
+
   lastDriveGear = 1;
 
-  readBody(): void {
+  readBody(dt = 0): void {
     const tr = this.body.translation();
     const r = this.body.rotation();
     const lv = this.body.linvel();
@@ -397,6 +504,16 @@ export class Vehicle {
     this.right.set(0, 0, 1).applyQuaternion(this.quaternion);
     this.forwardSpeed = this.velocity.dot(this.forward);
     const lat = this.velocity.dot(this.right);
+    if (dt > 0 && this.hasPrevAccel) {
+      const rawFwd = clamp((this.forwardSpeed - this.prevFwdSpeed) / dt, -20, 20);
+      const rawLat = clamp((lat - this.prevLatSpeed) / dt, -20, 20);
+      const alpha = clamp(dt * 12, 0, 1);
+      this.accelFwd = lerp(this.accelFwd, rawFwd, alpha);
+      this.accelLat = lerp(this.accelLat, rawLat, alpha);
+    }
+    this.prevFwdSpeed = this.forwardSpeed;
+    this.prevLatSpeed = lat;
+    this.hasPrevAccel = true;
     this.bodySlipDeg = Math.abs(this.forwardSpeed) > 0.5 || Math.abs(lat) > 0.5
       ? Math.atan2(lat, Math.abs(this.forwardSpeed)) / DEG : 0;
     // three: + rotation about up turns left; UE + yaw rate turns right
@@ -475,7 +592,7 @@ export class Vehicle {
     const kmh = this.speedKmh;
     const In = this.input;
     let target = clamp(In.steer, -1, 1);
-    if (!In.digitalSteer && s.analog_exponent !== 1) target = Math.sign(target) * Math.abs(target) ** s.analog_exponent;
+    if (!In.digitalSteer && s.analog_exponent !== 1) target = applyInputCurve(target, s.analog_exponent);
     let rateScale = 1;
     if (In.digitalSteer && a.digital_soft_full_kmh > 0) {
       const w = ramp(kmh, a.digital_soft_start_kmh, a.digital_soft_full_kmh);
@@ -525,33 +642,40 @@ export class Vehicle {
     this.handbrakeInput = rate(this.handbrakeInput, handbrake ? 1 : 0, HANDBRAKE_RATE, HANDBRAKE_RATE);
   }
 
-  /** Brake held at a standstill means reverse, after a short hold (UE Tick). */
+  /** Brake held at a standstill means reverse in auto mode, after a short hold (UE Tick). */
   private standstillBrake(dt: number): { throttle: number; brake: number; handbrake: boolean } {
     const In = this.input;
     let throttle = In.throttle * this.tcScale; // traction control (1 unless the arcade layer cuts it)
     let brake = In.brake;
     let handbrake = In.handbrake;
-    if (In.brake > 0 && In.throttle <= 0 && this.gear >= 0 && Math.abs(this.forwardSpeedKmh) < this.a.reverse_hold_kmh) {
-      this.standstillBrakeTime += dt;
-      if (this.standstillBrakeTime < this.a.reverse_delay_s) {
-        brake = 0;
-        handbrake = true;
-      } else if (this.gear > 0) {
-        this.gear = -1; // Chaos auto reverse
-        this.shiftTimer = 0;
-      }
-    } else {
-      this.standstillBrakeTime = 0;
-    }
-    // in reverse the pedals swap (Chaos bReverseAsBrake / bThrottleAsBrake)
-    if (this.gear < 0) {
-      if (In.throttle > 0 && this.forwardSpeedKmh > -this.a.reverse_hold_kmh) {
-        this.gear = 1;
+    if (this.transmission === 'auto') {
+      if (In.brake > 0 && In.throttle <= 0 && this.gear >= 0 && Math.abs(this.forwardSpeedKmh) < this.a.reverse_hold_kmh) {
+        this.standstillBrakeTime += dt;
+        if (this.standstillBrakeTime < this.a.reverse_delay_s) {
+          brake = 0;
+          handbrake = true;
+        } else if (this.gear > 0) {
+          this.gear = -1; // Chaos auto reverse
+          this.shiftTimer = 0;
+        }
       } else {
-        const b = brake;
-        brake = throttle;
-        throttle = b;
+        this.standstillBrakeTime = 0;
       }
+      // in reverse the pedals swap (Chaos bReverseAsBrake / bThrottleAsBrake)
+      if (this.gear < 0) {
+        if (In.throttle > 0 && this.forwardSpeedKmh > -this.a.reverse_hold_kmh) {
+          this.gear = 1;
+        } else {
+          const b = brake;
+          brake = throttle;
+          throttle = b;
+        }
+      }
+    } else if (this.gear < 0) {
+      // in manual reverse, brake/throttle still map cleanly for driving backwards
+      const b = brake;
+      brake = throttle;
+      throttle = b;
     }
     return { throttle, brake, handbrake };
   }
@@ -572,19 +696,60 @@ export class Vehicle {
     return g > 0 ? this.t.gearRatios[g - 1] : g < 0 ? -this.t.reverseRatio : 0;
   }
 
+  shiftUp(): boolean {
+    if (this.gear < 0) {
+      this.gear = 1;
+      this.shiftTimer = this.t.shiftTime;
+      this.sinceShift = 0;
+      return true;
+    }
+    if (this.gear < this.t.gearRatios.length) {
+      this.gear++;
+      this.shiftTimer = this.t.shiftTime;
+      this.sinceShift = 0;
+      return true;
+    }
+    return false;
+  }
+
+  shiftDown(): boolean {
+    if (this.gear > 1) {
+      this.gear--;
+      this.shiftTimer = this.t.shiftTime;
+      this.sinceShift = 0;
+      return true;
+    }
+    if (this.gear === 1 && Math.abs(this.forwardSpeedKmh) < 20) {
+      this.gear = -1;
+      this.shiftTimer = this.t.shiftTime;
+      this.sinceShift = 0;
+      return true;
+    }
+    return false;
+  }
+
   private updateGearbox(dt: number, _throttle: number, _brake: number): void {
     const t = this.t;
     if (this.shiftTimer > 0) this.shiftTimer = Math.max(0, this.shiftTimer - dt);
     const ratio = this.gearRatio();
     const wheelRpm = (Math.abs(this.drivenOmega()) * 60) / (2 * Math.PI);
-    this.rpm = Math.max(t.idleRpm, wheelRpm * Math.abs(ratio) * t.finalDrive);
+    const roadRpmCur = ((Math.abs(this.forwardSpeed) / t.wheelRadius) * 60 / (2 * Math.PI)) * Math.abs(ratio) * t.finalDrive;
+    const rawWheelRpm = wheelRpm * Math.abs(ratio) * t.finalDrive;
+    // Blend wheel RPM with road RPM while grounded so moderate wheelspin sounds lively without falsely pinning the limiter
+    const effectiveRpm = this.wheelsInContact >= 2 && this.gear > 0 && Math.abs(this.forwardSpeed) > 1
+      ? lerp(roadRpmCur, Math.min(rawWheelRpm, roadRpmCur * 1.18 + 350), 0.35)
+      : rawWheelRpm;
+    this.rpm = Math.max(t.idleRpm, effectiveRpm);
     // shift on road speed, not on the driven wheels: wheelspin must not upshift out of a slide
     // (UE core-13), and a downshift must not land above the upshift point (no hunting)
     this.sinceShift += dt;
+    if (this.transmission !== 'auto') return;
     if (this.gear > 0 && this.shiftTimer === 0 && this.wheelsInContact >= 2) {
       const roadRpm = (g: number) => ((Math.abs(this.forwardSpeed) / t.wheelRadius) * 60 / (2 * Math.PI)) * t.gearRatios[g - 1] * t.finalDrive;
       const norm = roadRpm(this.gear) / t.maxRpm;
-      if (norm > t.shiftUpRpmNorm && this.gear < t.gearRatios.length) {
+      const rpmNorm = this.rpm / t.maxRpm;
+      const wantsUp = norm > t.shiftUpRpmNorm || (rpmNorm > 0.96 && norm > 0.78);
+      if (wantsUp && this.gear < t.gearRatios.length) {
         this.gear++;
         this.shiftTimer = t.shiftTime;
         this.sinceShift = 0;
@@ -614,7 +779,9 @@ export class Vehicle {
     const t = this.t;
     if (this.shiftTimer > 0 || this.gear === 0 || throttle <= 0) return 0;
     if (this.rpm >= t.maxRpm) return 0; // limiter
-    return throttle * torqueShare(t, this.rpm / t.maxRpm) * this.appliedMaxTorque;
+    // Exaggerated rally acceleration punch in low/mid gears (important out of hairpins & up to crests)
+    const accelPunch = this.gear === 1 ? 1.24 : this.gear === 2 ? 1.20 : this.gear === 3 ? 1.12 : 1.05;
+    return throttle * torqueShare(t, this.rpm / t.maxRpm) * this.appliedMaxTorque * accelPunch;
   }
 
   /** Friction coefficient for wheel i on its surface, before the arcade multipliers. */
@@ -655,16 +822,67 @@ export class Vehicle {
     const steerRad = this.wheelAngleDeg * DEG;
     const cs = Math.cos(steerRad), sn = Math.sin(steerRad);
 
+    // Dynamic longitudinal & lateral weight transfer loads per wheel
+    const cgHeightM = clamp(t.height * 0.42 + t.comOffsetCm[2] / 100, 0.34, 0.72);
+    this.dynLoads = computeDynamicWheelLoads({
+      massKg: t.massKg,
+      accelFwd: this.accelFwd,
+      accelLat: this.accelLat,
+      wheelbaseM: t.wheelbase,
+      trackFrontM: t.trackFront,
+      trackRearM: t.trackRear,
+      cgHeightM,
+      staticLoads: [this.defs[0].staticLoad, this.defs[1].staticLoad, this.defs[2].staticLoad, this.defs[3].staticLoad],
+    });
+
+    // Compute per-wheel torque using LSD (power/coast locking) + AWD center bias coupling
+    const totalWheelDriveT = crank * ratio * t.finalDrive * t.efficiency * (this.clutchKickTimer > 0 ? 1.42 : 1);
+    const totalWheelAskedT = crankRoad * ratio * t.finalDrive * t.efficiency;
+    const isAccel = throttle > 0.05 && this.gear > 0;
+    const wheelDrive: [number, number, number, number] = [0, 0, 0, 0];
+    const wheelAsked: [number, number, number, number] = [0, 0, 0, 0];
+
+    if (t.drivetrain === 'FWD') {
+      const [fl, fr] = applyLsDiff(totalWheelDriveT, this.wheels[0].omega, this.wheels[1].omega, this.wheels[0].inContact, this.wheels[1].inContact, isAccel);
+      const [afl, afr] = applyLsDiff(totalWheelAskedT, this.wheels[0].omega, this.wheels[1].omega, this.wheels[0].inContact, this.wheels[1].inContact, isAccel);
+      wheelDrive[0] = fl; wheelDrive[1] = fr;
+      wheelAsked[0] = afl; wheelAsked[1] = afr;
+    } else if (t.drivetrain === 'RWD') {
+      const [rl, rr] = applyLsDiff(totalWheelDriveT, this.wheels[2].omega, this.wheels[3].omega, this.wheels[2].inContact, this.wheels[3].inContact, isAccel);
+      const [arl, arr] = applyLsDiff(totalWheelAskedT, this.wheels[2].omega, this.wheels[3].omega, this.wheels[2].inContact, this.wheels[3].inContact, isAccel);
+      wheelDrive[2] = rl; wheelDrive[3] = rr;
+      wheelAsked[2] = arl; wheelAsked[3] = arr;
+    } else {
+      // AWD: rear-biased rally split (e.g. 40% front / 60% rear) with center LSD coupling
+      const frontOm = (this.wheels[0].omega + this.wheels[1].omega) * 0.5;
+      const rearOm = (this.wheels[2].omega + this.wheels[3].omega) * 0.5;
+      const baseRear = clamp(t.frontRearSplit + (this.clutchKickTimer > 0 ? 0.12 : 0), 0.35, 0.85);
+      const centerShift = clamp((frontOm - rearOm) / 14, -1, 1) * 0.12 * (isAccel ? 0.7 : 0.4);
+      const rearShare = clamp(baseRear + centerShift, 0.35, 0.85);
+      const frontT = totalWheelDriveT * (1 - rearShare);
+      const rearT = totalWheelDriveT * rearShare;
+      const [fl, fr] = applyLsDiff(frontT, this.wheels[0].omega, this.wheels[1].omega, this.wheels[0].inContact, this.wheels[1].inContact, isAccel);
+      const [rl, rr] = applyLsDiff(rearT, this.wheels[2].omega, this.wheels[3].omega, this.wheels[2].inContact, this.wheels[3].inContact, isAccel);
+      wheelDrive[0] = fl; wheelDrive[1] = fr; wheelDrive[2] = rl; wheelDrive[3] = rr;
+
+      const [afl, afr] = applyLsDiff(totalWheelAskedT * (1 - rearShare), this.wheels[0].omega, this.wheels[1].omega, this.wheels[0].inContact, this.wheels[1].inContact, isAccel);
+      const [arl, arr] = applyLsDiff(totalWheelAskedT * rearShare, this.wheels[2].omega, this.wheels[3].omega, this.wheels[2].inContact, this.wheels[3].inContact, isAccel);
+      wheelAsked[0] = afl; wheelAsked[1] = afr; wheelAsked[2] = arl; wheelAsked[3] = arr;
+    }
+
     for (let i = 0; i < 4; i++) {
       const d = this.defs[i];
       const w = this.wheels[i];
       const inertia = TYRE.wheelInertia + (d.driven ? reflected * d.driveShare : 0);
-      // torques on the wheel
-      let driveT = d.driven ? crank * ratio * t.finalDrive * t.efficiency * d.driveShare : 0;
-      const driveAsked = d.driven ? crankRoad * ratio * t.finalDrive * t.efficiency * d.driveShare : 0; // the spin readout's drive
-      // the limiter per driven wheel: with open differentials one spinning wheel would otherwise
-      // run far past it while the engine reads the average
-      if (driveT !== 0 && (Math.abs(w.omega) * Math.abs(ratio) * t.finalDrive * 60) / (2 * Math.PI) >= t.maxRpm) driveT = 0;
+      // torques on the wheel (LSD-distributed)
+      let driveT = d.driven ? wheelDrive[i] : 0;
+      const driveAsked = d.driven ? wheelAsked[i] : 0;
+      // Soft rev limiter per driven wheel (prevents harsh cut/spin oscillation in 1st & 2nd gear)
+      if (driveT !== 0) {
+        const wRpm = (Math.abs(w.omega) * Math.abs(ratio) * t.finalDrive * 60) / (2 * Math.PI);
+        if (wRpm >= t.maxRpm) driveT = 0;
+        else if (wRpm > t.maxRpm * 0.94) driveT *= clamp((t.maxRpm - wRpm) / (t.maxRpm * 0.06), 0, 1);
+      }
       let brakeT = brake * d.axle.brake_torque;
       if (engineBraking && d.driven) brakeT += t.engineBrake * this.rpm;
       // Chaos ApplyInput: the handbrake replaces the wheel's brake torque while it is held
@@ -693,26 +911,31 @@ export class Vehicle {
       const vLong = v.dot(this.fwdW);
       const vLat = v.dot(this.rightW);
 
-      const mu = this.surfaceGrip(i) * (this.arcade ? this.arcade.wheelGrip(this, i) : 1);
-      w.arcadeGrip = this.arcade ? this.arcade.wheelGrip(this, i) : 1;
-      const fz = lerp(d.staticLoad, w.load, d.axle.wheel_load_ratio);
-      const fMax = mu * Math.max(0, fz);
+      const arcadeGrip = this.arcade ? this.arcade.wheelGrip(this, i) : 1;
+      w.arcadeGrip = arcadeGrip;
+      const tireProf = SURFACE_TIRE_PROFILE[w.surface] ?? SURFACE_TIRE_PROFILE.gravel;
+      const muBase = this.surfaceGrip(i);
+      const boostGrip = this.compressionBoostTimer > 0 ? 1.25 : 1;
+      const muLat = muBase * arcadeGrip * tireProf.latMult * boostGrip;
+      const muLong = muBase * tireProf.longMult * boostGrip;
+      // Blend dynamic suspension compression load with explicit accel/cornering weight transfer + load sensitivity
+      const blendedLoad = w.load * 0.65 + this.dynLoads[i] * 0.35;
+      const fz = applyLoadSensitivity(lerp(d.staticLoad, blendedLoad, d.axle.wheel_load_ratio), d.staticLoad);
+      const fMax = muLat * Math.max(0, fz);
+      const fMaxLong = muLong * Math.max(0, fz) * TYRE.longPeak;
 
       // longitudinal: semi-implicit wheel spin against a linear tyre, then the combined-slip limit
       const vRef = Math.max(Math.abs(vLong), TYRE.slipRefSpeed);
-      const fMaxLong = fMax * TYRE.longPeak;
       // Chaos' wheelspin readout, from the drive before any traction control
       const excessT = brakeT > Math.abs(driveAsked) ? 0 : Math.abs(driveAsked) - fMaxLong * R;
       w.spinCms = excessT > 0
         ? Math.min(CHAOS_MAX_SPIN, (excessT / (0.5 * CHAOS_WHEEL_MASS * R * R)) * CHAOS_DT) * R * 100 : 0;
-      // Chaos' per-wheel traction control (axle traction_control): the wheel gets what its tyre
-      // passes on plus a margin that shrinks as the wheel's slip ratio grows past wheelTcSlip, and
-      // turns into a deficit by twice that: wheelspin holds at a few tens of percent
+      // Per-wheel traction control: clamp torque cleanly near peak longitudinal slip to avoid runaway wheelspin
       if (d.axle.traction_control && driveT !== 0) {
         const kappa = Math.max(0, w.longSlipCms / 100) / vRef;
         const k0 = TYRE.wheelTcSlip;
-        const excess = TYRE.wheelTcMargin * clamp(1 - (kappa - k0) / k0, -1, 1);
-        const cap = fMaxLong * R * Math.max(0, 1 + excess);
+        const excess = TYRE.wheelTcMargin * clamp(1 - (kappa - k0) / (k0 * 0.8), -0.35, 1);
+        const cap = fMaxLong * R * Math.max(0.65, 1 + excess);
         if (Math.abs(driveT) > cap) driveT = Math.sign(driveT) * cap;
       }
       const cLong = fMaxLong / (TYRE.slipRatioPeak * vRef); // N per m/s of slip
@@ -745,11 +968,10 @@ export class Vehicle {
         const sy = Math.tan(slipAngle) / Math.tan(alphaPeak * DEG);
         const s = Math.hypot(sx, sy);
         if (s < 1e-6) return { fx: 0, fy: 0, s };
-        // a friction ellipse (longPeak along the wheel); past the peak the tyre slides: sideways
-        // it falls off to side_slip, along the wheel to the base friction
-        const k = s <= 1 ? 0 : clamp((s - 1) / TYRE.slideFalloff, 0, 1);
-        const fLong = s <= 1 ? s : lerp(1, 1 / TYRE.longPeak, k);
-        const fLat = s <= 1 ? s : lerp(1, d.axle.side_slip, k);
+        // Pacejka Magic Formula combined-slip curve (peaks smoothly before breakaway, progressive slide per surface)
+        const gripCurve = pacejkaGrip(s, w.surface);
+        const fLong = gripCurve;
+        const fLat = s <= 1 ? gripCurve : lerp(gripCurve, gripCurve * d.axle.side_slip, clamp((s - 1) / 1.4, 0, 1));
         return { fx: (fMaxLong * fLong * sx) / s, fy: (-fMax * fLat * sy) / s, s };
       };
       let F = forces(om);
@@ -789,7 +1011,8 @@ export class Vehicle {
     this.fx.copy(v).multiplyScalar((-q * t.dragCoefficient) / speed);
     this.body.addForce(this.fx, true);
     if (this.wheelsInContact > 0) {
-      this.fx.copy(this.up).multiplyScalar(-q * t.downforceCoefficient);
+      const magDown = computeMagneticDownforce(t.massKg, speed, this.wheelsInContact);
+      this.fx.copy(this.up).multiplyScalar(-(q * t.downforceCoefficient + magDown));
       this.body.addForce(this.fx, true);
     }
   }

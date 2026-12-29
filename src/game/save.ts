@@ -56,8 +56,8 @@ export function bestKey(mode: Mode, stage: string, reverse: boolean, car: string
   return `${mode === 'attack' ? 'attack' : mode === 'career' ? 'career' : 'quick'}:${stage}:${reverse ? 'rev' : 'fwd'}:${car}:${weather}`;
 }
 
-const KEY_RE = /^(quick|attack|career):[a-z]+:(fwd|rev):[a-z0-9]+:[a-z]+$/;
-const ID_RE = /^[a-z0-9]{1,20}$/;
+const KEY_RE = /^(quick|attack|career):[a-z0-9_]+:(fwd|rev):[a-z0-9_]+:[a-z]+$/;
+const ID_RE = /^[a-z0-9_]{1,24}$/;
 const TIME_CAP = 3599.999;
 
 const ids = (v: unknown): string[] =>

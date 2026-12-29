@@ -5,6 +5,7 @@
 // | throttle / brake  | W S / up down   | RT / LT                    |
 // | steer             | A D / left right| left stick, deadzone 0.08  |
 // | handbrake         | Space           | L1                         |
+// | clutch kick       | Shift / K       | A                          |
 // | recover           | R               | Y                          |
 // | camera            | C               | X                          |
 // | pause             | Esc             | Start                      |
@@ -13,7 +14,7 @@ import type { DriverInput } from '../sim/vehicle';
 const DEADZONE = 0.08;
 const PAD = { a: 0, b: 1, x: 2, y: 3, l1: 4, r1: 5, l2: 6, r2: 7, back: 8, start: 9 };
 
-export type Action = 'camera' | 'recover' | 'pause' | 'livery' | 'assist';
+export type Action = 'camera' | 'recover' | 'pause' | 'livery' | 'assist' | 'shiftUp' | 'shiftDown';
 
 export class Controls {
   private down = new Set<string>();
@@ -48,6 +49,7 @@ export class Controls {
       steer: (this.held('KeyD', 'ArrowRight') ? 1 : 0) - (this.held('KeyA', 'ArrowLeft') ? 1 : 0),
       digitalSteer: true,
       handbrake: this.held('Space'),
+      clutchKick: this.held('ShiftLeft', 'ShiftRight', 'KeyK'),
     };
     let input = keys;
     const pad = this.gamepad();
@@ -62,12 +64,13 @@ export class Controls {
         steer,
         digitalSteer: false,
         handbrake: pressed(PAD.l1),
+        clutchKick: pressed(PAD.a),
       };
-      const active = padInput.throttle > 0.05 || padInput.brake > 0.05 || padInput.steer !== 0 || padInput.handbrake;
+      const active = padInput.throttle > 0.05 || padInput.brake > 0.05 || padInput.steer !== 0 || padInput.handbrake || !!padInput.clutchKick;
       if (active) this.device = 'pad';
       if (this.device === 'pad') input = padInput;
       // edge-triggered buttons
-      for (const [btn, action] of [[PAD.x, 'camera'], [PAD.y, 'recover'], [PAD.start, 'pause'], [PAD.back, 'livery']] as const) {
+      for (const [btn, action] of [[PAD.x, 'camera'], [PAD.y, 'recover'], [PAD.start, 'pause'], [PAD.back, 'livery'], [PAD.r1, 'shiftUp'], [PAD.b, 'shiftDown']] as const) {
         const now = pressed(btn);
         if (now && !this.padPrev[btn]) {
           this.pressed.add(action);
@@ -95,4 +98,6 @@ const KEY_ACTIONS: Record<string, Action> = {
   Escape: 'pause',
   KeyL: 'livery',
   KeyT: 'assist',
+  KeyE: 'shiftUp',
+  KeyQ: 'shiftDown',
 };

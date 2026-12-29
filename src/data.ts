@@ -6,6 +6,7 @@ export interface CameraPreset {
   arm_m: number;
   pitch_deg: number;
   fov_v_deg: number;
+  speed_fov_add_deg?: number;
   pivot_ahead_m: number;
   look_ahead_s: number;
   look_ahead_max_m: number;

@@ -1,8 +1,12 @@
-// The high chase camera (handoff §7, camera.json, UE RallyCameraComponent). Works in
-// three axes and metres; the angles are UE degrees (pitch < 0 looks down).
+// Dynamic rally chase camera (camera.json + cameraRig.ts).
+// Spring-damper follow, slip-angle look offset, dynamic FOV (60° -> 75° on chase),
+// Perlin shake (roughness / slip / RPM), G-force roll/pitch sway, landing & impact jolts,
+// and lens telemetry for the post-processing stack.
 import * as THREE from 'three/webgpu';
 import type { CameraData } from '../data';
+import type { Surface } from '../sim/tuning';
 import { kmh } from '../ue';
+import { CameraRig, computeDynamicFov, smoothDamp, type SpringState1D } from './cameraRig';
 
 /** UE FMath::FInterpTo. */
 export function interpTo(cur: number, target: number, dt: number, speed: number): number {
@@ -21,21 +25,65 @@ export interface CarState {
   /** Horizontal unit vector the nose points along. */
   forward: THREE.Vector3;
   velocity: THREE.Vector3;
+  /** Optional dynamic telemetry for shake, sway, slip-angle framing, and lens effects. */
+  rpmNorm?: number;
+  slip?: number;
+  roughness?: number;
+  surface?: Surface;
+  wheelsInContact?: number;
+  throttle?: number;
+  brake?: number;
+  yawRateDeg?: number;
+  inWater?: boolean;
+  bodySlipDeg?: number;
+}
+
+export interface LensTelemetry {
+  motionBlur: number;
+  chroma: number;
+  lensDirt: number;
+  dirtR: number;
+  dirtG: number;
+  dirtB: number;
+  carScreenX: number;
+  carScreenY: number;
+  isChase: boolean;
 }
 
 export class ChaseCamera {
   readonly camera: THREE.PerspectiveCamera;
+  readonly rig = new CameraRig();
+  readonly lens: LensTelemetry = {
+    motionBlur: 0,
+    chroma: 0,
+    lensDirt: 0,
+    dirtR: 0.64,
+    dirtG: 0.56,
+    dirtB: 0.43,
+    carScreenX: 0.5,
+    carScreenY: 0.35,
+    isChase: true,
+  };
   preset: number;
-  private heading = 0; // angle of the camera's horizontal look direction: atan2(z, x)
+
+  private heading = 0; // horizontal look angle: atan2(z, x)
   private alpha = 0; // smoothed speed effect, v / speed_ref
   private aim = new THREE.Vector3();
+  private aimXS: SpringState1D = { value: 0, vel: 0 };
+  private aimYS: SpringState1D = { value: 0, vel: 0 };
+  private aimZS: SpringState1D = { value: 0, vel: 0 };
   private snapped = false;
+
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
+  private proj = new THREE.Vector3();
+  private euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private shakeQ = new THREE.Quaternion();
 
   constructor(private cfg: CameraData, aspect: number) {
     this.preset = cfg.default_preset;
     this.camera = new THREE.PerspectiveCamera(cfg.presets[this.preset].fov_v_deg, aspect, 0.5, 4000);
+    this.lens.isChase = this.presetName === 'chase';
   }
 
   get presetName(): string {
@@ -44,11 +92,38 @@ export class ChaseCamera {
 
   cycle(): void {
     this.preset = (this.preset + 1) % this.cfg.presets.length;
+    this.lens.isChase = this.presetName === 'chase';
   }
 
   /** The settings' camera row (-1 = camera.json's default preset). */
   setPreset(i: number): void {
     this.preset = i >= 0 && i < this.cfg.presets.length ? i : this.cfg.default_preset;
+    this.lens.isChase = this.presetName === 'chase';
+  }
+
+  /** Reset spring velocities when teleporting / restarting a stage. */
+  snap(): void {
+    this.snapped = false;
+    this.rig.reset();
+    this.aimXS = { value: 0, vel: 0 };
+    this.aimYS = { value: 0, vel: 0 };
+    this.aimZS = { value: 0, vel: 0 };
+  }
+
+  triggerLanding(strength: number): void {
+    this.rig.triggerLanding(strength);
+  }
+
+  triggerImpact(strength: number): void {
+    this.rig.triggerImpact(strength);
+  }
+
+  triggerSplash(strength = 0.75): void {
+    this.rig.triggerDirt(strength, 'water');
+  }
+
+  triggerDirt(amount: number, kind: 'water' | 'mud' | 'gravel' = 'gravel'): void {
+    this.rig.triggerDirt(amount, kind);
   }
 
   /** The settings' field of view (vertical degrees; 0 = the preset's own). */
@@ -57,18 +132,28 @@ export class ChaseCamera {
   update(dt: number, car: CarState): void {
     const c = this.cfg;
     const p = c.presets[this.preset];
+    const isChase = p.name === 'chase';
+    // Dial back shake/roll/jolt on high overhead diorama presets so they stay calm and legible
+    const effectScale = isChase ? 1 : p.name === 'near' ? 0.55 : 0.28;
+
     const vel = this.tmp.set(car.velocity.x, 0, car.velocity.z);
     const speed = vel.length();
+    const speedKmh = kmh(speed);
     const forwardMoving = vel.dot(car.forward) > 0;
 
-    // yaw: follow mostly the velocity above the threshold, else the nose
+    // Step physical rig (springs, slip offset, Perlin shake, G-force sway, landing jolt, lens FX)
+    const rigOut = this.rig.step(dt, car, effectScale);
+
+    // Yaw: follow mostly the velocity vector above threshold so drifts frame the apex naturally
     const dir = this.tmp2.copy(car.forward);
-    if (kmh(speed) > c.yaw_follow_min_kmh && forwardMoving) {
-      dir.multiplyScalar(1 - c.yaw_velocity_weight).addScaledVector(vel, c.yaw_velocity_weight / speed).normalize();
+    if (speedKmh > c.yaw_follow_min_kmh && forwardMoving) {
+      const slipBoost = Math.min(Math.abs(car.bodySlipDeg ?? 0) / 40, 1) * 0.14 * effectScale;
+      const w = Math.min(c.yaw_velocity_weight + slipBoost, 0.96);
+      dir.multiplyScalar(1 - w).addScaledVector(vel, w / speed).normalize();
     }
     const targetHeading = Math.atan2(dir.z, dir.x);
 
-    const alphaTarget = Math.min(kmh(speed) / c.speed_ref_kmh, 1);
+    const alphaTarget = Math.min(speedKmh / c.speed_ref_kmh, 1);
     if (!this.snapped) {
       this.heading = targetHeading;
       this.alpha = alphaTarget;
@@ -80,33 +165,72 @@ export class ChaseCamera {
     const hx = Math.cos(this.heading);
     const hz = Math.sin(this.heading);
 
-    // aim point: pivot ahead along the camera yaw plus a capped velocity look-ahead
+    // Aim point: pivot ahead along heading + velocity look-ahead + drift slip-angle apex offset
     const look = vel.multiplyScalar(p.look_ahead_s);
     if (look.length() > p.look_ahead_max_m) look.setLength(p.look_ahead_max_m);
-    const ax = car.position.x + hx * p.pivot_ahead_m + look.x;
-    const ay = car.position.y;
-    const az = car.position.z + hz * p.pivot_ahead_m + look.z;
-    if (!this.snapped) {
+    const ax = car.position.x + hx * p.pivot_ahead_m + look.x + rigOut.aimOffsetX;
+    const ay = car.position.y + rigOut.aimOffsetY;
+    const az = car.position.z + hz * p.pivot_ahead_m + look.z + rigOut.aimOffsetZ;
+
+    if (!this.snapped || dt === 0) {
       this.aim.set(ax, ay, az);
+      this.aimXS = { value: ax, vel: 0 };
+      this.aimYS = { value: ay, vel: 0 };
+      this.aimZS = { value: az, vel: 0 };
       this.snapped = true;
     } else {
-      this.aim.x = interpTo(this.aim.x, ax, dt, c.position_lag_speed);
-      this.aim.z = interpTo(this.aim.z, az, dt, c.position_lag_speed);
-      this.aim.y = interpTo(this.aim.y, ay, dt, c.height_damping);
+      // SmoothDamp critically damped spring-damper follow (lags subtly on launch, catches up cleanly)
+      const smoothXZ = Math.max(0.05, 1.05 / Math.max(c.position_lag_speed, 1));
+      const smoothY = Math.max(0.08, 0.52 / Math.max(c.height_damping, 0.5));
+      this.aim.x = smoothDamp(this.aim.x, ax, this.aimXS, smoothXZ, dt, 180);
+      this.aim.z = smoothDamp(this.aim.z, az, this.aimZS, smoothXZ, dt, 180);
+      this.aim.y = smoothDamp(this.aim.y, ay, this.aimYS, smoothY, dt, 60);
     }
 
     const a = this.alpha;
-    const arm = p.arm_m * (1 + c.speed_arm_scale * a);
+    // Dynamic arm: subtle base pull-back at speed + spring-damper acceleration lag / braking catch-up
+    const arm = Math.max(4, p.arm_m * (1 + c.speed_arm_scale * a) + rigOut.armLagM);
     const pitch = ((p.pitch_deg + c.speed_pitch_add_deg * a) * Math.PI) / 180;
     const cp = Math.cos(pitch);
-    // camera sits back along the look direction (which points down for pitch < 0)
-    this.camera.position.set(this.aim.x - hx * cp * arm, this.aim.y - Math.sin(pitch) * arm, this.aim.z - hz * cp * arm);
+
+    // Camera sits back along the look direction with downward landing jolt & suspension breathing
+    this.camera.position.set(
+      this.aim.x - hx * cp * arm,
+      this.aim.y - Math.sin(pitch) * arm + rigOut.rigOffsetY,
+      this.aim.z - hz * cp * arm,
+    );
     this.camera.lookAt(this.aim);
 
-    const fov = (this.fovOverride > 1 ? this.fovOverride : p.fov_v_deg) + c.speed_fov_add_deg * a;
+    // Apply local camera-space rotational feedback: G-force roll, braking pitch, landing kick, Perlin shake
+    this.euler.set(rigOut.pitchRad, rigOut.yawRad, rigOut.rollRad, 'YXZ');
+    this.shakeQ.setFromEuler(this.euler);
+    this.camera.quaternion.multiply(this.shakeQ);
+
+    // Dynamic FOV: widens smoothly with speed (e.g. 60° -> 75° on chase preset)
+    const baseFov = this.fovOverride > 1 ? this.fovOverride : p.fov_v_deg;
+    const maxFovAdd = p.speed_fov_add_deg ?? c.speed_fov_add_deg;
+    const fov = computeDynamicFov(baseFov, speedKmh, c.speed_ref_kmh, maxFovAdd);
     if (Math.abs(this.camera.fov - fov) > 1e-4) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     }
+
+    // Project car center into normalized screen UV [0..1] for car-protected radial motion blur
+    this.camera.updateMatrixWorld(false);
+    this.proj.copy(car.position);
+    this.proj.y += 0.85;
+    this.proj.project(this.camera);
+    const sx = Math.min(Math.max(this.proj.x * 0.5 + 0.5, 0.05), 0.95);
+    const sy = Math.min(Math.max(this.proj.y * 0.5 + 0.5, 0.05), 0.95);
+
+    this.lens.motionBlur = rigOut.motionBlur;
+    this.lens.chroma = rigOut.chroma;
+    this.lens.lensDirt = rigOut.lensDirt;
+    this.lens.dirtR = rigOut.dirtR;
+    this.lens.dirtG = rigOut.dirtG;
+    this.lens.dirtB = rigOut.dirtB;
+    this.lens.carScreenX = sx;
+    this.lens.carScreenY = sy;
+    this.lens.isChase = isChase;
   }
 }

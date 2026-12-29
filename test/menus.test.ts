@@ -41,6 +41,7 @@ describe('page flow', () => {
     expect(pageKind(P(menuQuery(auto).slice(1)))).toBe('menu');
     expect(parsePlay(P(q.slice(1)))).toEqual(setup);
     expect(parsePlay(P('mode=quick'))).toEqual({ mode: 'quick', stage: 'finland', reverse: false, car: 'swift', livery: 0, cond: 'stage', weather: 'stage' });
+    expect(parsePlay(P('mode=quick&stage=finland_gb&car=kaze'))).toMatchObject({ mode: 'quick', stage: 'finland_gb', car: 'kaze' });
     expect(parsePlay(P('mode=quick&stage=../x&car=<b>&livery=99'))).toMatchObject({ stage: 'finland', car: 'swift', livery: 31 });
     expect(parsePlay(P('stage=finland'))).toBeNull();
     expect(menuQuery(P('stage=finland&mode=quick'))).toBe('');

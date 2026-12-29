@@ -13,6 +13,9 @@ import { CAR_IDS, careerRules, garageCar, groupName, km, lockLine, locationOf, s
 import { flagSvg } from './flags';
 import { menuQuery, playQuery, putMusic, type MenuState, type PlayMode, type PlaySetup } from './nav';
 import { settingsScreen, type SettingsHost } from './settingsPanel';
+import { multiplayerScreen } from './multiplayer';
+import { MpClient } from '../net/mpClient';
+import { loadDriverName } from '../settings';
 import { busy, handOff, setBusyText, takeBoot } from './busy';
 import { MenuController, Row, controlsHint, el, esc, label, onRefresh, panel, pt, setScale, spacer, table, u, type Screen } from './ui';
 
@@ -68,9 +71,15 @@ export class Menu {
   /** Career: screens still to show after a rally; the standings screen came from the rally (not the hub). */
   private pending: string[] = [];
   private fromRally = false;
+  /** Shared multiplayer client (created lazily on opening Multiplayer or ?mp=CODE invite). */
+  mp: MpClient | null = null;
+  private mpUnsub: (() => void)[] = [];
+  private pendingJoinCode: string | null = null;
+  private mpLaunching = false;
 
   constructor(readonly data: MenuData, readonly save: SaveData, readonly diorama: MenuDiorama, readonly host: SettingsHost,
     readonly params: URLSearchParams, state: MenuState | null) {
+    document.body.dataset.state = 'title';
     this.root = el('div', 'menu-root', document.body);
     this.curtainEl = el('div', 'curtain', this.root);
     this.busyEl = busy(this.curtainEl, 'loading', takeBoot());
@@ -113,7 +122,14 @@ export class Menu {
       this.livery = 0;
     }
     if (this.livery >= this.car.liveries.length) this.livery = 0;
-    this.show(state?.screen ?? 'title', state?.focus);
+    const inviteCode = params.get('mp')?.trim().toUpperCase();
+    if (inviteCode && /^[A-Z0-9]{4}$/.test(inviteCode)) {
+      this.pendingJoinCode = inviteCode;
+      this.flow = 'multiplayer';
+      this.show('multiplayer');
+    } else {
+      this.show(state?.screen ?? 'title', state?.focus);
+    }
   }
 
   // ------------------------------------------------------------------ picks
@@ -148,6 +164,95 @@ export class Menu {
 
   // ------------------------------------------------------------------ screens
 
+  private ensureMp(): MpClient {
+    if (this.mp) return this.mp;
+    const client = new MpClient(loadDriverName());
+    this.mp = client;
+    const rebuild = () => {
+      if (this.screen !== 'multiplayer' || this.mpLaunching) return;
+      // Avoid clobbering active text input while user types driver name or room code
+      const active = document.activeElement;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'SELECT')) return;
+      this.ctl.show(this.buildMpScreen());
+    };
+    this.mpUnsub.push(
+      client.on('connected', (ok) => {
+        if (ok && this.pendingJoinCode) {
+          const code = this.pendingJoinCode;
+          this.pendingJoinCode = null;
+          client.joinRoom(code, loadDriverName(), this.car.id, this.livery);
+        }
+        rebuild();
+      }),
+      client.on('rooms', rebuild),
+      client.on('room', rebuild),
+      client.on('error', rebuild),
+      client.on('ping', () => {
+        if (this.screen === 'multiplayer' && !client.room) {
+          const elConn = this.root.querySelector('.mp-conn');
+          if (elConn && client.connected) elConn.textContent = client.pingMs > 0 ? `Connected · ${client.pingMs} ms` : 'Connected';
+        }
+      }),
+      client.on('raceStart', (room) => {
+        if (this.mpLaunching) return;
+        this.mpLaunching = true;
+        const me = room.players.find((p) => p.id === client.session.playerId);
+        const setup: PlaySetup = {
+          mode: 'multiplayer',
+          mp: room.code,
+          stage: room.config.stage,
+          reverse: room.config.reverse,
+          car: me?.car ?? this.car.id,
+          livery: me?.livery ?? this.livery,
+          cond: room.config.condition,
+          weather: room.config.weather,
+          damage: room.config.damage,
+        };
+        this.showLoading(setup);
+        this.ctl.active = false;
+        putMusic(null);
+        setTimeout(() => {
+          this.handOff();
+          location.assign(`${location.pathname}${playQuery(setup, this.params)}`);
+        }, 200);
+      }),
+    );
+    client.connect();
+    return client;
+  }
+
+  private buildMpScreen(): Screen {
+    const client = this.ensureMp();
+    return multiplayerScreen({
+      client,
+      data: this.data,
+      getPick: () => ({
+        car: this.car.id,
+        livery: this.livery,
+        stage: this.stage.id,
+        reverse: this.reverse,
+        cond: this.condName,
+        weather: this.weatherName,
+      }),
+      setCar: (car, livery) => {
+        this.carIndex = Math.max(0, CAR_IDS.indexOf(car));
+        this.livery = livery;
+        this.updateDiorama();
+      },
+      previewStage: (stage, cond, weather) => {
+        const idx = this.data.menu.stages.findIndex((s) => s.id === stage);
+        if (idx >= 0) this.stageIndex = idx;
+        this.condIndex = CONDITIONS.indexOf(cond) + 1;
+        this.weatherIndex = WEATHERS.indexOf(weather) + 1;
+        this.diorama.want(locationOf(this.data, stage), weather, cond);
+      },
+      onBack: () => this.show('title'),
+      onRebuild: () => {
+        if (this.screen === 'multiplayer') this.ctl.show(this.buildMpScreen());
+      },
+    });
+  }
+
   show(screen: string, focus?: number): void {
     this.screen = screen;
     let s: Screen;
@@ -158,7 +263,10 @@ export class Menu {
     else if (screen === 'unlock' && this.career?.last) s = this.unlockScreen();
     else if (screen === 'garage') s = this.garageScreen();
     else if (screen === 'stageselect') s = this.stageScreen();
-    else if (screen === 'settings') s = settingsScreen(this.ctl, this.host, () => this.show(this.settingsReturn));
+    else if (screen === 'multiplayer') {
+      this.flow = 'multiplayer';
+      s = this.buildMpScreen();
+    } else if (screen === 'settings') s = settingsScreen(this.ctl, this.host, () => this.show(this.settingsReturn));
     else {
       this.screen = 'title';
       s = this.titleScreen();
@@ -167,9 +275,11 @@ export class Menu {
     this.ctl.show(s);
     this.updateDiorama();
     const options = this.screen === 'garage' || this.screen === 'stageselect' || this.screen === 'settings';
-    this.hintsEl.textContent = options
-      ? 'up / down or wheel choose  ·  left / right or click ‹ › change  ·  enter select  ·  esc back  ·  . next song'
-      : 'up / down or wheel choose  ·  enter or click select  ·  esc back  ·  . next song';
+    this.hintsEl.textContent = this.screen === 'multiplayer'
+      ? 'Create or join a room with a 4-character code  ·  Automatic transmission is default (switch in Settings)'
+      : options
+        ? 'Up / Down choose  ·  Left / Right or click ‹ › change  ·  Enter select  ·  Esc back  ·  . next song'
+        : 'Up / Down choose  ·  Enter or click select  ·  Esc back  ·  . next song';
   }
 
   private item(parent: Element, rows: Row[], text: string, onPress: () => void, extra: Partial<ConstructorParameters<typeof Row>[2]> = {}): Row {
@@ -181,23 +291,35 @@ export class Menu {
   }
 
   private titleScreen(): Screen {
-    const p = panel('title', [40, 56, 40, 40]);
-    const t = label(p, 'backroad rally', 76, 300);
-    t.style.paddingLeft = u(18);
-    t.style.lineHeight = '1.15';
-    const sub = label(p, 'a little rally on the back roads', 19, 400, true);
-    sub.style.padding = `0 0 ${u(40)} ${u(22)}`;
+    const p = panel('title title-hero', [40, 44, 36, 44], 0.92);
+    const lockup = el('div', 'brand-lockup', p);
+    lockup.innerHTML = `<svg class="brand-mark" viewBox="0 0 68 28" aria-hidden="true">
+      <rect x="8" y="3" width="10" height="22" rx="1" transform="skewX(-18)" fill="#E8452C"/>
+      <rect x="22" y="3" width="6" height="22" rx="1" transform="skewX(-18)" fill="#F0B429"/>
+      <rect x="32" y="3" width="26" height="22" rx="1" transform="skewX(-18)" fill="#14161A"/>
+      <path d="M39 19 L44 9 L49 19 M41 16 L47 16" stroke="#F5F2EB" stroke-width="2.2" fill="none" stroke-linecap="square"/>
+    </svg><span class="eyebrow">SPECIAL STAGE SERIES</span>`;
+    const title = el('h1', 'hero-title', p, 'RALLY<span>HAWKS</span>');
+    title.setAttribute('aria-label', 'Rallyhawks');
+
     const rows: Row[] = [];
-    this.item(p, rows, 'career', () => {
+    const primary = this.item(p, rows, 'Quick Stage', () => this.toGarage('quick'), { size: 22, minWidth: 360 });
+    primary.el.classList.add('primary-cta');
+    primary.el.dataset.start = 'true';
+    const mpRow = this.item(p, rows, 'Multiplayer', () => this.show('multiplayer'), { size: 20, minWidth: 360 });
+    mpRow.el.classList.add('mp-cta');
+    this.item(p, rows, 'Career', () => {
       this.flow = 'career';
       this.show('career');
-    });
-    this.item(p, rows, 'quick stage', () => this.toGarage('quick'));
-    this.item(p, rows, 'time attack', () => this.toGarage('attack'));
-    this.item(p, rows, 'settings', () => {
+    }, { size: 19, minWidth: 360 });
+    this.item(p, rows, 'Time Attack', () => this.toGarage('attack'), { size: 19, minWidth: 360 });
+    this.item(p, rows, 'Settings', () => {
       this.settingsReturn = 'title';
       this.show('settings');
-    });
+    }, { size: 19, minWidth: 360 });
+
+    const meta = el('div', 'title-meta', p);
+    meta.textContent = `${this.data.menu.stages.length} stages  ·  ${CAR_IDS.length} cars  ·  Auto & manual`;
     return { el: p, rows };
   }
 
@@ -446,41 +568,61 @@ export class Menu {
       }
       if (this.livery >= this.car.liveries.length) this.livery = 0;
     }
-    const p = panel('garage');
+    const p = panel('garage', [32, 36], 0.94);
     const box = el('div', '', p);
     box.style.width = u(FIXED_W);
     const pad = (e: HTMLElement, b = 0, t = 0) => {
-      e.style.padding = `${u(t)} 0 ${u(b)} ${u(20)}`;
+      e.style.padding = `${u(t)} 0 ${u(b)} ${u(4)}`;
       return e;
     };
-    pad(label(box, `garage  ·  ${this.flow === 'attack' ? 'time attack' : this.flow === 'career' ? 'career' : 'quick stage'}`, 17, 400, true), 2);
-    pad(label(box, () => this.car.name, 40, 600, false, 'ell'));
-    pad(label(box, () => `${groupName(this.data, this.car.group)}  ·  ${garageCar(this.data, this.car.id)?.era ?? ''}`, 18, 500, true), 14);
-    // the lock line keeps its two lines of space when nothing is locked, so the panel never changes size
-    const lockBox = pad(el('div', '', box), 10);
+    pad(label(box, `GARAGE  ·  ${this.flow === 'attack' ? 'TIME ATTACK' : this.flow === 'career' ? 'CAREER' : 'QUICK STAGE'}`, 12, 600, true, 'eyebrow'), 4);
+    pad(label(box, () => this.car.name, 40, 700, false, 'ell display-title'));
+    pad(label(box, () => `${groupName(this.data, this.car.group)}  ·  ${garageCar(this.data, this.car.id)?.era ?? ''}`, 15, 500, true), 12);
+    // the lock line keeps its space when nothing is locked, so the panel never changes size
+    const lockBox = pad(el('div', '', box), 8);
     const lock = el('div', 'accent', lockBox);
-    lock.style.cssText = `width:${u(600)};height:${u(46)};font-size:${pt(17)};font-weight:500;white-space:normal`;
+    lock.style.cssText = `width:${u(600)};min-height:${u(36)};font-size:${pt(14)};font-weight:600;white-space:normal`;
+    // 2-column structured motorsport spec grid
+    const specGrid = el('div', 'spec-grid', box);
     const specs: [string, (g: NonNullable<ReturnType<typeof garageCar>>) => string][] = [
-      ['power', (g) => g.power], ['engine', (g) => g.engine], ['drivetrain', (g) => g.drivetrain], ['gearbox', (g) => g.gears], ['weight', (g) => g.weight],
+      ['Power', (g) => g.power], ['Engine', (g) => g.engine], ['Drivetrain', (g) => g.drivetrain], ['Weight', (g) => g.weight],
     ];
     for (const [name, get] of specs) {
-      const r = pad(el('div', '', box), 0, 1);
-      r.style.display = 'flex';
-      const n = label(r, name, 18, 400, true);
-      n.style.width = u(150);
-      label(r, () => {
+      const card = el('div', 'spec-cell', specGrid);
+      el('div', 'spec-k', card, name);
+      label(card, () => {
         const g = garageCar(this.data, this.car.id);
         return g ? get(g) : '';
-      }, 18, 500);
+      }, 15, 600, false, 'spec-v');
     }
-    const bio = pad(el('div', '', box), 22, 12);
-    const bioText = label(bio, () => garageCar(this.data, this.car.id)?.bio ?? '', 17, 400);
-    bioText.style.cssText += `;width:${u(560)};height:${u(92)};white-space:normal`;
+    // Live livery paint swatches
+    const swatchWrap = el('div', 'swatch-strip', box);
+    const renderSwatches = () => {
+      swatchWrap.replaceChildren();
+      this.car.liveries.forEach((lv, i) => {
+        const btn = el('button', `livery-swatch${i === this.livery ? ' active' : ''}`, swatchWrap);
+        btn.type = 'button';
+        btn.title = lv.name;
+        btn.innerHTML = `<span style="background:${lv.paint1}"></span><span style="background:${lv.paint2}"></span><span style="background:${lv.paint3}"></span>`;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.livery = i;
+          this.updateDiorama();
+          renderSwatches();
+          this.ctl.refresh();
+        });
+      });
+    };
+    renderSwatches();
+
+    const bio = pad(el('div', '', box), 16, 10);
+    const bioText = label(bio, () => garageCar(this.data, this.car.id)?.bio ?? '', 14, 400, true);
+    bioText.style.cssText += `;width:${u(610)};min-height:${u(64)};white-space:normal;line-height:1.45`;
     const rows: Row[] = [];
     const opt = (text: string, value: () => string, onAdjust: (d: number) => void, badge: () => string, row: string) => {
       const w = el('div', '', box);
       w.style.padding = `${u(1)} 0`;
-      rows.push(new Row(this.ctl, w, { text, value, onAdjust, badge, size: 22, minWidth: 640, valueWidth: 300,
+      rows.push(new Row(this.ctl, w, { text, value, onAdjust: (d) => { onAdjust(d); renderSwatches(); }, badge, size: 19, minWidth: 640, valueWidth: 280,
         alertAt: () => (this.lockAlertRow === row ? this.lockAlertAt : -1e9) }));
     };
     opt('car', () => this.car.name, (d) => {
@@ -742,7 +884,7 @@ export function loadingCard(data: MenuData, s: PlaySetup, modeLine?: string): HT
   };
   line(meta?.name ?? s.stage, 64, 300, false, 0);
   line([meta?.location ?? s.stage, `${km(meta, s.reverse).toFixed(1)} km`, s.reverse ? 'reverse' : 'forward', cond, weather].join('  ·  '), 22, 400, false, 10);
-  line(modeLine ?? `${s.mode === 'attack' ? 'time attack' : 'quick stage'}  ·  ${car?.name ?? s.car}`, 17, 400, true, 28);
+  line(modeLine ?? `${s.mode === 'attack' ? 'Time Attack' : s.mode === 'multiplayer' ? `Multiplayer · ${s.mp ?? ''}` : 'Quick Stage'}  ·  ${car?.name ?? s.car}`, 17, 400, true, 28);
   busy(box, 'loading stage').style.paddingTop = u(44);
   const c = controlsHint(box, data.menu.controls, 15, true);
   c.style.paddingTop = u(40);

@@ -4,13 +4,23 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
 import { PHYSICS_DT } from './physics';
 import type { DriverInput, Vehicle } from './vehicle';
+import { computeWallDeflection } from './arcadeHero';
 
 const MAX_STEPS_PER_FRAME = 8; // past this the game slows down instead of spiralling
+
+export interface DeflectEvent {
+  pos: Vector3;
+  normal: Vector3;
+  speedKmh: number;
+}
 
 export class Simulation {
   private acc = 0;
   private prevPos = new Vector3();
   private prevRot = new Quaternion();
+  private preStepVel = new Vector3();
+  /** Optional listener notified when crash forgiveness deflects the car off a barrier/rock/tree. */
+  onDeflect: ((e: DeflectEvent) => void) | null = null;
   /** Interpolated pose for rendering. */
   readonly renderPos = new Vector3();
   readonly renderRot = new Quaternion();
@@ -47,8 +57,27 @@ export class Simulation {
       this.prevRot.copy(v.quaternion);
       v.input = perStep ? perStep(PHYSICS_DT, input) : input;
       v.step(PHYSICS_DT);
+      const lv0 = v.body.linvel();
+      this.preStepVel.set(lv0.x, lv0.y, lv0.z);
       this.world.step();
-      v.readBody();
+      const lv1 = v.body.linvel();
+      const def = computeWallDeflection(
+        this.preStepVel.x, this.preStepVel.y, this.preStepVel.z,
+        lv1.x, lv1.y, lv1.z,
+        v.up.y,
+      );
+      if (def.deflected) {
+        v.body.setLinvel({ x: def.vx, y: def.vy, z: def.vz }, true);
+        v.readBody();
+        if (this.onDeflect) {
+          const n = new Vector3(def.nx, def.ny, def.nz);
+          const pos = v.position.clone().addScaledVector(n, -1.1);
+          pos.y = v.position.y + 0.45;
+          this.onDeflect({ pos, normal: n, speedKmh: def.impactKmh });
+        }
+      } else {
+        v.readBody();
+      }
       this.acc = Math.max(0, this.acc - PHYSICS_DT); // a teleport in perStep snaps acc to 0
       this.steps++;
     }

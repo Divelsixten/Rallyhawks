@@ -36,6 +36,25 @@ export interface HudJson {
   };
 }
 
+export interface MpMarker {
+  id: string;
+  name: string;
+  color: string;
+  progress: number;
+}
+
+export interface MpStandingRow {
+  id: string;
+  name: string;
+  color: string;
+  position: number;
+  progress: number;
+  finished: boolean;
+  finishTime: number | null;
+  dnf: boolean;
+  isMe: boolean;
+}
+
 export interface HudInfo {
   stageName: string;
   /** "finland · 3.1 km · forward" */
@@ -45,9 +64,17 @@ export interface HudInfo {
   /** -1 reverse, 0 neutral, 1.. forward. */
   gear: number;
   gears: number;
+  /** 0..1 normalized engine RPM for the shift light bar. */
+  rpmNorm?: number;
+  /** Active gearbox mode shown clearly on the cluster. */
+  transmission?: 'auto' | 'manual';
   progress: number;
   /** null = damage off (time attack): the lights hide. */
   damage: { parts: readonly number[]; terminal: boolean } | null;
+  /** Multiplayer opponent markers along the progress bar. */
+  mpMarkers?: MpMarker[];
+  /** Live multiplayer standings rows in the timing tower. */
+  mpStandings?: MpStandingRow[];
 }
 
 /** Fed by later slices (position against rival ghosts, the ghost delta, the best time); hidden while null. */
@@ -104,11 +131,14 @@ export class StageHud {
   private posEl: HTMLElement;
   private ghostEl: HTMLElement;
   private ghostVal: HTMLElement;
+  private mpTower: HTMLElement;
   private pop: HTMLElement;
   private pens: HTMLElement;
   private best: HTMLElement;
+  private barEl: HTMLElement;
   private barFill: HTMLElement;
   private barMark: HTMLElement;
+  private mpDots = new Map<string, HTMLElement>();
   private speedNum: HTMLElement;
   private speedVal: HTMLElement;
   private speedUnits: HTMLElement;
@@ -116,6 +146,11 @@ export class StageHud {
   private dial!: { fill: SVGElement; needle: SVGElement; num: SVGElement; units: SVGElement; R: number; O: number; Ra: number; max: number };
   private dialShown = 0;
   private dialKey = '';
+  private gearCluster: HTMLElement;
+  private rpmSegs: HTMLElement[] = [];
+  private gearHero: HTMLElement;
+  private transModeEl: HTMLElement;
+  private shiftHintEl: HTMLElement;
   private gate: HTMLElement;
   private gateSvg!: { svg: SVGElement; knob: SVGElement; knobLabel: SVGElement; slot: (g: number) => [number, number]; gears: number };
   private knob: [number, number] = [-1, -1];
@@ -154,23 +189,25 @@ export class StageHud {
     const T = cfg.timer;
     const col = el('div', 'hud-timer', root);
     col.style.cssText = `top: calc(var(--u) * ${T.margin[1]}); right: calc(var(--u) * ${T.margin[0]})`;
-    const panel = el('div', 'panel mono', col);
+    const panel = el('div', 'panel mono timing-tower', col);
     panel.style.cssText = `padding: calc(var(--u) * ${T.pad[1]}) calc(var(--u) * ${T.pad[0]}); font-size: calc(var(--uf) * ${T.font})`;
     el('span', 'tpl', panel, T.template);
     this.timer = el('span', 'val', panel, '0:00.000');
     this.posEl = el('div', 'pos mono outlined', col);
     const g = el('div', 'ghost', col);
-    el('span', 'label outlined', g, 'ghost');
+    el('span', 'label outlined', g, 'DELTA');
     const gv = el('div', 'panel mono', g);
     el('span', 'tpl', gv, '+00.00');
     this.ghostVal = el('span', 'val', gv);
     this.ghostEl = g;
+    this.mpTower = el('div', 'hud-mp-tower', col);
+    this.mpTower.style.display = 'none';
     this.pop = el('div', 'pop mono outlined', col, '+5.0 s');
     this.pens = el('div', 'pens mono outlined', col);
     this.best = el('div', 'best mono outlined', col);
 
     // ---- progress line (left)
-    const bar = el('div', 'hud-progress', root);
+    const bar = (this.barEl = el('div', 'hud-progress', root));
     el('div', 'shadow', bar);
     el('div', 'track', bar);
     el('div', 'tick top', bar);
@@ -196,9 +233,22 @@ export class StageHud {
       }
     }
 
-    // ---- gear gate (bottom centre)
-    this.gate = el('div', 'hud-gear', root);
-    this.gate.style.bottom = `calc(var(--u) * ${cfg.gear.offset[1]})`;
+    // ---- gear + RPM shift bar cluster (bottom centre)
+    this.gearCluster = el('div', 'hud-gear-cluster', root);
+    this.gearCluster.style.bottom = `calc(var(--u) * ${Math.max(18, cfg.gear.offset[1] - 4)})`;
+    const rpmBar = el('div', 'hud-rpm-bar', this.gearCluster);
+    for (let i = 0; i < 12; i++) {
+      const seg = el('div', `rpm-seg ${i >= 9 ? 'red' : i >= 6 ? 'amber' : 'green'}`, rpmBar);
+      this.rpmSegs.push(seg);
+    }
+    const gearRow = el('div', 'hud-gear-row', this.gearCluster);
+    const gearInfo = el('div', 'hud-gear-meta', gearRow);
+    this.gearHero = el('div', 'hud-gear-hero', gearInfo, '1');
+    const modeWrap = el('div', 'hud-gear-mode-wrap', gearInfo);
+    this.transModeEl = el('div', 'hud-gear-mode', modeWrap, 'AUTO');
+    this.shiftHintEl = el('div', 'hud-shift-hint', modeWrap, 'Q / E');
+    this.shiftHintEl.style.display = 'none';
+    this.gate = el('div', 'hud-gear', gearRow);
 
     // ---- speed (bottom right): number or dial
     const S = cfg.speed;
@@ -274,19 +324,62 @@ export class StageHud {
     this.best.textContent = this.feed.best ?? '';
     this.best.style.display = this.feed.best ? '' : 'none';
 
-    // progress
+    // progress + live MP opponent dots
     const p = Math.min(Math.max(info.progress, 0), 1);
     this.barFill.style.height = `calc(var(--d) * ${(404 * p).toFixed(2)})`;
     this.barMark.style.bottom = `calc(var(--d) * ${(8 + 404 * p).toFixed(2)})`;
+    const activeDots = new Set<string>();
+    for (const m of info.mpMarkers ?? []) {
+      activeDots.add(m.id);
+      let dot = this.mpDots.get(m.id);
+      if (!dot) {
+        dot = el('div', 'mp-progress-dot', this.barEl);
+        this.mpDots.set(m.id, dot);
+      }
+      dot.style.background = m.color;
+      dot.style.bottom = `calc(var(--d) * ${(8 + 404 * Math.min(Math.max(m.progress, 0), 1)).toFixed(2)})`;
+      dot.title = m.name;
+    }
+    for (const [id, dot] of this.mpDots) {
+      if (!activeDots.has(id)) {
+        dot.remove();
+        this.mpDots.delete(id);
+      }
+    }
+
+    // live MP standings tower under timer
+    if (info.mpStandings?.length) {
+      this.mpTower.style.display = '';
+      const html = info.mpStandings.slice(0, 6).map((s) => {
+        const val = s.dnf ? 'DNF' : s.finished && s.finishTime !== null ? formatTime(s.finishTime) : `${Math.round(s.progress * 100)}%`;
+        return `<div class="mp-tower-row${s.isMe ? ' me' : ''}"><span class="p">${s.position}</span><span class="c" style="background:${esc(s.color)}"></span><span class="n">${esc(s.name)}</span><span class="v tnum">${esc(val)}</span></div>`;
+      }).join('');
+      if (this.mpTower.innerHTML !== html) this.mpTower.innerHTML = html;
+    } else {
+      this.mpTower.style.display = 'none';
+    }
 
     // speed
     const v = this.s.units === 'mph' ? info.kmh * 0.621371 : info.kmh;
     if (this.s.speedo === 'dial') this.updateDial(v, dt);
     else this.speedVal.textContent = String(Math.round(Math.abs(v)));
 
-    // gear: after the finish or a retirement the coast's standstill reverse must not read as r
+    // gear + RPM shift bar + explicit AUTO / MANUAL badge
     let gear = info.gear;
     if (gear < 0 && (phase === 'finished' || results)) gear = 0;
+    const rpmNorm = Math.min(Math.max(info.rpmNorm ?? 0, 0), 1);
+    const litCount = Math.round(rpmNorm * this.rpmSegs.length);
+    for (let i = 0; i < this.rpmSegs.length; i++) {
+      this.rpmSegs[i].classList.toggle('lit', i < litCount);
+    }
+    const gText = gear < 0 ? 'R' : gear === 0 ? 'N' : String(gear);
+    if (this.gearHero.textContent !== gText) this.gearHero.textContent = gText;
+    this.gearHero.classList.toggle('rev', gear < 0);
+    const isManual = info.transmission === 'manual';
+    const modeText = isManual ? 'MANUAL' : 'AUTO';
+    if (this.transModeEl.textContent !== modeText) this.transModeEl.textContent = modeText;
+    this.transModeEl.classList.toggle('manual', isManual);
+    this.shiftHintEl.style.display = isManual ? '' : 'none';
     this.updateGate(gear, info.gears, dt);
 
     // damage lights

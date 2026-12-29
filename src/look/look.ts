@@ -318,8 +318,24 @@ export class Look {
     }
   }
 
-  /** Once a frame, after the camera moved: occluder fade, fog height, sun shadows, DOF focus. */
-  update(dt: number, carPos: THREE.Vector3, width: number, height: number): void {
+  /** Once a frame, after the camera moved: occluder fade, fog height, sun shadows, DOF focus, and lens FX. */
+  update(
+    dt: number,
+    carPos: THREE.Vector3,
+    width: number,
+    height: number,
+    lens?: {
+      motionBlur: number;
+      chroma: number;
+      lensDirt: number;
+      dirtR: number;
+      dirtG: number;
+      dirtB: number;
+      carScreenX: number;
+      carScreenY: number;
+      isChase: boolean;
+    },
+  ): void {
     const cam = this.camera;
     U.carPos.value.copy(carPos).y += 0.8;
     U.camPos.value.copy(cam.position);
@@ -335,17 +351,37 @@ export class Look {
       this.lastAspect = cam.aspect;
       if (this.csm.camera) this.csm.updateFrustums();
     }
+    // dynamic lens FX (motion blur, chromatic aberration, mud/water lens splatter)
+    if (lens) {
+      postU.motionBlur.value = lens.motionBlur;
+      postU.chroma.value = lens.chroma;
+      postU.lensDirt.value = lens.lensDirt;
+      postU.lensDirtTint.value.setRGB(lens.dirtR, lens.dirtG, lens.dirtB);
+      postU.carScreenPos.value.set(lens.carScreenX, lens.carScreenY);
+    } else {
+      postU.motionBlur.value = 0;
+      postU.chroma.value = 0;
+      postU.lensDirt.value = 0;
+    }
     // tilt-shift focus: the car's depth along the view direction
     const viewDepth = this.tmp.copy(carPos).setY(carPos.y + 0.6).sub(cam.position).dot(cam.getWorldDirection(new THREE.Vector3()));
     // the tilt-shift is stronger in rain and snow (camera.json dof.by_weather has only clear)
     const clear = !this.opts.weather || this.opts.weather.name === 'clear';
     const o = this.dofOverride;
     if (o) {
-      // orbit: no distance scaling of the f-stop, no clear-weather offset (UE skips both for the orbit camera)
+      // replay / orbit / roadside TV camera: rich bokeh & distance blur
       const depth = viewDepth + o.past;
       const fstop = (o.fstop * Math.max(depth, 1)) / this.opts.dof.refDistance;
       this.post.update(width, height, depth, { ...this.opts.dof, fstop, clear: false, scale: this.opts.dof.scale ?? 1 });
-    } else this.post.update(width, height, viewDepth, { ...this.opts.dof, clear, scale: this.opts.dof.scale ?? 1 });
+    } else {
+      // gameplay cameras stay mostly sharp (especially chase view) so upcoming corners stay readable
+      const gameplayScale = lens?.isChase ? 0.14 : 0.45;
+      this.post.update(width, height, viewDepth, {
+        ...this.opts.dof,
+        clear,
+        scale: (this.opts.dof.scale ?? 1) * gameplayScale,
+      });
+    }
   }
 
   render(): void {

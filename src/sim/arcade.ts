@@ -4,6 +4,7 @@
 // the last good pose. All yaw terms are yaw accelerations (deg/s^2, + = right).
 import { Vector3 } from 'three';
 import { clamp, interpConstantTo, lerp, ramp, type ArcadeLayer, type Vehicle } from './vehicle';
+import { computeAirRotationControl, computeLandingAlignWeight } from './arcadeHero';
 
 const DEG = Math.PI / 180;
 const WORLD_UP = new Vector3(0, 1, 0);
@@ -279,15 +280,25 @@ export class Arcade implements ArcadeLayer {
         }
       }
     } else {
-      // airborne: damp tumbling and level the car so it lands on its wheels
+      // Airborne: forgiving mid-air pitch/roll/yaw control + slope-aware landing alignment assist
       v.body.setAngularDamping(A.air_angular_damping);
-      const axis = new Vector3().crossVectors(v.up, WORLD_UP);
-      const sin = axis.length();
-      if (sin > 0.01 && v.up.y > -0.2) {
-        const angleDeg = Math.asin(Math.min(1, sin)) / DEG;
-        v.addAngularAccel(axis.divideScalar(sin), angleDeg * A.air_level_strength * DEG, dt);
+      const targetUp = WORLD_UP.clone();
+      const below = v.groundBelow(9.5);
+      const alignW = below ? computeLandingAlignWeight(below.dist, v.velocity.y) : 0;
+      if (below && alignW > 0 && below.normal.y > 0.5) {
+        targetUp.lerp(below.normal, alignW * 0.85).normalize();
       }
-      v.addYawAccel(v.appliedSteer * A.steer_yaw_accel * 0.3, dt);
+      const axis = new Vector3().crossVectors(v.up, targetUp);
+      const sin = axis.length();
+      if (sin > 0.01 && v.up.y > -0.25) {
+        const angleDeg = Math.asin(Math.min(1, sin)) / DEG;
+        const levelMult = lerp(1.0, 2.35, alignW);
+        v.addAngularAccel(axis.divideScalar(sin), angleDeg * A.air_level_strength * levelMult * DEG, dt);
+      }
+      const ctrl = computeAirRotationControl(v.input.throttle, v.input.brake, v.appliedSteer);
+      if (Math.abs(ctrl.pitchAccel) > 1e-4) v.addAngularAccel(v.right, ctrl.pitchAccel, dt);
+      if (Math.abs(ctrl.rollAccel) > 1e-4) v.addAngularAccel(v.forward, ctrl.rollAccel, dt);
+      if (Math.abs(ctrl.yawAccelDeg) > 1e-4) v.addYawAccel(ctrl.yawAccelDeg, dt);
     }
   }
 

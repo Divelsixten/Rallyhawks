@@ -91,7 +91,11 @@ export function saveHudSettings(s: HudSettings): void {
  * Camera, assists and ghosts (UE FRallySettings). The assists scale the car's own defaults (cars_tuning.json
  * arcade stability_default / countersteer_default), so 100% is the tuned car and the handling tests' car.
  */
+export type Transmission = 'auto' | 'manual';
+
 export interface GameSettings {
+  /** Gearbox mode: automatic by default, manual uses Q / E (or gamepad B / R1). */
+  transmission: Transmission;
   /** camera.json preset index (near, default, far, top); -1 = the file's default. */
   camera: number;
   /** Vertical field of view (degrees, 30..56); 0 = the preset's own. */
@@ -105,12 +109,22 @@ export interface GameSettings {
   rivalGhosts: number;
 }
 
-export const GAME_DEFAULTS: GameSettings = { camera: -1, fov: 0, stability: 1, countersteer: 1, tractionAssist: true, ghost: true, rivalGhosts: 3 };
+export const GAME_DEFAULTS: GameSettings = {
+  transmission: 'auto',
+  camera: -1,
+  fov: 0,
+  stability: 1,
+  countersteer: 1,
+  tractionAssist: true,
+  ghost: true,
+  rivalGhosts: 3,
+};
 
 export function loadGameSettings(): GameSettings {
   const s = { ...GAME_DEFAULTS };
   const g = readSection<GameSettings>('game');
   if (g) {
+    if (g.transmission === 'auto' || g.transmission === 'manual') s.transmission = g.transmission;
     if (isNum(g.camera)) s.camera = Math.round(clamp(g.camera, -1, 9));
     if (isNum(g.fov)) s.fov = g.fov <= 1 ? 0 : clamp(g.fov, 30, 56);
     if (isNum(g.stability)) s.stability = clamp(g.stability, 0, 1);
@@ -124,6 +138,22 @@ export function loadGameSettings(): GameSettings {
 
 export function saveGameSettings(s: GameSettings): void {
   writeSection('game', s);
+}
+
+// ------------------------------------------------------------------ driver profile (multiplayer)
+
+export function loadDriverName(): string {
+  const s = readSection<{ name: string }>('driver');
+  const raw = typeof s?.name === 'string' ? s.name.trim() : '';
+  if (raw) return raw.slice(0, 18);
+  const rand = Math.floor(100 + Math.random() * 900);
+  return `driver ${rand}`;
+}
+
+export function saveDriverName(name: string): string {
+  const clean = name.trim().slice(0, 18) || 'driver';
+  writeSection('driver', { name: clean });
+  return clean;
 }
 
 // ------------------------------------------------------------------ display
@@ -216,9 +246,9 @@ export function loadRunSettings(): RunSettings {
   if (r) {
     if ((WEATHER_CHOICES as readonly string[]).includes(r.weather as string)) s.weather = r.weather!;
     if (CONDITION_CHOICES.includes(r.condition as string)) s.condition = r.condition!;
-    if (typeof r.stage === 'string' && /^[a-z]{1,20}$/.test(r.stage)) s.stage = r.stage;
+    if (typeof r.stage === 'string' && /^[a-z0-9_]{1,24}$/.test(r.stage)) s.stage = r.stage;
     if (typeof r.reverse === 'boolean') s.reverse = r.reverse;
-    if (typeof r.car === 'string' && /^[a-z]{1,20}$/.test(r.car)) s.car = r.car;
+    if (typeof r.car === 'string' && /^[a-z0-9_]{1,24}$/.test(r.car)) s.car = r.car;
     if (isNum(r.livery)) s.livery = Math.round(clamp(r.livery, 0, 31));
   }
   return s;

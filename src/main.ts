@@ -5,7 +5,7 @@ import { load, loadCar, type CameraData, type TestTrack } from './data';
 import { buildTestStrip } from './world/testStrip';
 import { Stage, type CatalogEntry, type StageRuntimeJson } from './world/stage';
 import { loadCarModel } from './car/carModel';
-import { ChaseCamera } from './camera/chaseCamera';
+import { ChaseCamera, type CarState } from './camera/chaseCamera';
 import { Controls } from './input/controls';
 import { FrameHud } from './hud/frameHud';
 import { StageHud, type HudInfo, type HudJson } from './hud/stageHud';
@@ -63,10 +63,14 @@ import { BestGhost, RivalGhosts, careerRivals, loadRefLine, quickRivals, sampleO
 import type { GhostSample } from './game/ghostCodec';
 import { loadCar as loadCarData } from './data';
 import type { CarData } from './data';
+import { MpClient } from './net/mpClient';
+import { RemoteCars } from './net/remoteCars';
+import { computeStandings, type StandingEntry } from './net/protocol';
+import { loadDriverName } from './settings';
 
 const params = new URLSearchParams(location.search);
 /** The stages in the original's order (?stage=<id>, N cycles them). */
-const STAGES = ['finland', 'japan', 'alps', 'wales', 'arizona', 'vermont'] as const;
+const STAGES = ['finland_gb', 'finland', 'japan', 'alps', 'wales', 'arizona', 'vermont'] as const;
 /** Headless runs: ?timescale=4 runs the game (physics, flow, camera) four times faster than the clock. */
 const timeScale = Math.min(Math.max(Number(params.get('timescale') ?? 1) || 1, 0.1), 16);
 
@@ -104,6 +108,8 @@ interface Level {
   /** Snow's ice patches (s ranges, m) and the road marks (stages only). */
   ice?: [number, number][];
   marks?: RoadMarks | null;
+  /** Extra live HUD fields supplied by the game loop (transmission, multiplayer). */
+  hudExtra?: Pick<HudInfo, 'transmission' | 'mpMarkers' | 'mpStandings'>;
 }
 
 async function main() {
@@ -192,7 +198,13 @@ async function runStage(play: PlaySetup | null) {
     isFullscreen: () => !!document.fullscreenElement,
     setFullscreen: (on) => void (on ? document.documentElement.requestFullscreen?.() : document.exitFullscreen?.())?.catch?.(() => {}),
   };
-  const quitTo = (screen: 'title' | 'stageselect' | 'career') => {
+  const isMp = play?.mode === 'multiplayer' && !!play.mp;
+  let mpClient: MpClient | null = null;
+  let remoteCars: RemoteCars | null = null;
+  let mpStandings: StandingEntry[] = [];
+  let mpSendAccum = 0;
+
+  const quitTo = (screen: 'title' | 'stageselect' | 'career' | 'multiplayer') => {
     putMenuState({
       screen, flow: play?.mode ?? 'quick', car: carId, livery: play?.livery ?? 0, stage: stageId, reverse,
       cond: play?.cond ?? 'stage', weather: play?.weather ?? 'stage',
@@ -208,6 +220,9 @@ async function runStage(play: PlaySetup | null) {
     restartsLeft: () => career?.restartsLeft ?? 99,
     restartsTotal: rules?.restartsPerSeason,
     careerContinue: () => careerHooks.continue(),
+    mpReturnToLobby: () => {
+      if (mpClient?.isHost) mpClient.returnToLobby();
+    },
     canPause: () => {
       const run = (level as { run?: StageRun } | undefined)?.run;
       return !!run && run.phase !== 'results';
@@ -301,6 +316,13 @@ async function runStage(play: PlaySetup | null) {
     vehicle.applyWeather(weather.grip, arcadeScale(weather), ice);
   }
   sim = new Simulation(world, vehicle);
+  let lastDeflectSpark = 0;
+  sim.onDeflect = (e) => {
+    const now = performance.now();
+    if (now - lastDeflectSpark < 110) return;
+    lastDeflectSpark = now;
+    fxEvents.emit('impact', { speed: Math.max(20, e.speedKmh), hard: e.speedKmh >= 32, pos: e.pos, normal: e.normal });
+  };
   sim.maxSteps = Math.ceil(8 * Math.max(1, timeScale));
   const spawn = () => {
     const p = level.spawn();
@@ -314,6 +336,7 @@ async function runStage(play: PlaySetup | null) {
   // the settings' camera, field of view and assists (UE ApplySettingsToCar): the assists scale the car's own
   // defaults, so 100% is the tuned car
   actions.applyGame = () => {
+    vehicle.transmission = gameSettings.transmission;
     chase.setPreset(gameSettings.camera);
     chase.fovOverride = gameSettings.fov;
     arcade.stabilityAssist = vehicle.t.arcade.stability_default * gameSettings.stability;
@@ -450,6 +473,24 @@ async function runStage(play: PlaySetup | null) {
       crowdPhase, cameraPos, stageLevel?.drawDistance ?? 2);
     breakables?.update(dt, vehicle, run?.phase ?? 'running');
   };
+  // dynamic camera feedback: landing/impact spring jolts and water/mud lens splatter
+  fxEvents.on('landing', (e) => {
+    chase.triggerLanding(e.strength);
+    if (e.surface === 'gravel' || e.surface === 'dirt') {
+      chase.triggerDirt(Math.min(0.32, e.strength * 0.22), e.surface === 'dirt' ? 'mud' : 'gravel');
+    }
+  });
+  fxEvents.on('impact', (e) => {
+    chase.triggerImpact(Math.min(1.4, e.speed / 45));
+  });
+  fxEvents.on('splash', (e) => {
+    chase.triggerSplash(e.entry ? 0.85 : 0.45);
+  });
+  const prevOnRestart = level.onRestart;
+  level.onRestart = () => {
+    prevOnRestart?.();
+    chase.snap();
+  };
   (window as unknown as { __fx: object }).__fx = { fx, crowd, breakables, carEvents, events: fxEvents, precip };
   // --- /fx ---
   // --- damage ---
@@ -459,7 +500,9 @@ async function runStage(play: PlaySetup | null) {
   // (menu.json quick_damage_level) and time attack has none, as in the original.
   const damageCfg = await load<DamageJson>('damage.json');
   const damageLevel = play
-    ? (play.mode === 'attack' ? 0 : play.mode === 'career' ? rules?.damageLevel ?? 1 : menuData?.menu.quick_damage_level ?? 0.5)
+    ? (play.mode === 'attack' ? 0
+      : play.mode === 'multiplayer' ? (play.damage === false ? 0 : menuData?.menu.quick_damage_level ?? 0.5)
+        : play.mode === 'career' ? rules?.damageLevel ?? 1 : menuData?.menu.quick_damage_level ?? 0.5)
     : params.has('damage') ? Math.min(Math.max(Number(params.get('damage')) || 0, 0), 1) : 1;
   const damage = new Damage(damageCfg, {
     lengthCm: car.length_cm, widthCm: car.width_cm,
@@ -513,11 +556,11 @@ async function runStage(play: PlaySetup | null) {
   const runLength = tracker ? Math.abs(tracker.finishS - tracker.startS) : 0;
   const progressM = () => (tracker ? tracker.progress * runLength : 0);
   const hudJson = await load<{ ghost: GhostCfg; rival_ghosts: RivalCfg }>('hud.json');
-  const timeKey = play && play.mode !== 'career' ? bestKey(play.mode, stageId, reverse, carId, weatherName) : '';
+  const timeKey = play && play.mode !== 'career' && play.mode !== 'multiplayer' ? bestKey(play.mode, stageId, reverse, carId, weatherName) : '';
   const bestGhost = timeKey || params.has('devghost') ? new BestGhost(hudJson.ghost, scene) : null;
-  const rivals = stageLevel ? new RivalGhosts(hudJson.rival_ghosts, scene) : null;
+  const rivals = stageLevel && !isMp ? new RivalGhosts(hudJson.rival_ghosts, scene) : null;
   const carGroup = (car as { group?: string }).group ?? '2';
-  const rivalCount = () => (params.has('rivals') ? Math.max(0, Math.min(99, Number(params.get('rivals')) || 0))
+  const rivalCount = () => (isMp ? 0 : params.has('rivals') ? Math.max(0, Math.min(99, Number(params.get('rivals')) || 0))
     : !play ? 0 : play.mode === 'career' ? (gameSettings.rivalGhosts === 0 ? 0 : 99) : gameSettings.rivalGhosts);
   const refLine = rivals && stageLevel ? await loadRefLine(stageId, reverse, stageLevel.road) : null;
   /** The rivals' cars: the season's in the career, else the cars of the player's group. */
@@ -569,6 +612,29 @@ async function runStage(play: PlaySetup | null) {
   bestGhost?.beginRun();
   rivals?.beginRun();
   // --- /ghosts ---
+  // --- multiplayer ---
+  if (isMp && play?.mp) {
+    mpClient = new MpClient(loadDriverName());
+    mpClient.session.roomCode = play.mp;
+    mpClient.session.car = carId;
+    mpClient.session.livery = liveryIndex;
+    remoteCars = new RemoteCars(scene, mpClient.session.playerId);
+    if (level.hud) remoteCars.attachLabels(level.hud.root);
+    mpClient.on('room', (room) => {
+      if (!room || !remoteCars) return;
+      remoteCars.syncPlayers(room.players);
+      mpStandings = computeStandings(room);
+    });
+    mpClient.on('carsTick', (cars) => {
+      remoteCars?.applyTick(cars);
+      if (mpClient?.room) {
+        mpClient.room.cars = cars;
+        mpStandings = computeStandings(mpClient.room);
+      }
+    });
+    mpClient.connect();
+  }
+  // --- /multiplayer ---
   // the shaders build next, a second or more with the main thread busy: the indicator says so first
   menus.setBusy(GETTING_READY);
   await nextPaint();
@@ -673,6 +739,10 @@ async function runStage(play: PlaySetup | null) {
   let lastResult: ResultsInfo['best'] = null;
   fxEvents.on('finish', (e) => {
     lastResult = null;
+    if (mpClient) {
+      const run = (level as { run?: StageRun }).run;
+      mpClient.sendFinish(e.time, run?.penalties ?? 0, e.dnf);
+    }
     if (!play || !timeKey || e.dnf) return;
     const fresh = loadSave(startUnlocks);
     lastResult = recordBest(fresh, timeKey, e.time, carId);
@@ -743,7 +813,20 @@ async function runStage(play: PlaySetup | null) {
 
   let last = performance.now();
   let resultsShown = false;
-  const camState = { position: sim.renderPos, forward: new THREE.Vector3(), velocity: vehicle.velocity };
+  const camState: CarState = {
+    position: sim.renderPos,
+    forward: new THREE.Vector3(),
+    velocity: vehicle.velocity,
+    rpmNorm: 0,
+    slip: 0,
+    surface: 'gravel',
+    wheelsInContact: 4,
+    throttle: 0,
+    brake: 0,
+    yawRateDeg: 0,
+    bodySlipDeg: 0,
+    inWater: false,
+  };
   renderer.setAnimationLoop((now: number) => {
     if (!limiter.due(now)) return;
     const frameDt = now - last;
@@ -762,30 +845,60 @@ async function runStage(play: PlaySetup | null) {
     }
     br.ready = ready;
     br.paused = paused;
+    if (!menus.open) document.body.dataset.state = ready ? 'playing' : 'loading';
     const running = ready && !paused;
     const dt = running ? realDt * timeScale : 0;
 
     const { input, actions: pressed } = controls.poll();
     if (running) {
       if (pressed.has('camera')) chase.cycle();
-      if (pressed.has('livery')) model.setLivery(car.liveries[(liveryIndex = (liveryIndex + 1) % car.liveries.length)]);
+      if (pressed.has('livery')) {
+        liveryIndex = (liveryIndex + 1) % car.liveries.length;
+        model.setLivery(car.liveries[liveryIndex]);
+        mpClient?.updatePlayer({ livery: liveryIndex });
+      }
       if (pressed.has('recover') && arcade.recover(vehicle, true)) sim.snap();
       if (pressed.has('assist')) vehicle.setTractionAssist(!vehicle.tractionAssist);
+      if (vehicle.transmission === 'manual') {
+        if (pressed.has('shiftUp')) vehicle.shiftUp();
+        if (pressed.has('shiftDown')) vehicle.shiftDown();
+      }
       sim.advance(dt, input, level.step);
     }
+    const curRun = (level as { run?: StageRun }).run;
+    const mpStandingRows = mpClient && mpStandings.length
+      ? mpStandings.map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          position: s.position,
+          progress: s.id === mpClient!.session.playerId ? (tracker?.progress ?? s.progress) : s.progress,
+          finished: s.finished,
+          finishTime: s.finishTime,
+          dnf: s.dnf,
+          gap: s.gap,
+          isMe: s.id === mpClient!.session.playerId,
+        }))
+      : undefined;
+    level.hudExtra = {
+      transmission: vehicle.transmission,
+      mpMarkers: remoteCars?.markers(),
+      mpStandings: mpStandingRows,
+    };
     level.frame?.(dt, chase.camera.position);
     // the results panel opens once the run has coasted to a stop (the menus' rows: restart, another stage, the menu)
-    const run = (level as { run?: StageRun }).run;
+    const run = curRun;
     if (run?.phase === 'results' && !resultsShown) {
       resultsShown = true;
       level.hud && (level.hud.panelOpen = false);
       careerInfo = null;
       commitCareer(run);
       // quick stage / time attack: the rival ghosts that raced, with you (UE ResultRows)
-      const rivalRows = !career && rivals?.rivals.length
+      const rivalRows = !career && !isMp && rivals?.rivals.length
         ? [{ name: 'you', time: run.total, dnf: run.dnf, driver: 0 }, ...rivals.rivals.map((r) => ({ name: r.name, time: r.time, dnf: r.dnf, driver: r.driver }))] : null;
       menus.showResults({ sub: subResults, dnf: run.dnf, reason: run.dnfReason, clock: run.clock, penalties: run.penalties, recovers: run.recovers,
-        total: run.total, best: play && play.mode !== 'career' ? lastResult : null, career: careerInfo, rivals: rivalRows });
+        total: run.total, best: play && play.mode !== 'career' && !isMp ? lastResult : null, career: careerInfo, rivals: rivalRows,
+        mpStandings: isMp ? mpStandingRows : null });
       // headless career runs (tools/check/career.mjs): carry on by themselves
       if (career && params.has('autocontinue')) setTimeout(() => careerHooks.continue(), 1500);
     } else if (run && run.phase !== 'results' && resultsShown) {
@@ -799,7 +912,45 @@ async function runStage(play: PlaySetup | null) {
     model.setGrime(damage.grime, damageCfg.dirt_color);
 
     camState.forward.set(1, 0, 0).applyQuaternion(sim.renderRot);
+    // Feed wheel slip, surface, RPM, inputs, and water state to the dynamic camera rig
+    let maxSlip = 0;
+    for (let i = 0; i < vehicle.wheels.length; i++) {
+      const w = vehicle.wheels[i];
+      if (!w.inContact) continue;
+      const ws = Math.hypot(w.latSlipCms, w.longSlipCms) / 650;
+      if (ws > maxSlip) maxSlip = ws;
+    }
+    camState.rpmNorm = vehicle.t.maxRpm > 0 ? vehicle.rpm / vehicle.t.maxRpm : 0;
+    camState.slip = Math.min(maxSlip, 1.5);
+    camState.surface = mainSurface(vehicle);
+    camState.wheelsInContact = vehicle.wheelsInContact;
+    camState.throttle = vehicle.input.throttle;
+    camState.brake = vehicle.input.brake;
+    camState.yawRateDeg = vehicle.yawRateDeg;
+    camState.bodySlipDeg = vehicle.bodySlipDeg;
+    camState.inWater = !!features && features.water !== null;
     chase.update(dt, camState);
+    if (mpClient && remoteCars) {
+      mpSendAccum += realDt;
+      if (mpSendAccum >= 0.05) {
+        mpSendAccum = 0;
+        mpClient.sendCarState({
+          x: sim.renderPos.x,
+          y: sim.renderPos.y,
+          z: sim.renderPos.z,
+          qx: sim.renderRot.x,
+          qy: sim.renderRot.y,
+          qz: sim.renderRot.z,
+          qw: sim.renderRot.w,
+          speedKmh: vehicle.forwardSpeedKmh,
+          gear: vehicle.gear,
+          steer: vehicle.wheelAngleDeg,
+          progress: tracker?.progress ?? 0,
+          clock: run?.clock ?? 0,
+        });
+      }
+      remoteCars.update(realDt, sim.renderPos, chase.camera, innerWidth, innerHeight, paused || run?.phase === 'results' || !ready);
+    }
     // the ghosts after the camera (their fades read it), then the HUD's slots: position, ghost delta, best time
     if (run) {
       const pm = progressM();
@@ -807,8 +958,9 @@ async function runStage(play: PlaySetup | null) {
       rivals?.frame(dt, run, run.total, pm, sim.renderPos, chase.camera.position);
       if (level.hud) {
         const b = timeKey ? save?.best[timeKey]?.time ?? 0 : 0;
+        const myMpPos = mpStandingRows?.find((s) => s.isMe)?.position;
         level.hud.feed = {
-          position: rivals?.positionText ?? null,
+          position: isMp ? (myMpPos ? `P${myMpPos} / ${mpStandingRows?.length ?? 1}` : null) : (rivals?.positionText ?? null),
           ghostDelta: bestGhost?.delta ?? null,
           best: timeKey ? (b > 0 ? `best ${formatTime(b)}` : 'no best time yet') : null,
         };
@@ -823,7 +975,7 @@ async function runStage(play: PlaySetup | null) {
       br.auto = auto;
     }
     const c = renderer.domElement;
-    look.update(dt, sim.renderPos, c.width, c.height);
+    look.update(dt, sim.renderPos, c.width, c.height, chase.lens);
 
     const gear = vehicle.gear < 0 ? 'r' : String(vehicle.gear);
     hud.extra = `${car.name} · ${level.info()} · ${Math.abs(vehicle.forwardSpeedKmh).toFixed(0)} km/h · gear ${gear}` +
@@ -950,8 +1102,12 @@ async function buildStageLevel(id: string, reverse: boolean, rapier: typeof RAPI
         kmh: Math.abs(veh.forwardSpeedKmh),
         gear,
         gears: veh.t.gearRatios.length,
+        rpmNorm: veh.t.maxRpm > 0 ? veh.rpm / veh.t.maxRpm : 0,
+        transmission: level.hudExtra?.transmission ?? veh.transmission,
         progress: tracker.progress,
         damage: level.damageView ? level.damageView() : null,
+        mpMarkers: level.hudExtra?.mpMarkers,
+        mpStandings: level.hudExtra?.mpStandings,
       });
     },
     info: () => `${id} s=${tracker.proj?.s.toFixed(0) ?? '-'} · ${stage.stats.visible} inst${ap ? ' · autopilot' : ''}`,

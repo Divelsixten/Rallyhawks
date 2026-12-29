@@ -10,7 +10,7 @@
 // What the menus need across a page load (the screen to open, the picks, the music track) goes in
 // sessionStorage, never in the save.
 
-export type PlayMode = 'quick' | 'attack' | 'career';
+export type PlayMode = 'quick' | 'attack' | 'career' | 'multiplayer';
 
 export interface PlaySetup {
   mode: PlayMode;
@@ -21,6 +21,10 @@ export interface PlaySetup {
   /** 'stage' = the stage's own for the direction. */
   cond: string;
   weather: string;
+  /** Multiplayer room code (only present for multiplayer runs). */
+  mp?: string;
+  /** Multiplayer damage toggle (only present when explicitly set). */
+  damage?: boolean;
 }
 
 /** Development and check options kept when the page moves between the menus and a stage. */
@@ -35,20 +39,21 @@ export type PageKind = 'menu' | 'play' | 'dev';
 export function pageKind(p: URLSearchParams): PageKind {
   if (p.has('menu')) return 'menu';
   const m = p.get('mode');
-  if (m === 'quick' || m === 'attack' || m === 'career') return 'play';
+  if (m === 'quick' || m === 'attack' || m === 'career' || m === 'multiplayer') return 'play';
   if (p.has('stage') || p.has('car') || p.has('autopilot') || p.has('dir')) return 'dev';
   return 'menu';
 }
 
-const ID = /^[a-z]{1,20}$/;
+const ID = /^[a-z0-9_]{1,24}$/;
+const MP_CODE = /^[A-Z0-9]{4}$/;
 
 /** The run a ?mode= page drives (null when the URL isn't one). */
 export function parsePlay(p: URLSearchParams): PlaySetup | null {
   const mode = p.get('mode');
-  if (mode !== 'quick' && mode !== 'attack' && mode !== 'career') return null;
+  if (mode !== 'quick' && mode !== 'attack' && mode !== 'career' && mode !== 'multiplayer') return null;
   const stage = p.get('stage') ?? 'finland';
   const car = p.get('car') ?? 'swift';
-  return {
+  const setup: PlaySetup = {
     mode,
     stage: ID.test(stage) ? stage : 'finland',
     reverse: p.get('dir') === 'reverse',
@@ -57,6 +62,14 @@ export function parsePlay(p: URLSearchParams): PlaySetup | null {
     cond: p.get('cond') ?? 'stage',
     weather: p.get('weather') ?? 'stage',
   };
+  const mpRaw = p.get('mp');
+  if (mpRaw) {
+    const code = mpRaw.trim().toUpperCase();
+    if (MP_CODE.test(code)) setup.mp = code;
+  }
+  const dmg = p.get('damage');
+  if (dmg === '0' || dmg === '1') setup.damage = dmg === '1';
+  return setup;
 }
 
 function sticky(from: URLSearchParams): URLSearchParams {
@@ -76,6 +89,8 @@ export function playQuery(s: PlaySetup, from: URLSearchParams = new URLSearchPar
   if (s.livery) q.set('livery', String(s.livery));
   q.set('cond', s.cond);
   q.set('weather', s.weather);
+  if (s.mp) q.set('mp', s.mp);
+  if (s.damage !== undefined) q.set('damage', s.damage ? '1' : '0');
   for (const [k, v] of sticky(from)) q.set(k, v);
   return `?${q}`;
 }

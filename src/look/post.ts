@@ -10,8 +10,8 @@
 // canvas with ACES at the same exposure, for comparison (?post=0, key P).
 import * as THREE from 'three/webgpu';
 import {
-  Fn, abs, dot, exp, float, frameId, log2, max, min, mix, pass, perspectiveDepthToViewZ, pow, rand, rtt, step,
-  saturate, select, smoothstep, uniform, uv, vec2, vec3, vec4,
+  Fn, abs, clamp, dot, exp, float, frameId, length, log2, max, min, mix, pass, perspectiveDepthToViewZ, pow, rand, rtt, step,
+  saturate, select, smoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { ao } from 'three/examples/jsm/tsl/display/GTAONode.js';
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
@@ -19,6 +19,7 @@ import { fxaa } from 'three/examples/jsm/tsl/display/FXAANode.js';
 import { fsr1 } from 'three/examples/jsm/tsl/display/FSR1Node.js';
 import { getViewPosition } from 'three/tsl';
 import { fogPixel } from './fog';
+import { createLensDirtTexture } from './lensDirt';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -69,6 +70,12 @@ export const postU = {
   projInverse: uniform(new THREE.Matrix4()),
   camWorld: uniform(new THREE.Matrix4()),
   camPos: uniform(new THREE.Vector3()),
+  // dynamic lens effects driven by ChaseCamera telemetry
+  motionBlur: uniform(0),
+  carScreenPos: uniform(new THREE.Vector2(0.5, 0.35)),
+  chroma: uniform(0),
+  lensDirt: uniform(0),
+  lensDirtTint: uniform(new THREE.Color(0.64, 0.56, 0.43)),
 };
 
 const BLOOM_SCALE = 0.27;
@@ -156,9 +163,42 @@ export class Post {
     const viewDepth = (d: N): N => perspectiveDepthToViewZ(d, postU.near, postU.far).negate() as N;
     const coc = (d: N): N => min(postU.cocK.mul(abs(d.sub(postU.focus))).div(max(d, 0.1)), postU.maxCoc) as N;
 
-    // ---- tilt-shift DOF: gather at half resolution; a tap counts if its own CoC reaches the centre
+    // ---- car-protected radial motion blur & top-speed chromatic aberration (HDR linear, zero extra RT)
+    const dirtTex = createLensDirtTexture(256);
+    this.owned.push(dirtTex);
+    const lensSample = Fn(() => {
+      const cUv = uv() as unknown as V2;
+      const toEdge = cUv.sub(postU.carScreenPos);
+      // Scale distance by aspect ratio so the safe sharp zone around the car is circular
+      const distAspect = length(vec2(toEdge.x.mul(postU.aspect), toEdge.y));
+      // Mask out the player car completely (sharp inside radius ~0.16, full trackside streak past ~0.46)
+      const radialMask = smoothstep(0.16, 0.46, distAspect);
+      const blurLen = postU.motionBlur.mul(radialMask).mul(0.022);
+      const blurDir = toEdge.mul(blurLen);
+
+      // 6-tap directional gather radiating outward from the car
+      const s0 = colour.sample(clamp(cUv.add(blurDir.mul(0.18)), 0, 1)).rgb;
+      const s1 = colour.sample(clamp(cUv.add(blurDir.mul(0.42)), 0, 1)).rgb;
+      const s2 = colour.sample(clamp(cUv.add(blurDir.mul(0.68)), 0, 1)).rgb;
+      const s3 = colour.sample(clamp(cUv.sub(blurDir.mul(0.22)), 0, 1)).rgb;
+      const s4 = colour.sample(clamp(cUv.sub(blurDir.mul(0.48)), 0, 1)).rgb;
+      const centre = colour.sample(cUv).rgb;
+      let col = centre.mul(0.28).add(s0.mul(0.18)).add(s1.mul(0.16)).add(s2.mul(0.12)).add(s3.mul(0.14)).add(s4.mul(0.12)) as V3;
+
+      // Subtle optical chromatic aberration radiating from frame center at top speed
+      const centerVec = cUv.sub(0.5);
+      const caDist = length(centerVec);
+      const caShift = centerVec.mul(postU.chroma.mul(caDist).mul(0.0085));
+      const rCh = colour.sample(clamp(cUv.add(caShift), 0, 1)).r;
+      const bCh = colour.sample(clamp(cUv.sub(caShift), 0, 1)).b;
+      const caMix = saturate(postU.chroma.mul(1.2));
+      col = vec3(mix(col.r, rCh, caMix.mul(0.65)), col.g, mix(col.b, bCh, caMix.mul(0.65))) as V3;
+      return col;
+    });
+
+    // ---- tilt-shift / replay DOF: gather at half resolution; a tap counts if its own CoC reaches the centre
     // (so the sharp car doesn't smear into the blurred ground around it)
-    let hdr: V3 = colour.rgb as unknown as V3;
+    let hdr: V3 = lensSample() as unknown as V3;
     if (quality.dofTaps > 0) {
       const taps = spiral(quality.dofTaps);
       const gather = Fn(() => {
@@ -213,6 +253,13 @@ export class Post {
 
     // ---- grade and tone curve in ACES AP1, like the original's tonemapper
     c = filmic(c.mul(postU.whiteBalance).mul(postU.tint) as V3);
+
+    // ---- lens dirt / mud & water droplet splatters (triggered on splashes and loose gravel slides)
+    const dirtMask = texture(dirtTex, uv() as unknown as V2);
+    const dirtAlpha = saturate(dirtMask.g.mul(postU.lensDirt).mul(0.72));
+    const dirtSheen = dirtMask.r.mul(postU.lensDirt).mul(0.28);
+    c = mix(c, c.mul(0.45).add(0.85).mul(postU.lensDirtTint), dirtAlpha) as V3;
+    c = c.add(vec3(dirtSheen)) as V3;
 
     // ---- vignette, grain
     const p = (uv() as unknown as V2).sub(0.5).mul(2).mul(vec2(postU.aspect, 1)).div(postU.aspect).mul(postU.vignette.mul(2));

@@ -57,7 +57,7 @@ export async function runMenu(params: URLSearchParams): Promise<void> {
   let audio: Awaited<ReturnType<typeof import('../audio').startMenuAudio>> = null;
   let applyDisplay = () => {};
   const host: SettingsHost = {
-    cameraNames: ['near', 'default', 'far', 'top'], defaultCamera: 1, presetFov: () => 40,
+    cameraNames: ['chase', 'near', 'default', 'far', 'top'], defaultCamera: 0, presetFov: () => 60,
     game, display, hud, volumes,
     applyGame: () => saveGameSettings(game),
     applyDisplay: () => {

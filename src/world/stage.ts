@@ -16,6 +16,8 @@ import { fadeBand, mergeParts, vegetationLods } from './lod';
 import { instanceColliderDescs } from './colliders';
 import type { FeaturesJson } from './features';
 import { decodeInstances, type InstanceTableJson } from './instanceTable';
+import { FINLAND_GB_ID } from '../sim/proceduralRoad';
+import { buildFinlandGBStage } from './proceduralStage';
 
 export type { InstanceTableJson };
 
@@ -270,6 +272,25 @@ export class Stage {
   static async load(id: string, catalog: Record<string, CatalogEntry>, runtime: StageRuntimeJson,
     rapier: typeof RAPIER, world: RAPIER.World): Promise<Stage> {
     const t0 = performance.now();
+    if (id === FINLAND_GB_ID) {
+      const envGltf = await loadGlb(loader(), 'assets/env/env_finland.glb');
+      const proc = buildFinlandGBStage();
+      const stage = new Stage(proc.json, proc.instances, catalog, runtime);
+      const t1 = performance.now();
+      stage.timings.fetch = t1 - t0;
+      const f = runtime.features ?? {};
+      const mats = {
+        tiles: terrainMaterials({ water: f.water?.finland }),
+        instances: instanceMaterials(),
+      };
+      stage.buildTerrain(proc.terrainGroup, mats.tiles, rapier, world);
+      const t2 = performance.now();
+      stage.timings.terrain = t2 - t1;
+      stage.collectEnv(envGltf.scene);
+      stage.buildInstances(mats.instances, rapier, world);
+      stage.timings.instances = performance.now() - t2;
+      return stage;
+    }
     const [json, bin, stageGltf, envGltf] = await Promise.all([
       fetch(publicUrl(`data/stages/${id}.json`)).then((r) => r.json() as Promise<StageJson>),
       fetch(publicUrl(`data/stages/${id}.bin`)).then((r) => r.arrayBuffer()),
