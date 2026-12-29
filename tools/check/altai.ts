@@ -125,7 +125,7 @@ for (const [style, grip] of [['steady', 5], ['fast', 8]] as const) {
 
 // The living soil remembers every pass. After a long race it must still carry a car at speed:
 // 24 passes through the tight bend, then the whole forest in both styles.
-if (only !== 'laps') for (const [[from, to], passes] of [[json('altai-course').roadside, 24], [pg.soil.range, 4]] as const) {
+if (only !== 'laps') for (const [[from, to], passes] of [[[1935, 2045], 24], [pg.soil.range, 4]] as const) {
   const first = pg.soil.h.slice(), rows = [];
   for (let pass = 1; pass <= passes; pass++) {
     const { v, sim } = start(from - 25), pace = paceNotes(pass % 2 ? 8 : 5);

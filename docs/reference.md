@@ -23,7 +23,7 @@ Between the two distances in `soil` (the whole forest) the road is a height map 
 - The far level of the ground always exists. Finer levels are built as the camera comes near and dropped behind it.
 - The body of the car has its own ground 0.2 m below the road there; the terrain mesh lies 0.45 m lower and is cut away under the map (`inside`).
 
-Between the two distances in `roadside` the verge is a sample: planted and lined with rocks.
+Between the two distances in `roadside` the verge is planted and lined with rocks.
 
 The outer hills follow a coarser survey of the region. The ranges on the skyline are procedural. These distant meshes are scenery only. Yellow posts mark the crests. Direction boards sit outside bends.
 
@@ -34,6 +34,10 @@ The outer hills follow a coarser survey of the region. The ranges on the skyline
 - `src/world/forest.ts` decides where which tree stands, colours every tree and bough on its own, bends them in the wind (`blown`) and swaps the details through a dither.
 - `src/world/grass.ts` grows leaves, feather grass and ears; `grassPatches` in `meadow.ts` lays out the blue, russet and fresh green patches for the plants and the terrain alike.
 - `src/world/herbs.ts` holds the flowering herbs of the steppe and the ferns, bilberries and fireweed of the woods.
+
+- `src/world/deadwood.ts` lays fallen trunks, stumps and mossy boulders between the trees, with colliders near the road.
+
+The mood comes from `public/data/conditions.json`: a low golden sun and haze that hugs the ground (`src/look/fog.ts`), glows towards the sun and closes the horizon of the sky as well. `src/look/post.ts` adds light shafts (`shaftTaps` in `quality.ts`) and the warm grade.
 
 All of them share the gusts of `breeze` in `meadow.ts`. The village is still a placeholder (`src/world/placeholders.ts`): its size, position and collision are meant to stay, its models are not.
 

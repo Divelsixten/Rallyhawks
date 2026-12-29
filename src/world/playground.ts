@@ -7,6 +7,7 @@ import type { Surface } from '../sim/tuning';
 import type { SurfaceQuery } from '../sim/vehicle';
 import { PathIndex, buildCourse, type Course, type CourseData, type Nearest } from './course';
 import { courseMarks } from './courseMarks';
+import { Deadwood } from './deadwood';
 import { forestAt, plantForest, type Tree } from './forest';
 import { buildLake } from './lake';
 import { terrainMaterial, terrainTone } from './meadow';
@@ -298,6 +299,7 @@ export interface Playground {
   course: Course;
   soil: Soil;
   trees: Tree[];
+  deadwood: Deadwood;
   lapLengthM: number;
   surfaceAt: SurfaceQuery;
   heightAt(x: number, z: number): number;
@@ -358,6 +360,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const ground = { heightTex: baked.heightTex, maskTex: baked.maskTex, detail, slopeTex, minY: baked.minY, maxY: baked.maxY };
   const soilGround = new SoilGround(soil, heightAt, terrainTone(baked.maskTex, slopeTex, detail, WORLD_SIZE) as THREE.Node<'vec3'>, detail, rapier, world, roadside);
   soil.seal();
+  const deadwood = new Deadwood(heightAt, [main, forks], detail, rapier, world);
   const trees = plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world);
   group.add(
     terrain.group,
@@ -375,7 +378,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const spawnPos = new THREE.Vector3(start.x, heightAt(start.x, start.z) + .35, start.z);
   const spawnYawDeg = Math.atan2(start.tz, start.tx) * 180 / Math.PI;
   return {
-    group, ...ground, course, soil, trees, surfaceAt, heightAt,
+    group, ...ground, course, soil, trees, deadwood, surfaceAt, heightAt,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
     spawn: () => ({ position: spawnPos.clone(), yawDeg: spawnYawDeg }),

@@ -113,7 +113,7 @@ async function main() {
   });
   look.setCondition('afternoon');
 
-  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants)];
+  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants), playground.deadwood];
   scene.add(...plants.map((p) => p.group));
 
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: drivesLike }, { enabled: params.get('fx') !== '0' });

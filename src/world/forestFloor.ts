@@ -21,7 +21,7 @@ type Rng = () => number;
 // ---------------------------------------------------------------- shapes
 
 /** A stone: a lump cut by random planes, so it has worn faces and broken edges. */
-function stone(r: Rng, detail: number, cuts: number, flat: number): THREE.BufferGeometry {
+export function stone(r: Rng, detail: number, cuts: number, flat: number): THREE.BufferGeometry {
   let geo: THREE.BufferGeometry = mergeVertices(new THREE.IcosahedronGeometry(1, detail).deleteAttribute('normal').deleteAttribute('uv'), 1e-3);
   const p = geo.getAttribute('position'), v = new THREE.Vector3();
   const planes = Array.from({ length: cuts }, () => ({ n: new THREE.Vector3(r() - .5, (r() - .5) * .8, r() - .5).normalize(), d: .5 + r() * .36 }));
@@ -162,11 +162,6 @@ const PLANTS: Record<string, (r: Rng) => THREE.BufferGeometry> = {
     }
     return g.build();
   },
-  moss(r) {
-    const g = new Shape();
-    for (let i = 0; i < 4; i++) g.dome(at(r, .075, -.006), .04 + r() * .05, .018 + r() * .025, rgb(.028, .04, .011), rgb(.145, .17, .042), r);
-    return g.build();
-  },
 };
 
 /** A curved stick with a few bark-dark tones; also used for roots. */
@@ -298,7 +293,7 @@ class Batch {
 
 const SECTION = 110 / 14; // m of road per batch
 /** Distance (m) up to which each kind of thing is drawn. */
-const SEEN = { grit: 15, cobble: 45, rock: 400, plant: 17, litter: 14 };
+const SEEN = { grit: 15, cobble: 45, rock: 130, plant: 17, litter: 14 };
 
 /** Stones and litter lie on all of the soil; `roadside` is the part whose verge is planted and lined with rocks. */
 export class ForestFloor {
@@ -341,7 +336,7 @@ export class ForestFloor {
       const drift = (s: number, l: number, size: number, seed: number) => sat(noise(s / size + seed, l / size + seed * 1.7) * 2.6 - .85);
 
       // big ones beside the road, with a body to hit; some of them shoulder the edge
-      const rocks = sown(dressed ? 19 : 0, (s, l) => soil.edge(s, l) > .75 ? .1 + drift(s, l, 4, 3) * .6 : 0, (s, l) => lot(s, l, .14 + r() ** 2 * .4, 0));
+      const rocks = sown(dressed ? 11 : 0, (s, l) => soil.edge(s, l) > .75 ? .1 + drift(s, l, 4, 3) * .6 : 0, (s, l) => lot(s, l, .14 + r() ** 2 * .4, 0));
       for (const q of rocks) {
         q.lift = q.scale * .12;
         soil.harden(q.s, q.l, q.scale * .95, q.scale * .1);
@@ -371,11 +366,10 @@ export class ForestFloor {
       const edge = (s: number, l: number) => soil.edge(s, l);
       const grows: Record<string, [tries: number, size: number, chance: (s: number, l: number) => number]> = {
         grass: [1643, 1.25, (s, l) => .25 + drift(s, l, 1.3, 31) * .75],
-        clover: [643, 1.35, (s, l) => drift(s, l, 1.5, 41) * (edge(s, l) < 1.8 ? 1 : .4)],
-        plantain: [236, 1.3, (s, l) => edge(s, l) < 1.3 ? .15 + drift(s, l, 1.8, 51) : .05],
+        clover: [330, 1.35, (s, l) => drift(s, l, 1.5, 41) * (edge(s, l) < 1.8 ? 1 : .4)],
+        plantain: [90, 1.3, (s, l) => edge(s, l) < 1.3 ? .15 + drift(s, l, 1.8, 51) : .05],
         fern: [164, 1.25, (s, l) => edge(s, l) > 1 ? drift(s, l, 3.4, 61) : 0],
         strawberry: [343, 1.35, (s, l) => edge(s, l) > .2 ? drift(s, l, 1.7, 71) * .9 : 0],
-        moss: [500, 1.25, (s, l) => drift(s, l, 1.2, 81)],
       };
       if (dressed) for (const { name, shapes } of plants) {
         const [tries, size, chance] = grows[name];

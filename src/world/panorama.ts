@@ -1,7 +1,7 @@
 // Panorama around the playable terrain. The hills follow altai-horizon.bin; the ranges on the
 // skyline and their snow gullies are procedural, not survey data.
 import * as THREE from 'three/webgpu';
-import { attribute, float, length as distance, cameraPosition, dot, max, mix, normalize, positionWorld, pow, saturate, smoothstep, texture, vec2, vec3 } from 'three/tsl';
+import { attribute, float, length as distance, cameraPosition, dot, exp, max, mix, normalize, positionWorld, pow, saturate, smoothstep, texture, vec2, vec3 } from 'three/tsl';
 import { breeze } from './meadow';
 import { fogU } from '../look/fog';
 import { blend, ease, noise, sat } from './relief';
@@ -13,13 +13,15 @@ function buildSky(detail: THREE.DataTexture) {
   const spot = saturate(dot(ray, fogU.toSun));
   const wash = mix(vec3(.95,.76,.51), vec3(.25,.49,.68), smoothstep(.007,.26,up));
   const blue = mix(wash, vec3(.075,.225,.44), smoothstep(.2,.72,up));
+  // the same haze that lies over the land closes the horizon
+  const haze = (fogU.color as unknown as THREE.Node<'vec3'>).add((fogU.dirColor as unknown as THREE.Node<'vec3'>).mul(pow(spot,4))), low = exp((up.mul(-8.5) as unknown as THREE.Node<'float'>)).mul(.92);
   const p = vec2(ray.x,ray.z).div(up.add(.07));
   const cloudUV = vec2(p.x.mul(.058).sub(p.y.mul(.025)), p.y.mul(.19).add(p.x.mul(.075)));
   const high = texture(detail, cloudUV);
   const veil = smoothstep(.54,.76,high.r.mul(.76).add(high.g.mul(.24))).mul(smoothstep(.03,.16,up)).mul(.44);
   const light = pow(spot,7).mul(.22).add(pow(spot,85).mul(.54)).add(pow(spot,540).mul(.95));
   const disk = smoothstep(.99984,.99989,spot).mul(3.6);
-  mat.colorNode = mix(blue,vec3(1.25,1.09,.85),veil).add(vec3(1.1,.7,.29).mul(light)).add(vec3(1,.88,.60).mul(disk));
+  mat.colorNode = mix(mix(blue,vec3(1.25,1.02,.74),veil),haze,low).add(vec3(1.1,.7,.29).mul(light)).add(vec3(1,.88,.60).mul(disk));
   const sky = new THREE.Mesh(new THREE.SphereGeometry(9260,48,28),mat);
   sky.name = 'altai-sky';
   sky.frustumCulled = false;
