@@ -44,7 +44,10 @@ export interface CarData {
   wheelbase_cm: number;
   wheel_radius_cm: number;
   wheel_pos_cm: Record<'fl' | 'fr' | 'rl' | 'rr', [number, number, number]>;
+  /** Empty when the model brings its own paint. */
   liveries: Livery[];
+  /** The car whose engine, handling and sound this one uses (cars_tuning.json); its own id by default. */
+  drives_like?: string;
 }
 
 export interface TestTrack {

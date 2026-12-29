@@ -1,0 +1,50 @@
+{
+ "id": "vaz2108",
+ "name": "VAZ-2108 Rally",
+ "group": "2",
+ "drives_like": "swift",
+ "credit": "\"VAZ-2108 Rally\" by matthew0451 (https://sketchfab.com/3d-models/vaz-2108-rally-4b78b2265ed2493d847c7f368a6b4e5b), CC BY-NC 4.0, converted for the web",
+ "length_cm": 401,
+ "width_cm": 182,
+ "height_cm": 138,
+ "wheelbase_cm": 244.7,
+ "track_front_cm": 143.5,
+ "track_rear_cm": 143.5,
+ "wheel_radius_cm": 29,
+ "wheel_width_cm": 24,
+ "wheel_pos_cm": {
+  "fl": [
+   122.5,
+   -71.75,
+   29
+  ],
+  "fr": [
+   122.5,
+   71.75,
+   29
+  ],
+  "rl": [
+   -122.2,
+   -71.75,
+   29
+  ],
+  "rr": [
+   -122.2,
+   71.75,
+   29
+  ]
+ },
+ "headlight_pos_cm": [
+  [
+   185,
+   -62,
+   66
+  ],
+  [
+   185,
+   62,
+   66
+  ]
+ ],
+ "liveries": []
+}

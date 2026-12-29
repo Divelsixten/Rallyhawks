@@ -51,6 +51,12 @@ html, body {
   color: var(--ink-soft);
 }
 
+.boot-credit {
+  margin-top: 28px;
+  font-size: 11px;
+  opacity: .55;
+}
+
 #pg-hud {
   position: fixed;
   inset: 0;

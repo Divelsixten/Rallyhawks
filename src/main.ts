@@ -30,8 +30,8 @@ import { GrassField } from './world/grass';
 import { PoppyField } from './world/poppies';
 import { startPlaygroundAudio } from './audio';
 
-const CAR_ID = 'swift';
 const params = new URLSearchParams(location.search);
+const CAR_ID = params.get('car') === 'swift' ? 'swift' : 'vaz2108';
 
 async function loadUint16(path: string): Promise<Uint16Array> {
   const r = await fetch(publicUrl(path));
@@ -67,9 +67,10 @@ async function main() {
   const playground = buildPlayground(dem, rapier, world);
   scene.add(playground.group);
 
+  const drivesLike = car.drives_like ?? CAR_ID;
   const model = await loadCarModel(car);
   scene.add(model.root);
-  const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, CAR_ID);
+  const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, drivesLike);
   const vehicle = new Vehicle(rapier, world, tuning, playground.surfaceAt, car.wheel_pos_cm);
   vehicle.soil = playground.soil;
   const arcade = createArcade(vehicle);
@@ -113,7 +114,7 @@ async function main() {
   const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants)];
   scene.add(...plants.map((p) => p.group));
 
-  const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, { enabled: params.get('fx') !== '0' });
+  const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: drivesLike }, { enabled: params.get('fx') !== '0' });
   fx.setQuality(look.qualityName);
   const carEvents = new CarEvents();
 
@@ -141,7 +142,7 @@ async function main() {
   const controls = new Controls();
   const pgHud = new PlaygroundHud(document.body);
   const debugHud = new FrameHud(document.body, backend);
-  void startPlaygroundAudio(vehicle, CAR_ID, chase.camera, params).catch(() => {});
+  void startPlaygroundAudio(vehicle, drivesLike, chase.camera, params).catch(() => {});
 
   addEventListener('keydown', (e) => {
     if (e.repeat) return;

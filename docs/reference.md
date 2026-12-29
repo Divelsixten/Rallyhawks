@@ -8,6 +8,10 @@ The drivable terrain covers 1,800 m on each side. The heights come from public e
 
 One grid of 901 × 901 heights (2 m apart) feeds the mesh, the Rapier height field and the plants, all with the same triangle split. The mesh is drawn in 15 × 15 chunks with three levels of detail. Skirts hide the seams. In the coverage map, red records the road and the bare shore, green stores the signed offset from the centre of the road, blue controls dryness and alpha drives the poppy patches. The offset is relative to a 10.8 m road: inside the road it scales with the local width, outside it counts metres from the edge.
 
+### The car
+
+The car is a textured Sketchfab model (`CREDITS.md`: non-commercial use only). `tools/convert/car.mjs` turns the download into `public/assets/cars/vaz2108.glb`: all parts stay, grouped by what moves together. Its size and wheel positions are in `public/data/cars/vaz2108.json`; `drives_like` names the car whose engine, handling and sound it uses. `?car=swift` shows the earlier test car.
+
 ### Living soil
 
 Between the two distances in `soil` (the whole forest) the road is a height map that wheels change (`src/world/soil.ts`). It has 4 cm cells in road coordinates, 880 m long and 16 m wide. Each cell holds its height, how freshly it was torn up, how hard it is packed and how much still grows on it.
@@ -35,7 +39,7 @@ R and automatic recovery return the car to the road. The clock keeps the elapsed
 
 ## Tests
 
-Run `npm test` for the unit and integration tests. Run `npm run test:handling` for the driving check. The test uses the shipped DEM and Swift tuning. It launches a fresh car 55 m before each crest with a steering and speed controller. The table reports the mean speed and maximum absolute lateral offset within 12 m of the crest. Air time is the longest continuous interval with all wheels off the ground in the measured run. Two laps follow in a steady and in a fast style, the first from rest and the second with a flying start. The controller also drives 24 times through the tight forest bend, four times through the whole forest and once over both forks. `npm run test:handling -- laps` and `-- soil` run one half each. The controller is for repeatable comparisons only. The results do not predict human lap times.
+Run `npm test` for the unit and integration tests. Run `npm run test:handling` for the driving check. The test uses the shipped DEM and the VAZ with the Swift's tuning. It launches a fresh car 55 m before each crest with a steering and speed controller. The table reports the mean speed and maximum absolute lateral offset within 12 m of the crest. Air time is the longest continuous interval with all wheels off the ground in the measured run. Two laps follow in a steady and in a fast style, the first from rest and the second with a flying start. The controller also drives 24 times through the tight forest bend, four times through the whole forest and once over both forks. `npm run test:handling -- laps` and `-- soil` run one half each. The controller is for repeatable comparisons only. The results do not predict human lap times.
 
 The application entry point is src/main.ts. Circuit logic lives in src/game/circuit.ts. The driving check lives in tools/check/altai.ts.
 
