@@ -8,7 +8,7 @@ import { createWorld, initPhysics } from '../src/sim/physics';
 import { Simulation } from '../src/sim/simulation';
 import { loadCarTuning } from '../src/sim/tuning';
 import { noInput, Vehicle } from '../src/sim/vehicle';
-import { buildPlayground, HALF_WORLD, type Playground } from '../src/world/playground';
+import { buildPlayground, HALF_WORLD, WATER_Y, type Playground } from '../src/world/playground';
 
 const data = (f: string) => readFileSync('public/data/' + f);
 const json = (name: string) => JSON.parse(data(name + '.json').toString());
@@ -23,7 +23,7 @@ const moving = new Vector3(20, 0, 0);
 beforeAll(async () => {
   const r = await initPhysics();
   world = createWorld(r);
-  pg = buildPlayground({ meta: json('steppe-dem'), valley: binary('steppe-dem'), horizon: binary('steppe-horizon') }, r, world);
+  pg = buildPlayground({ meta: json('altai-dem'), valley: binary('altai-dem'), horizon: binary('altai-horizon'), course: json('altai-course') }, r, world);
 });
 afterAll(() => world.free());
 
@@ -82,12 +82,13 @@ describe('Steppe timing and recovery', () => {
     expect(c.elapsed).toBeCloseTo(.05, 2);
   });
 
-  it('keeps steppe shortcuts open and catches all four edges and falls', () => {
-    for (const [x, z] of [[0, 520], [0, -520], [520, 0], [-520, 0], [519, 521]]) {
-      expect(outsideTerrain(new Vector3(x, 10, z), HALF_WORLD, pg.minY)).toBe(true);
+  it('keeps the open steppe free and catches all four edges and the lake', () => {
+    for (const [x, z] of [[0, HALF_WORLD], [0, -HALF_WORLD], [HALF_WORLD, 0], [-HALF_WORLD, 0]]) {
+      expect(outsideTerrain(new Vector3(x, 10, z))).toBe(true);
     }
-    expect(outsideTerrain(new Vector3(510, 10, 510), HALF_WORLD, pg.minY)).toBe(false);
-    expect(outsideTerrain(new Vector3(0, -5, 0), HALF_WORLD, pg.minY)).toBe(true);
+    expect(outsideTerrain(new Vector3(HALF_WORLD - 10, 10, HALF_WORLD - 10))).toBe(false);
+    expect(outsideTerrain(new Vector3(0, WATER_Y - .3, 0))).toBe(false); // wading
+    expect(outsideTerrain(new Vector3(0, WATER_Y - 1, 0))).toBe(true);
   });
 
   it('keeps the timer idle during the actual Rapier spawn drop and recovers after straight driving', async () => {
@@ -102,7 +103,7 @@ describe('Steppe timing and recovery', () => {
     recovered = 0; // exclude initial spawn
     for (let i = 0; i < 240; i++) sim.advance(1 / 60, noInput());
     expect(c.elapsed).toBe(0);
-    for (let i = 0; i < 720 && !recovered; i++) sim.advance(1 / 60, { ...noInput(), digitalSteer: true, throttle: 1 });
+    for (let i = 0; i < 2400 && !recovered; i++) sim.advance(1 / 60, { ...noInput(), digitalSteer: true, throttle: 1 });
     expect(recovered).toBe(1);
     expect(c.elapsed).toBeGreaterThan(0);
     expect(c.lap).toBe(1);

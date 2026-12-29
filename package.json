@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:handling": "node --import tsx tools/check/steppe.ts"
+    "test:handling": "node --import tsx tools/check/altai.ts"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.5.1",

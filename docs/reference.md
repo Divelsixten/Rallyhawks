@@ -1,14 +1,16 @@
-# Rallyhawks • Steppe circuit
+# Rallyhawks • Altai circuit
 
-The playable loop measures 2,136.97 m in plan. The road has a nominal width of 10.8 m. The centreline includes the return segment. The terrain and jump shapes are unchanged.
+The lap measures 4,849 m in plan and lies on the shore of the Bukhtarma reservoir in East Kazakhstan (49.305° N, 84.111° E). The road is 6 to 14 m wide. `public/data/altai-course.json` holds the centreline, the widths, the six crests, the village street and two rough forks, all in world metres. `src/world/course.ts` turns it into the road.
 
-## Assy Plateau landscape
+## Terrain
 
-The driveable terrain covers 1,040 m on each side. The renderer packs all 257 × 257 terrain vertices into a 16-bit height texture. The plants interpolate the same triangle split as the physics mesh. In the separate 512 × 512 coverage map, red records the road, green stores the signed offset from its centre (±16 m), blue controls dryness and alpha drives the poppy patches.
+The drivable terrain covers 1,800 m on each side. The heights come from public elevation data at 80 % vertical scale. `tools/convert/altai_dem.py` bakes them again. The bed of the lake is invented.
 
-The outer hills meet the edge of the terrain. The skyline combines the supplied regional DEM with procedural ridges and snow fields for legibility at this scale. These distant meshes are scenery only. The four pairs of yellow posts mark the crests. Direction boards sit outside bends.
+One grid of 901 × 901 heights (2 m apart) feeds the mesh, the Rapier height field and the plants, all with the same triangle split. The mesh is drawn in 15 × 15 chunks with three levels of detail. Skirts hide the seams. In the coverage map, red records the road and the bare shore, green stores the signed offset from the centre of the road, blue controls dryness and alpha drives the poppy patches. The offset is relative to a 10.8 m road: inside the road it scales with the local width, outside it counts metres from the edge.
 
-To check the vegetation transition, drive towards the second pair of stakes and switch to a higher camera with C. The poppy patches should continue beyond individual flower stems. The grass and flowers bend near the body and recover under airborne cars.
+The outer hills follow a coarser survey of the region. The ranges on the skyline are procedural. These distant meshes are scenery only. Yellow posts mark the crests. Direction boards sit outside bends.
+
+The forest and the village are placeholders (`src/world/placeholders.ts`). Their size, position and collision are meant to stay; their models are not.
 
 ## Clock and recovery
 
@@ -16,13 +18,13 @@ The local clock starts above 5 km/h in the horizontal plane. It uses the 120 Hz 
 
 Drive forwards through three broad timing lines in order at 25%, 50% and 75% of the route. Each line extends 100 m to either side. Finish between the posts in the forward direction. The clock interpolates the crossing within a physics step. There is no penalty for grass. If you miss a timing line, the clock continues until you complete the sequence. The best time applies to this session.
 
-R and automatic recovery return the car to the road. The clock keeps the elapsed time and the sectors already reached. A reset does not count as a crossing. Driving off the physical map at ±520 m on either axis also triggers recovery.
+R and automatic recovery return the car to the road. The clock keeps the elapsed time and the sectors already reached. A reset does not count as a crossing. Driving off the physical map at ±900 m on either axis or into deep water also triggers recovery.
 
 ## Tests
 
-Run `npm test` for the unit and integration tests. Run `npm run test:handling` for the Steppe driving check. The test uses the shipped DEM and Swift tuning. It launches a fresh car 55 m before each crest with a steering and speed controller. The table reports the mean speed and maximum absolute lateral offset within 12 m of the crest. Air time is the longest continuous interval with all wheels off the ground in the measured run. The first full lap begins from rest. The second has a flying start. The controller is for repeatable comparisons only. The results do not predict human lap times.
+Run `npm test` for the unit and integration tests. Run `npm run test:handling` for the driving check. The test uses the shipped DEM and Swift tuning. It launches a fresh car 55 m before each crest with a steering and speed controller. The table reports the mean speed and maximum absolute lateral offset within 12 m of the crest. Air time is the longest continuous interval with all wheels off the ground in the measured run. Two laps follow in a steady and in a fast style, the first from rest and the second with a flying start. The controller then drives both forks. The controller is for repeatable comparisons only. The results do not predict human lap times.
 
-The application entry point is src/main.ts. Circuit logic lives in src/game/circuit.ts. The driving check lives in tools/check/steppe.ts.
+The application entry point is src/main.ts. Circuit logic lives in src/game/circuit.ts. The driving check lives in tools/check/altai.ts.
 
 ---
 

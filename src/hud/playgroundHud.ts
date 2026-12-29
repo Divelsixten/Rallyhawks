@@ -1,4 +1,4 @@
-// Minimal Swiss-editorial HUD for the Kazakh Steppe Rally Circuit (lap timer, air-time pill, telemetry).
+// Minimal Swiss-editorial HUD for the Altai rally circuit (lap timer, air-time pill, telemetry).
 export function fmtTime(s: number): string {
   const tenths = Math.round(s * 10);
   const seconds = Math.floor(tenths / 10) % 60;
@@ -23,7 +23,7 @@ export class PlaygroundHud {
     this.root.innerHTML = `
       <div class="pg-badge">
         <span class="pg-title">RALLYHAWKS</span>
-        <span class="pg-tag">ASSY PLATEAU</span>
+        <span class="pg-tag">ALTAI</span>
       </div>
       <div class="pg-lap">
         <div class="pg-lap-row"><span class="pg-lap-lbl">LAP <span class="pg-lap-num">1</span></span><span class="pg-lap-time">0:00.0</span></div>

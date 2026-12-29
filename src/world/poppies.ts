@@ -2,7 +2,7 @@
 // contact as the grass; beyond the last blossoms the terrain carries the red on (poppyCover).
 import * as THREE from 'three/webgpu';
 import {
-  attribute, cameraPosition, dot, float, length, mix, normalize, positionLocal, pow, saturate, smoothstep, texture,
+  attribute, cameraPosition, dot, float, length, mix, normalize, positionGeometry, pow, saturate, smoothstep, texture,
   vec2, vec3,
 } from 'three/tsl';
 import { fogU } from '../look/fog';
@@ -75,7 +75,7 @@ function poppyMaterial(g: Ground, spacing: number, from: [number, number] | null
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
   const flower = attribute('aFlower', 'vec4') as unknown as V4;
   const own = attribute('aOwn', 'vec3') as unknown as V3;
-  const local = positionLocal as unknown as V3;
+  const local = positionGeometry as unknown as V3; // positionLocal turns into the placed vertex before the colour is computed
   const t = flower.w as unknown as N;
   const part = own.z as unknown as N;
 
