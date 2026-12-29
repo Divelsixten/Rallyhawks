@@ -82,7 +82,7 @@ export class ChaseCamera {
 
   constructor(private cfg: CameraData, aspect: number) {
     this.preset = cfg.default_preset;
-    this.camera = new THREE.PerspectiveCamera(cfg.presets[this.preset].fov_v_deg, aspect, 0.5, 4000);
+    this.camera = new THREE.PerspectiveCamera(cfg.presets[this.preset].fov_v_deg, aspect, 0.5, 10500);
     this.lens.isChase = this.presetName === 'chase';
   }
 

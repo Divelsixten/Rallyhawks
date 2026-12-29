@@ -86,6 +86,72 @@ html, body {
   padding: 6px 8px;
 }
 
+.pg-lap {
+  position: absolute;
+  top: 22px;
+  right: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.pg-lap-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  background: var(--panel);
+  padding: 6px 12px;
+  backdrop-filter: blur(6px);
+}
+
+.pg-lap-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--ink-soft);
+}
+
+.pg-lap-time {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pg-best {
+  display: none;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  background: var(--accent);
+  padding: 3px 8px;
+}
+
+.pg-best.show {
+  display: block;
+}
+
+.pg-air {
+  position: absolute;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-6px);
+  opacity: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--ink);
+  background: var(--accent);
+  padding: 6px 14px;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.pg-air.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
 .pg-hint {
   position: absolute;
   bottom: 24px;

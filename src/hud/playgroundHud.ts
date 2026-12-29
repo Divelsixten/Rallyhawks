@@ -1,10 +1,20 @@
-// Minimal Swiss-editorial HUD for the Rallyhawks Playground.
+// Minimal Swiss-editorial HUD for the Kazakh Steppe Rally Circuit (lap timer, air-time pill, telemetry).
+function fmtTime(s: number): string {
+  const m = Math.floor(s / 60);
+  const sec = s - m * 60;
+  return `${m}:${sec < 10 ? '0' : ''}${sec.toFixed(1)}`;
+}
+
 export class PlaygroundHud {
   readonly root: HTMLDivElement;
   private speedEl: HTMLSpanElement;
   private gearEl: HTMLSpanElement;
   private surfaceEl: HTMLSpanElement;
   private hintEl: HTMLDivElement;
+  private lapNumEl: HTMLSpanElement;
+  private lapTimeEl: HTMLSpanElement;
+  private bestEl: HTMLDivElement;
+  private airEl: HTMLDivElement;
   private hintHidden = false;
 
   constructor(parent: HTMLElement) {
@@ -13,8 +23,13 @@ export class PlaygroundHud {
     this.root.innerHTML = `
       <div class="pg-badge">
         <span class="pg-title">RALLYHAWKS</span>
-        <span class="pg-tag">PLAYGROUND</span>
+        <span class="pg-tag">KAZAKH STEPPE</span>
       </div>
+      <div class="pg-lap">
+        <div class="pg-lap-row"><span class="pg-lap-lbl">LAP <span class="pg-lap-num">1</span></span><span class="pg-lap-time">0:00.0</span></div>
+        <div class="pg-best"></div>
+      </div>
+      <div class="pg-air"></div>
       <div class="pg-hint">
         <span><kbd>WASD</kbd> Drive</span>
         <span><kbd>Space</kbd> Handbrake</span>
@@ -35,13 +50,29 @@ export class PlaygroundHud {
     this.gearEl = this.root.querySelector('.pg-gear')!;
     this.surfaceEl = this.root.querySelector('.pg-surface')!;
     this.hintEl = this.root.querySelector('.pg-hint')!;
+    this.lapNumEl = this.root.querySelector('.pg-lap-num')!;
+    this.lapTimeEl = this.root.querySelector('.pg-lap-time')!;
+    this.bestEl = this.root.querySelector('.pg-best')!;
+    this.airEl = this.root.querySelector('.pg-air')!;
   }
 
-  update(speedKmh: number, gear: number, surface: string): void {
+  update(speedKmh: number, gear: number, surface: string, lap: number, lapTimeS: number, bestLapS: number | null, airDisplayS: number): void {
     const k = Math.round(Math.abs(speedKmh));
     this.speedEl.textContent = String(k);
     this.gearEl.textContent = gear < 0 ? 'R' : gear === 0 ? 'N' : String(gear);
-    this.surfaceEl.textContent = surface.toUpperCase();
+    this.surfaceEl.textContent = surface === 'grass' ? 'STEPPE' : surface.toUpperCase();
+    this.lapNumEl.textContent = String(lap);
+    this.lapTimeEl.textContent = fmtTime(lapTimeS);
+    if (bestLapS !== null) {
+      this.bestEl.textContent = `BEST ${fmtTime(bestLapS)}`;
+      this.bestEl.classList.add('show');
+    }
+    if (airDisplayS >= 0.25) {
+      this.airEl.textContent = `AIR ${airDisplayS.toFixed(1)}s`;
+      this.airEl.classList.add('show');
+    } else {
+      this.airEl.classList.remove('show');
+    }
     if (!this.hintHidden && k > 18) {
       this.hintHidden = true;
       this.hintEl.classList.add('faded');

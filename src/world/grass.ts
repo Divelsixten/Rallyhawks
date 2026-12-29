@@ -1,40 +1,53 @@
-// Dense instanced WebGPU/TSL wind-swept grass inspired by It Was Dry Yesterday & Windillion.
-// Uses a toroidal world-locked grid around the camera focus so lush grass extends seamlessly
-// wherever you drive, in a single instanced draw call:
-//  - Wind calculated once per clump (rolling hillside gusts + fine tip flutter)
-//  - Car interaction bends and flattens blades smoothly around and under the car
-//  - Root color matches the terrain olive/straw biome with zero floating seam; tips catch warm grazing sunlight
+// Dense instanced WebGPU/TSL Kazakh Steppe wind-swept grass.
+// Locked to the baked 16-bit Kazakhstan DEM heightmap (zero floating blades, zero contour glitches),
+// with toroidal world-cell wrapping, rolling steppe gusts, car bending, and seamless straw/sage blending.
 import * as THREE from 'three/webgpu';
 import {
-  attribute, cameraViewMatrix, cos, dot, float, floor, fract, length, max, min, mix, normalize,
-  positionLocal, saturate, sin, smoothstep, texture, time, uniform, vec2, vec3, vec4,
+  attribute, cameraViewMatrix, clamp, cos, dot, float, floor, fract, length, max, mix, normalize,
+  positionLocal, sin, smoothstep, texture, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl';
 import { U } from '../look/uniforms';
-import { HALF_WORLD, WORLD_SIZE } from './playground';
+import { HALF_WORLD, HEIGHT_RES, WORLD_SIZE } from './playground';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
 type V3 = THREE.Node<'vec3'>;
+type V4 = THREE.Node<'vec4'>;
 
 const CELL_SIZE = 0.58; // m between clump cells (~3 clumps / m², ~9 blades / m²)
 
 /**
- * Exact TSL mirror of terrainHeight() in playground.ts so every clump sits flush with the terrain.
+ * Exact 4-tap manual bilinear decode of the 16-bit RG heightmap (NearestFilter).
+ * Works identically on WebGPU (WGSL textureSampleLevel) and WebGL2 with zero 8-bit wrap artifacts.
  */
-function terrainHeightTSL(x: N, z: N): N {
-  const h1 = sin(x.mul(0.0085).add(0.4)).mul(cos(z.mul(0.0075).sub(0.3))).mul(11.5);
-  const h2 = sin(x.mul(0.6).add(z.mul(0.8)).mul(0.014)).mul(5.0);
-  const h3 = cos(x.mul(0.7).sub(z.mul(0.5)).mul(0.026).add(1.1)).mul(2.1);
-  const h4 = sin(x.mul(0.052)).mul(sin(z.mul(0.048))).mul(0.65);
-  const r2 = x.mul(x).add(z.mul(z)).div(HALF_WORLD * HALF_WORLD);
-  const rim = min(r2.mul(r2), 1.5).mul(18.0);
-  return h1.add(h2).add(h3).add(h4).add(rim) as N;
+export function sampleHeightTSL(heightTex: THREE.DataTexture, worldXZ: V2, minY: number, maxY: number): N {
+  const n = float(HEIGHT_RES);
+  const uv = worldXZ.add(HALF_WORLD).div(WORLD_SIZE);
+  const f = clamp(uv.mul(n).sub(0.5), float(0), float(HEIGHT_RES - 1.001));
+  const i0 = floor(f);
+  const frac = f.sub(i0);
+  const uv00 = i0.add(0.5).div(n);
+  const uv10 = i0.add(vec2(1.5, 0.5)).div(n);
+  const uv01 = i0.add(vec2(0.5, 1.5)).div(n);
+  const uv11 = i0.add(vec2(1.5, 1.5)).div(n);
+  const dec = (t: V4) => t.r.mul(65280 / 65535).add(t.g.mul(255 / 65535));
+  const h00 = dec(texture(heightTex, uv00).level(float(0)) as unknown as V4);
+  const h10 = dec(texture(heightTex, uv10).level(float(0)) as unknown as V4);
+  const h01 = dec(texture(heightTex, uv01).level(float(0)) as unknown as V4);
+  const h11 = dec(texture(heightTex, uv11).level(float(0)) as unknown as V4);
+  const hx0 = mix(h00, h10, frac.x);
+  const hx1 = mix(h01, h11, frac.x);
+  return mix(hx0, hx1, frac.y).mul(maxY - minY).add(minY) as N;
 }
 
-/**
- * One clump = 3 crossed, slightly curved tapered grass blades (9 triangles per clump).
- * uv.y = 0 at root, 1 at tip; uv.x = blade variation 0..1.
- */
+/** Shared Kazakh steppe wind-wave gust field so grass and wild poppies ripple in lockstep. */
+export function steppeWindGustTSL(clumpXZ: V2, phaseRand: N): N {
+  const t = time.mul(U.wind);
+  const wave1 = sin(dot(clumpXZ, vec2(0.082, 0.052)).sub(t.mul(2.15)).add(sin(dot(clumpXZ, vec2(-0.032, 0.044))).mul(1.4)));
+  const wave2 = sin(dot(clumpXZ, vec2(0.165, -0.088)).sub(t.mul(3.5)).add(phaseRand.mul(3.0)));
+  return wave1.mul(0.66).add(wave2.mul(0.34)) as N;
+}
+
 function buildClumpGeometry(gridN: number): THREE.InstancedBufferGeometry {
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -42,10 +55,9 @@ function buildClumpGeometry(gridN: number): THREE.InstancedBufferGeometry {
   const blades = 3;
 
   for (let b = 0; b < blades; b++) {
-    const angle = (b / blades) * Math.PI * 2 + (b * 0.41);
+    const angle = (b / blades) * Math.PI * 2 + b * 0.41;
     const ca = Math.cos(angle);
     const sa = Math.sin(angle);
-    // Perpendicular for blade width
     const px = -sa;
     const pz = ca;
     const ox = ca * 0.08;
@@ -55,16 +67,12 @@ function buildClumpGeometry(gridN: number): THREE.InstancedBufferGeometry {
     const halfW = 0.055;
     const base = positions.length / 3;
 
-    // 3 height rings (root, mid, upper) + 1 sharp tip = 7 verts, 5 tris -> use 2 rings + tip = 5 verts, 3 tris!
-    // Root (y = -0.05 below ground so slopes never expose floating roots)
     positions.push(
-      ox - px * halfW, -0.05, oz - pz * halfW,
-      ox + px * halfW, -0.05, oz + pz * halfW,
-      // Mid (y = 0.42)
+      ox - px * halfW, -0.06, oz - pz * halfW,
+      ox + px * halfW, -0.06, oz + pz * halfW,
       ox + ca * lean * 0.35 - px * halfW * 0.65, 0.42 * hScale, oz + sa * lean * 0.35 - pz * halfW * 0.65,
       ox + ca * lean * 0.35 + px * halfW * 0.65, 0.42 * hScale, oz + sa * lean * 0.35 + pz * halfW * 0.65,
-      // Tip (y = 0.86)
-      ox + ca * lean, 0.86 * hScale, oz + sa * lean,
+      ox + ca * lean, 0.88 * hScale, oz + sa * lean,
     );
     const bv = b / blades;
     uvs.push(bv, 0, bv, 0, bv, 0.5, bv, 0.5, bv, 1);
@@ -91,7 +99,6 @@ function buildClumpGeometry(gridN: number): THREE.InstancedBufferGeometry {
   }
   geo.setAttribute('aCell', new THREE.InstancedBufferAttribute(cells, 2));
   geo.instanceCount = count;
-  // Disable CPU frustum culling on the dynamic world-wrapped field
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), WORLD_SIZE);
   return geo;
 }
@@ -100,16 +107,19 @@ export class GrassField {
   readonly mesh: THREE.Mesh;
   private readonly centerU = uniform(new THREE.Vector2(0, 0));
   private readonly spanU = uniform(1);
-  private readonly sunDirU = uniform(new THREE.Vector3(0.5, 0.4, 0.5));
   private gridN: number;
 
-  constructor(private maskTex: THREE.DataTexture, gridN = 220) {
+  constructor(
+    private heightTex: THREE.DataTexture,
+    private maskTex: THREE.DataTexture,
+    private minY: number,
+    private maxY: number,
+    gridN = 220,
+  ) {
     this.gridN = gridN;
     this.spanU.value = gridN * CELL_SIZE;
-    const geo = buildClumpGeometry(gridN);
-    const mat = this.buildMaterial();
-    this.mesh = new THREE.Mesh(geo, mat);
-    this.mesh.name = 'grass';
+    this.mesh = new THREE.Mesh(buildClumpGeometry(gridN), this.buildMaterial());
+    this.mesh.name = 'steppe-grass';
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = false;
     this.mesh.receiveShadow = true;
@@ -124,15 +134,13 @@ export class GrassField {
     old.dispose();
   }
 
-  /** Keep the toroidal grass field centered ahead of the car along camera look direction. */
-  update(carPos: THREE.Vector3, camForwardXZ: THREE.Vector3, toSun: THREE.Vector3): void {
+  update(carPos: THREE.Vector3, camForwardXZ: THREE.Vector3): void {
     this.centerU.value.set(carPos.x + camForwardXZ.x * 26, carPos.z + camForwardXZ.z * 26);
-    this.sunDirU.value.copy(toSun).normalize();
   }
 
   private buildMaterial(): THREE.MeshStandardNodeMaterial {
     const mat = new THREE.MeshStandardNodeMaterial({
-      roughness: 0.86,
+      roughness: 0.87,
       metalness: 0,
       side: THREE.DoubleSide,
     });
@@ -145,12 +153,10 @@ export class GrassField {
     const span = this.spanU as unknown as N;
     const halfSpan = span.mul(0.5);
 
-    // Toroidal wrap: every instance stays strictly locked to its world-space cell (zero swimming)
     const rawOff = cell.mul(CELL_SIZE).sub(this.centerU).add(halfSpan);
     const wrapped = rawOff.sub(span.mul(floor(rawOff.div(span)))).sub(halfSpan);
     const baseXZ = this.centerU.add(wrapped) as V2;
 
-    // Stable per-clump pseudo-random hashes from fixed world cell coordinates
     const h1 = fract(sin(dot(baseXZ, vec2(127.1, 311.7))).mul(43758.5453)) as N;
     const h2 = fract(sin(dot(baseXZ, vec2(269.5, 183.3))).mul(43758.5453)) as N;
     const h3 = fract(sin(dot(baseXZ, vec2(419.2, 371.9))).mul(43758.5453)) as N;
@@ -158,21 +164,18 @@ export class GrassField {
     const jitter = vec2(h1.sub(0.5), h2.sub(0.5)).mul(CELL_SIZE * 0.88);
     const clumpXZ = baseXZ.add(jitter) as V2;
 
-    // Sample shared playground road & biome mask (.level(0) required for vertex-stage sampling in WGSL/WebGPU)
     const worldUv = clumpXZ.add(HALF_WORLD).div(WORLD_SIZE);
     const mask = texture(this.maskTex, worldUv).level(float(0));
     const roadMask = mask.r as unknown as N;
     const dryness = mask.b as unknown as N;
 
-    // Smooth edge fade at the outer ring & natural thinning along gravel road shoulders
     const distFromCenter = length(clumpXZ.sub(this.centerU));
     const ringFade = float(1).sub(smoothstep(halfSpan.mul(0.68), halfSpan.mul(0.96), distFromCenter));
-    const insideBounds = float(1).sub(smoothstep(float(HALF_WORLD - 18), float(HALF_WORLD - 4), max(clumpXZ.x.abs(), clumpXZ.y.abs())));
+    const insideBounds = float(1).sub(smoothstep(float(HALF_WORLD - 22), float(HALF_WORLD - 5), max(clumpXZ.x.abs(), clumpXZ.y.abs())));
     const roadClear = float(1).sub(smoothstep(0.12, 0.72, roadMask));
-    const randH = float(0.68).add(h3.mul(0.62));
+    const randH = float(0.66).add(h3.mul(0.64));
     const clumpScale = roadClear.mul(ringFade).mul(insideBounds).mul(randH) as N;
 
-    // Random Y rotation per clump
     const rotA = h1.mul(6.2831853);
     const cr = cos(rotA);
     const sr = sin(rotA);
@@ -184,45 +187,36 @@ export class GrassField {
       loc.z.mul(cr).sub(loc.x.mul(sr)),
     ).mul(vec3(widthVis, clumpScale, widthVis));
 
-    // Rolling hillside wind waves — calculated once per clump (Windillion / itwasdry trick)
-    const t = time.mul(U.wind);
-    const wave1 = sin(dot(clumpXZ, vec2(0.085, 0.055)).sub(t.mul(2.1)).add(sin(dot(clumpXZ, vec2(-0.035, 0.045))).mul(1.35)));
-    const wave2 = sin(dot(clumpXZ, vec2(0.17, -0.09)).sub(t.mul(3.4)).add(h2.mul(3.0)));
-    const gust = wave1.mul(0.65).add(wave2.mul(0.35)) as N;
-    const bendAmt = gust.mul(0.34).add(0.16).mul(tip.mul(tip)).mul(clumpScale);
+    const gust = steppeWindGustTSL(clumpXZ, h2);
+    const bendAmt = gust.mul(0.36).add(0.16).mul(tip.mul(tip)).mul(clumpScale);
     const windOff = vec3(bendAmt.mul(0.84), bendAmt.abs().mul(-0.18), bendAmt.mul(0.54));
 
-    // Car interaction: grass bends outward and flattens under the car
     const toClump = clumpXZ.sub(vec2(U.carPos.x, U.carPos.z));
     const carDist = max(length(toClump), 0.05);
-    const carPush = float(1).sub(smoothstep(0.7, 2.7, carDist));
+    const carPush = float(1).sub(smoothstep(0.7, 2.8, carDist));
     const pushDir = toClump.div(carDist);
-    const carBend = vec3(pushDir.x.mul(carPush).mul(0.65).mul(tip), carPush.mul(-0.62).mul(rotPos.y), pushDir.y.mul(carPush).mul(0.65).mul(tip));
+    const carBend = vec3(pushDir.x.mul(carPush).mul(0.68).mul(tip), carPush.mul(-0.62).mul(rotPos.y), pushDir.y.mul(carPush).mul(0.68).mul(tip));
 
-    const groundY = terrainHeightTSL(clumpXZ.x as unknown as N, clumpXZ.y as unknown as N);
-    const worldPos = vec3(clumpXZ.x, groundY, clumpXZ.y).add(rotPos).add(windOff).add(carBend);
-    mat.positionNode = worldPos;
+    const groundY = sampleHeightTSL(this.heightTex, clumpXZ, this.minY, this.maxY);
+    mat.positionNode = vec3(clumpXZ.x, groundY, clumpXZ.y).add(rotPos).add(windOff).add(carBend);
 
-    // Soft upward-tilted world normal converted to view space (TSL normalNode expects view space)
     const tilt = gust.mul(0.28).mul(tip);
     const nWorld = normalize(vec3(tilt.mul(0.8), float(0.92), tilt.mul(0.5)));
     mat.normalNode = cameraViewMatrix.mul(vec4(nWorld, 0)).xyz.toVarying('v_grassNormal').normalize();
 
-    // Seamless terrain-to-tip color gradient + warm sun-grazing highlight on wind gusts
-    const rootOlive = vec3(0.095, 0.115, 0.042);
-    const rootStraw = vec3(0.22, 0.185, 0.068);
-    const rootCol = mix(rootOlive, rootStraw, dryness).mul(0.72);
+    // Kazakh spring steppe color ramp: sage-olive roots -> warm straw-gold sunlit tips
+    const rootSage = vec3(0.11, 0.12, 0.048);
+    const rootStraw = vec3(0.24, 0.195, 0.078);
+    const rootCol = mix(rootSage, rootStraw, dryness).mul(0.72);
 
-    const tipSage = vec3(0.24, 0.27, 0.088);
-    const tipGold = vec3(0.46, 0.37, 0.125);
+    const tipSage = vec3(0.26, 0.28, 0.10);
+    const tipGold = vec3(0.50, 0.39, 0.135);
     const bladeTint = float(0.9).add(bladeVar.mul(0.16)).add(h3.sub(0.5).mul(0.12));
     const tipCol = mix(tipSage, tipGold, dryness).mul(bladeTint);
 
-    // Subtle golden sheen as wind gusts catch the low afternoon sunlight
-    const sheen = saturate(gust.mul(0.5).add(0.5)).mul(tip.mul(tip)).mul(0.16);
-    const sunWarm = vec3(0.45, 0.34, 0.11).mul(sheen);
-    const col = mix(rootCol, tipCol, smoothstep(0.05, 0.92, tip)).add(sunWarm);
-    mat.colorNode = col.toVarying('v_grassCol');
+    const sheen = clamp(gust.mul(0.5).add(0.5), float(0), float(1)).mul(tip.mul(tip)).mul(0.18);
+    const sunWarm = vec3(0.48, 0.36, 0.12).mul(sheen);
+    mat.colorNode = mix(rootCol, tipCol, smoothstep(0.05, 0.92, tip)).add(sunWarm).toVarying('v_grassCol');
 
     return mat;
   }
