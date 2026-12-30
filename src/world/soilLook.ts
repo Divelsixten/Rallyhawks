@@ -1,13 +1,14 @@
 // How the soil looks: colour, crumbs and light from the living height map (soil.ts).
 import * as THREE from 'three/webgpu';
 import {
-  attribute, cameraPosition, cameraViewMatrix, dot, float, length, max, mix, normalize, positionGeometry, positionWorld,
-  saturate, sin, smoothstep, texture, uv, vec2, vec3, vec4,
+  attribute, cameraPosition, cameraViewMatrix, dot, float, fract, length, max, mix, normalize, positionGeometry, positionWorld,
+  saturate, sin, smoothstep, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { fogU } from '../look/fog';
 import { carShade } from './meadow';
 import { mulberry32 } from './relief';
-import { CELL, type Soil } from './soil';
+import type { Soil } from './soil';
+import { CELL } from './soilTrack';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -63,34 +64,50 @@ function buildCrumbMap(): THREE.DataTexture {
   return crumbMap = map;
 }
 
-export function soilMaterial(soil: Soil, detail: THREE.DataTexture, plain: V3): THREE.MeshStandardNodeMaterial {
+/** The run of the road that the height map shows: its middle and half its length (m along the road). */
+export const shownU = () => ({ middle: uniform(0), half: uniform(0) });
+export type Shown = ReturnType<typeof shownU>;
+
+/** Soil near the camera, drawn from the height map. */
+export const soilMaterial = (soil: Soil, detail: THREE.DataTexture, plain: V3) => ground(soil, detail, plain, null);
+/** The road beyond: the same earth in its usual state, without the map. Steps aside where `shown` is. */
+export const farMaterial = (soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown) => ground(soil, detail, plain, shown);
+
+function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown | null): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
-  const at = uv() as unknown as V2, map = soil.texture;
+  const at = uv() as unknown as V2, map = soil.texture, { track } = soil;
   const step = vec2(1 / map.image.width, 1 / map.image.height);
   // skirts hang below the ground to hide the seams between levels of detail
-  const spot = attribute('aSpot', 'vec3') as unknown as V3, drop = spot.x; // drop, metres from the centreline, metres from the map's end
-  mat.positionNode = (positionGeometry as unknown as V3).add(vec3(0, soilAt(soil, at).r.sub(drop), 0));
+  const spot = attribute('aSpot', 'vec4') as unknown as V4, drop = spot.x; // drop, metres from the centreline, metres from the other road's map, forest floor
+  const way = attribute('aWay', 'vec3') as unknown as V3, earth = saturate(spot.w) as unknown as N; // metres along, across, outside the driven width
+  mat.positionNode = (positionGeometry as unknown as V3).add(vec3(0, (shown ? float(0) : soilAt(soil, at).r).sub(drop), 0));
 
-  const read = (du: number, dv: number) => texture(map, at.add(step.mul(vec2(du, dv)))) as unknown as V4;
-  const state = read(0, 0).toVar() as unknown as V4;
+  const p = vec2(positionWorld.x, positionWorld.z) as unknown as V2;
+  const eye = length(positionWorld.sub(cameraPosition)) as unknown as N;
+  const macro = texture(detail, p.div(9.3)).toVar() as unknown as V4, wide = texture(detail, p.div(31)) as unknown as V4;
+
+  // what the ground is usually like: two worn lanes, looser between and beside them, grown over beyond the edge
+  const outside = way.z.add(macro.g.sub(.5).mul(2.2)), sway = wide.r.sub(.5).mul(1.6);
+  const lane = smoothstep(.75, .1, way.y.add(sway).abs().sub(.95).abs()).mul(smoothstep(.1, -.9, outside)) as unknown as N;
+  const usual = vec4(lane.mul(-.03).add(.005), float(.16).add(earth.mul(.1)), lane.mul(.5).add(.34), smoothstep(-.35, .75, outside)).toVar() as unknown as V4;
+  const keep = shown ? float(0) as unknown as N : float(1).sub(smoothstep(85, 170, eye)) as unknown as N;
+  const read = (du: number, dv: number) => shown ? usual : texture(map, at.add(step.mul(vec2(du, dv)))) as unknown as V4;
+  const state = mix(usual, read(0, 0), keep).toVar() as unknown as V4;
   const h = state.r as unknown as N, fresh = saturate(state.g) as unknown as N, pack = saturate(state.b) as unknown as N, cover = saturate(state.a) as unknown as N;
   const e = read(1, 0).r, w = read(-1, 0).r, n = read(0, 1).r, s = read(0, -1).r;
-  const ring = read(5, 0).r.add(read(-5, 0).r).add(read(0, 5).r).add(read(0, -5).r).mul(.25);
+  const ring = mix(float(0), read(5, 0).r.add(read(-5, 0).r).add(read(0, 5).r).add(read(0, -5).r).mul(.25), keep);
 
   // frame of the road, and the plain ground's slope
   const T = normalize(attribute('aAlong', 'vec3') as unknown as V3).toVar() as unknown as V3;
   const U0 = normalize(attribute('normal', 'vec3') as unknown as V3).toVar() as unknown as V3;
   const R = vec3(T.z.negate(), 0, T.x) as unknown as V3;
 
-  const p = vec2(positionWorld.x, positionWorld.z) as unknown as V2;
-  const eye = length(positionWorld.sub(cameraPosition)) as unknown as N;
   const crisp = float(1).sub(smoothstep(9, 34, eye)) as unknown as N;
   const crumbs = buildCrumbMap();
   const turned = vec2(p.x.mul(.819).sub(p.y.mul(.574)), p.x.mul(.574).add(p.y.mul(.819))) as unknown as V2;
   const fine = texture(crumbs, p.div(2.56)).toVar() as unknown as V4;
   const broad = texture(crumbs, turned.div(6.1)).toVar() as unknown as V4;
   const px = 1 / 1024;
-  const macro = texture(detail, p.div(9.3)).toVar() as unknown as V4, wide = texture(detail, p.div(31)) as unknown as V4;
 
   // ---- light: the map's relief, plus crumbs below its resolution
   const loose = saturate(float(1).sub(pack).mul(.8).add(fresh.mul(.45)).add(.12)).toVar() as unknown as N;
@@ -99,8 +116,8 @@ export function soilMaterial(soil: Soil, detail: THREE.DataTexture, plain: V3): 
     return vec2(texture(crumbs, q.add(vec2(px * 1.5, 0))).r.sub(c), texture(crumbs, q.add(vec2(0, px * 1.5))).r.sub(c)).mul(scale);
   };
   const g1 = bump(p.div(2.56) as unknown as V2, 2.5), g2 = bump(turned.div(6.1) as unknown as V2, 2.1);
-  const grain = g1.add(vec2(g2.x.mul(.819).add(g2.y.mul(.574)), g2.y.mul(.819).sub(g2.x.mul(.574)))).mul(loose).mul(crisp);
-  const steep = float(1).sub(smoothstep(22, 60, eye).mul(.6)).mul(1 / (2 * CELL));
+  const grain = g1.add(vec2(g2.x.mul(.819).add(g2.y.mul(.574)), g2.y.mul(.819).sub(g2.x.mul(.574)))).mul(loose).mul(crisp).mul(mix(float(1.35), float(1), earth));
+  const steep = float(1).sub(smoothstep(22, 60, eye).mul(.6)).mul(keep).mul(1 / (2 * CELL));
   const world = normalize(U0.sub(T.mul(n.sub(s).mul(steep))).sub(R.mul(e.sub(w).mul(steep))).sub(vec3(grain.x, 0, grain.y)));
   mat.normalNode = cameraViewMatrix.mul(vec4(world, 0)).xyz;
 
@@ -109,11 +126,11 @@ export function soilMaterial(soil: Soil, detail: THREE.DataTexture, plain: V3): 
   const sunS = dot(vec2(T.x, T.z), fogU.toSun.xz).div(sunFlat), sunL = dot(vec2(R.x, R.z), fogU.toSun.xz).div(sunFlat);
   const rise = fogU.toSun.y.div(sunFlat).mul(.8);
   let blocked = float(0) as unknown as N;
-  for (const d of [.07, .13, .22, .36, .56]) {
+  if (!shown) for (const d of [.07, .13, .22, .36, .56]) {
     const there = texture(map, at.add(step.mul(vec2(sunL, sunS)).mul(d / CELL))).r;
     blocked = max(blocked, there.sub(h).sub(rise.mul(d)).div(.012 + d * .05)) as unknown as N;
   }
-  const lit = float(1).sub(saturate(blocked).mul(.62));
+  const lit = float(1).sub(saturate(blocked).mul(.62).mul(keep));
 
   // ---- colour, from what the soil has been through
   const patchy = saturate(macro.r.mul(1.5).sub(.25).add(broad.b.sub(.5).mul(.35))) as unknown as N;
@@ -132,25 +149,39 @@ export function soilMaterial(soil: Soil, detail: THREE.DataTexture, plain: V3): 
   const damp = smoothstep(-.035, -.13, h.add(macro.r.sub(.5).mul(.09))).mul(float(1).sub(fresh.mul(.4))).toVar() as unknown as N;
   tone = tone.mul(mix(vec3(1), vec3(.46, .43, .42), damp)) as unknown as V3;
 
+  // ---- the same for steppe gravel: pale dust in the lanes, grey-brown chippings beside them, dead grass at the edge
+  const clay = mix(vec3(.335, .245, .155), vec3(.30, .262, .215), smoothstep(.3, .7, wide.g)) as unknown as V3; // ochre here, grey there
+  const swept = clay.mul(mix(float(1.12), float(1.5), saturate(wide.r.mul(1.4).sub(.2).add(fine.b.sub(.5).mul(.35))))); // polished lanes
+  const heaped = mix(clay.mul(.74), vec3(.27, .255, .23), macro.g.mul(.6).add(broad.b.sub(.5).mul(.5)).add(.1)); // loose chippings
+  const raked = mix(vec3(.168, .118, .076), vec3(.225, .165, .11), broad.b.mul(.6).add(macro.b.mul(.5))); // from below, a little damp
+  let dry = mix(heaped, swept, smoothstep(.4, .82, pack.add(macro.r.sub(.5).mul(.35)))) as unknown as V3;
+  dry = mix(dry, raked, saturate(fresh.mul(1.15).add(macro.g.sub(.55).mul(fresh)))) as unknown as V3;
+  const turf = smoothstep(.42, .9, cover.add(macro.g.sub(.5).mul(.9)).add(fine.b.sub(.5).mul(.25)));
+  dry = mix(dry, mix(vec3(.17, .135, .07), vec3(.31, .235, .115), fine.b.mul(.6).add(patchy.mul(.5))), turf.mul(.82)) as unknown as V3;
+  dry = dry.mul(mix(float(1), float(.74), damp)) as unknown as V3;
+  tone = mix(dry, tone, earth) as unknown as V3;
+
+
   // crumbs, grit and needles, each its own tone
   const relief = fine.r.mul(.62).add(broad.r.mul(.38)) as unknown as N;
   tone = tone.mul(mix(float(1), relief.mul(1.75).add(.42), loose.mul(crisp).add(.1).min(1))) as unknown as V3;
-  const gritHere = smoothstep(.15, .3, fine.g).mul(smoothstep(.36, .62, macro.b.mul(.5).add(loose.mul(.42)).add(wide.g.mul(.2)))).mul(crisp) as unknown as N;
+  const gritHere = smoothstep(.15, .3, fine.g).mul(smoothstep(mix(float(.2), float(.36), earth), .62, macro.b.mul(.5).add(loose.mul(.42)).add(wide.g.mul(.2)))).mul(crisp) as unknown as N;
   const gritTone = mix(vec3(.10, .08, .065), vec3(.30, .245, .185), fine.g).mul(mix(vec3(1), vec3(1.1, .9, .72), saturate(sin(fine.g.mul(61)).mul(.5).add(.5))));
-  tone = mix(tone, gritTone, gritHere.mul(.7)) as unknown as V3;
-  const litter = smoothstep(.2, .4, fine.a).mul(saturate(cover.mul(.8).add(loose.mul(.35)).sub(fresh.mul(.6)))).mul(crisp) as unknown as N;
+  tone = mix(tone, mix(gritTone.mul(1.25).add(.045), gritTone, earth), gritHere.mul(.7)) as unknown as V3;
+  const litter = smoothstep(.2, .4, fine.a).mul(saturate(cover.mul(.8).add(loose.mul(.35)).sub(fresh.mul(.6)))).mul(crisp).mul(earth.mul(.85).add(.15)) as unknown as N;
   tone = mix(tone, mix(vec3(.16, .075, .032), vec3(.40, .235, .10), fine.a), litter.mul(.75)) as unknown as V3;
 
   const hollow = saturate(float(1).add(h.sub(ring).mul(9))).mul(.55).add(.5);
   tone = tone.mul(hollow).mul(lit) as unknown as V3;
 
   // into the plain ground at the rim
-  const side = spot.y.abs(), end = spot.z;
-  const ragged = macro.g.sub(.5).mul(2.4);
-  const inner = float(1).sub(smoothstep(6, 7.7, side.add(ragged.mul(.5))));
-  const own = soil.isFork ? inner : inner.mul(smoothstep(1, 7.5, end.add(ragged)));
-  if (soil.isFork) mat.maskNode = end.greaterThan(-.4); // the road's own map lies there
+  const ragged = macro.g.sub(.5).mul(1.2);
+  const own = float(1).sub(smoothstep(6, 7.7, spot.y.add(ragged)));
+  const off = way.x.sub(shown?.middle ?? 0), apart = (track.closed ? fract(off.div(track.length).add(.5)).sub(.5).mul(track.length) : off).abs();
+  const shows = spot.z.greaterThan(-.4); // elsewhere lies the map of the road this fork joins
+  if (shown) mat.maskNode = shows.and(apart.greaterThanEqual(shown.half));
+  else if (!track.closed) mat.maskNode = shows;
   mat.colorNode = mix(plain, tone, own).mul(float(1).sub(carShade(p)));
-  mat.roughnessNode = mix(float(1), float(.66), damp.mul(own));
+  mat.roughnessNode = mix(float(1), float(.66), damp.mul(own).mul(earth));
   return mat;
 }

@@ -40,6 +40,8 @@ export interface SoilHit {
   /** Grip relative to the surface's, and rolling resistance on top of it (1 = doubled). */
   grip: number;
   drag: number;
+  /** 1 = damp forest floor, 0 = dry gravel. */
+  earth: number;
 }
 
 /** Ground that gives way (world/soil.ts). Where it lies, wheels feel it instead of the colliders. */
@@ -83,6 +85,8 @@ export interface WheelState {
   /** From soft ground (SoilHit); 1 and 0 elsewhere. */
   soilGrip: number;
   soilDrag: number;
+  /** On living soil: 1 = damp forest floor, 0 = dry gravel; otherwise -1. */
+  soilEarth: number;
 }
 
 /** Hooks the arcade layers (slice 3) provide; each runs at the point UE's RallyCar::Tick does. */
@@ -304,7 +308,7 @@ export class Vehicle {
       this.wheels.push({
         inContact: false, surface: 'none', contactPoint: new Vector3(), normal: new Vector3(0, 1, 0),
         compression: 0, load: 0, omega: 0, angle: 0, latSlipCms: 0, longSlipCms: 0, spinCms: 0, slipAngleDeg: 0,
-        groundSpeedCms: 0, soilGrip: 1, soilDrag: 0, arcadeGrip: 1,
+        groundSpeedCms: 0, soilGrip: 1, soilDrag: 0, soilEarth: -1, arcadeGrip: 1,
       });
     }
 
@@ -567,6 +571,7 @@ export class Vehicle {
       const hit = soft === undefined ? this.world.castRayAndGetNormal(ray, len, true, undefined, undefined, undefined, this.body) : null;
       w.soilGrip = soft?.grip ?? 1;
       w.soilDrag = soft?.drag ?? 0;
+      w.soilEarth = soft?.earth ?? -1;
       if (!hit && !soft) {
         w.inContact = false;
         w.surface = 'none';

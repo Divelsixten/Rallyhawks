@@ -4,7 +4,8 @@ import * as THREE from 'three/webgpu';
 import { createWorld, initPhysics } from '../src/sim/physics';
 import { buildPlayground, DEM_RES, HALF_WORLD, HEIGHT_RES, WATER_Y, WORLD_SIZE, meadowDryness, poppyPatchAt, type DemMeta, type Playground, type SteppeDem } from '../src/world/playground';
 import type { WheelState } from '../src/sim/vehicle';
-import { HALF, Soil } from '../src/world/soil';
+import { Soil } from '../src/world/soil';
+import { NL, RING, ROWS } from '../src/world/soilTrack';
 import { gridToWorld } from '../src/world/terrain';
 
 function loadDem(): SteppeDem {
@@ -70,7 +71,7 @@ describe('Altai ground', () => {
     const r = () => (state = (state * 16807) % 2147483647) / 2147483647;
     for (let i = 0; i < 400; i++) {
       const x = (r() - .5) * (WORLD_SIZE - 4), z = (r() - .5) * (WORLD_SIZE - 4), y = pg.heightAt(x, z);
-      if (pg.soil.locate(x, z, 3)) continue; // lowered under the living soil
+      if (pg.soils.maps.some((m) => m.track.locate(x, z, 3))) continue; // lowered under the living soil
       const ray = new rapier.Ray({ x, y: y + .4, z }, { x: 0, y: -1, z: 0 });
       const hit = world.castRay(ray, 2, true, undefined, undefined, undefined, undefined, (c) => c.shapeType() === rapier.ShapeType.HeightField);
       expect(hit!.timeOfImpact).toBeCloseTo(.4, 2);
@@ -81,64 +82,68 @@ describe('Altai ground', () => {
     expect(pg.heightTex.magFilter).toBe(THREE.NearestFilter);
   });
 
-  it('meets the plain ground all around the living soil', () => {
-    const { soil } = pg;
-    for (let s = 0; s <= soil.length; s += .5) for (const l of [-HALF + .03, HALF - .03]) expect(Math.abs(soil.h[soil.index(s, l)])).toBeLessThan(.012);
-    for (let l = -HALF; l < HALF; l += .1) for (const s of [.02, soil.length - .02]) expect(Math.abs(soil.h[soil.index(s, l)])).toBeLessThan(.012);
-    for (const h of soil.h) if (!(h > -.27 && h < .3)) throw new Error(`soil at ${h} m`);
-    for (const [s, l] of [[12.3, 2.2], [219.9, -5], [471.7, 6.4], [803, 0]]) {
-      const back = soil.locate(...soil.world(s, l))!;
+  it('makes each tile of soil the same way, without steps between neighbours, across the finish line too', () => {
+    const { soil } = pg, { track } = soil, at = (t: number) => { soil.need(t); return (t % track.ring) * ROWS * NL; };
+    expect(track.tiles % RING).toBe(0);
+    expect(track.step).toBeCloseTo(.04, 2);
+    for (const t of [100, 380, track.tiles - 1]) {
+      const a = at(t) + (ROWS - 1) * NL, b = at(t + 1 === track.tiles ? 0 : t + 1);
+      let across = 0, inside = 0;
+      for (let i = 0; i < NL; i++) {
+        across += Math.abs(soil.h[a + i] - soil.h[b + i]);
+        inside += Math.abs(soil.h[a + i] - soil.h[a - NL + i]);
+      }
+      expect(across).toBeLessThan(inside * 1.6);
+      for (let j = 0; j < ROWS; j++) for (const i of [0, NL - 1]) expect(Math.abs(soil.h[at(t) + j * NL + i])).toBeLessThan(.012);
+      for (let k = at(t); k < at(t) + ROWS * NL; k++) if (!(soil.h[k] > -.27 && soil.h[k] < .3)) throw new Error(`soil at ${soil.h[k]} m`);
+    }
+    for (const [s, l] of [[12.3, 2.2], [1739.9, -5], [2071.7, 6.4], [track.length - .4, 0]]) {
+      const back = track.locate(...track.world(s, l))!;
       expect(back.s).toBeCloseTo(s, 1);
       expect(back.l).toBeCloseTo(l, 2);
     }
   });
 
-  it('covers the whole forest, stays open where the fork joins and shows each cell in one place', () => {
-    const { soil } = pg, { width, height } = soil.texture.image, seen = new Set<string>();
-    expect(soil.length).toBe(880);
-    expect(height).toBeLessThanOrEqual(8192); // the smallest limit of any WebGPU device
-    for (let s = .02; s < soil.length; s += 1) for (const l of [-7.98, 0, 7.98]) {
-      const [u, v] = soil.texel(s, l);
-      expect(u > 0 && u < 1 && v > 0 && v < 1).toBe(true);
-      seen.add(`${Math.floor(u * width)},${Math.floor(v * height)}`);
-    }
-    expect(seen.size).toBe(3 * soil.length);
-    let checked = 0;
-    for (const p of pg.course.forks[0]) {
-      const at = soil.locate(p.x, p.z);
-      if (!at || Math.abs(at.l) > 7) continue;
-      expect(soil.edge(at.s, at.l)).toBeLessThan(-1);
-      checked++;
-    }
-    expect(checked).toBeGreaterThan(8);
-  });
-
-  it('carries on into the fork through the forest, level with the road\'s own map', () => {
-    const [main, fork] = pg.soils.maps;
-    expect(pg.soils.maps.length).toBe(2);
-    let inFork = 0;
-    for (const p of pg.course.forks[0]) {
-      const at = fork.locate(p.x, p.z);
-      if (!at) continue; // its very ends, on the road
-      const margin = fork.margin(at.s, at.l), h = fork.h[fork.index(at.s, at.l)];
-      if (margin > 3) { expect(fork.weight(at.s, at.l)).toBeCloseTo(1); inFork++; }
-      if (margin < .3) { expect(Math.abs(h)).toBeLessThan(.012); expect(main.locate(p.x, p.z, .5)).not.toBeNull(); }
-    }
-    expect(inFork).toBeGreaterThan(35);
-  });
+  it('carries on into each fork, level with the lap\'s own map', () => {
+    const [main, ...forks] = pg.soils.maps;
+    expect(forks.length).toBe(2);
+    forks.forEach((fork, n) => {
+      let inFork = 0, joined = 0;
+      for (const p of pg.course.forks[n]) {
+        const own = main.track.locate(p.x, p.z);
+        if (own && Math.abs(own.l) < 7) { expect(main.track.edge(own.s, own.l)).toBeLessThan(-1); joined++; }
+        const at = fork.track.locate(p.x, p.z);
+        if (!at) continue; // its very ends, on the road
+        const margin = fork.track.margin(at.s, at.l);
+        fork.need(Math.floor(at.s / fork.track.step / ROWS));
+        if (margin > 3) { expect(fork.track.weight(at.s, at.l)).toBeCloseTo(1); inFork++; }
+        if (margin < .3) expect(Math.abs(fork.h[fork.index(at.s, at.l)])).toBeLessThan(.012);
+      }
+      expect(joined).toBeGreaterThan(8);
+      expect(inFork).toBeGreaterThan(35);
+    });
+  }, 30_000); // makes every tile of both
 
   it('gives way under a sliding wheel, piles the earth up beside it, and does so the same way every time', () => {
     const run = () => {
-      const soil = new Soil(pg.course, [2010, 2030], pg.heightAt), before = soil.h.slice();
-      const [x0, z0] = soil.world(9, 4), [x1, z1] = soil.world(12, 4);
+      const { loop, length } = pg.course, soil = new Soil({ stations: loop, lap: length, forest: [1520, 2400], forks: [] }, pg.heightAt), S = 2025;
+      const [x0, z0] = soil.track.world(S, 4), [x1, z1] = soil.track.world(S + 3, 4), tile = Math.floor(S / soil.track.step / ROWS);
+      for (const t of [tile - 1, tile, tile + 1]) soil.need(t);
+      const before = soil.h.slice();
       const wheel = { inContact: true, contactPoint: new THREE.Vector3(), latSlipCms: 500, longSlipCms: 0 } as WheelState;
       const forward = new THREE.Vector3(x1 - x0, 0, z1 - z0).normalize();
       for (let i = 0; i <= 40; i++) {
         wheel.contactPoint.set(x0 + (x1 - x0) * i / 40, 0, z0 + (z1 - z0) * i / 40);
         soil.work(0, wheel, forward, 1, 1 / 120);
       }
-      const change = (l: number) => { let d = 0; for (let s = 9.5; s < 11.5; s += .04) d += soil.h[soil.index(s, l)] - before[soil.index(s, l)]; return d / 50; };
-      return { rut: change(4), side: change(4.16), soil };
+      const change = (l: number) => { let d = 0; for (let s = S + .5; s < S + 2.5; s += .04) d += soil.h[soil.index(s, l)] - before[soil.index(s, l)]; return d / 50; };
+      const rut = change(4), side = change(4.16), worn = soil.h[soil.index(S + 1.5, 4)];
+      // drive on until the tile has left memory, and come back
+      soil.need(tile + RING);
+      expect(soil.has(tile)).toBe(false);
+      soil.need(tile);
+      expect(soil.h[soil.index(S + 1.5, 4)]).toBeCloseTo(worn, 3);
+      return { rut, side, soil };
     };
     const a = run(), b = run();
     expect(a.rut).toBeLessThan(-.015);

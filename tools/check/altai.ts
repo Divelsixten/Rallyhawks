@@ -1,5 +1,5 @@
 // Repeatable Rapier runs. No renderer, browser, network or dependency on a local save.
-// node --import tsx tools/check/altai.ts [laps|soil]   one half of the check, both by default
+// node --import tsx tools/check/altai.ts [steady|fast|crests|soil]   one part of the check, all by default
 import { readFileSync } from 'node:fs';
 import { CircuitClock, outsideTerrain } from '../../src/game/circuit';
 import { Road } from '../../src/sim/road';
@@ -8,7 +8,7 @@ import { createWorld, initPhysics, PHYSICS_DT } from '../../src/sim/physics';
 import { Simulation } from '../../src/sim/simulation';
 import { loadCarTuning } from '../../src/sim/tuning';
 import { noInput, Vehicle } from '../../src/sim/vehicle';
-import { CELL } from '../../src/world/soil';
+import { ROWS } from '../../src/world/soilTrack';
 import { buildPlayground } from '../../src/world/playground';
 
 const json = (name: string) => JSON.parse(readFileSync('public/data/' + name + '.json', 'utf8'));
@@ -94,12 +94,13 @@ function crest(s0: number, target: number) {
   return { crest_m: Math.round(s0), target_kmh: target, mean_kmh: rounded(sum / count), max_offset_m: rounded(lateral), air_s: rounded(peak) };
 }
 
-const only = process.argv[2];
-if (only !== 'soil') {
+const only = process.argv[2], part = (name: string) => !only || only === name;
+if (part('crests')) {
 console.log('Lap length (m)', rounded(L));
 console.table(pg.course.crests.flatMap(f => [90, 110, 130].map(speed => crest(f, speed))));
+}
 
-for (const [style, grip] of [['steady', 5], ['fast', 8]] as const) {
+for (const [style, grip] of [['steady', 5], ['fast', 8]] as const) if (part(style)) {
   const pace = paceNotes(grip);
   const { v, sim } = start(0);
   const clock = new CircuitClock(road);
@@ -121,12 +122,11 @@ for (const [style, grip] of [['steady', 5], ['fast', 8]] as const) {
   if (laps.length !== 2) throw new Error('Two laps expected');
 }
 
-}
-
 // The living soil remembers every pass. After a long race it must still carry a car at speed:
-// 24 passes through the tight bend, then the whole forest in both styles.
-if (only !== 'laps') for (const [[from, to], passes] of [[[1935, 2045], 24], [pg.soil.range, 4]] as const) {
-  const first = pg.soil.h.slice(), rows = [];
+// 24 passes through the tight bend, then the whole forest and a stretch of gravel in both styles.
+if (part('soil')) for (const [[from, to], passes] of [[[1935, 2045], 24], [json('altai-course').forest, 4], [[200, 700], 6]] as const) {
+  const { soil } = pg, tile = Math.floor((from + to) / 2 / soil.track.step / ROWS), at = () => { soil.need(tile); return soil.h.slice(tile % soil.track.ring * ROWS * 400, (tile % soil.track.ring + 1) * ROWS * 400); };
+  const first = at(), rows = [];
   for (let pass = 1; pass <= passes; pass++) {
     const { v, sim } = start(from - 25), pace = paceNotes(pass % 2 ? 8 : 5);
     v.launch(14);
@@ -150,12 +150,12 @@ if (only !== 'laps') for (const [[from, to], passes] of [[[1935, 2045], 24], [pg
   }
   console.table(rows);
   let deepest = 0, moved = 0;
-  pg.soil.h.forEach((h, k) => { deepest = Math.min(deepest, h); if (Math.abs(h - first[k]) > .01) moved++; });
-  console.log({ deepest_m: rounded(deepest), reshaped_m2: Math.round(moved * CELL * CELL) });
+  at().forEach((h, k) => { deepest = Math.min(deepest, h); if (Math.abs(h - first[k]) > .01) moved++; });
+  console.log({ deepest_m: rounded(deepest), reshaped_m2: Math.round(moved * .0016) });
 }
 
 // The forks are rough and narrow, but must stay drivable from end to end.
-if (only !== 'soil') for (const [i, f] of pg.course.forks.entries()) {
+if (part('crests')) for (const [i, f] of pg.course.forks.entries()) {
   const path = new Road({ p: f.flatMap(q => [q.x, pg.heightAt(q.x, q.z), q.z]), half_width: f.map(q => q.half), s: f.map(q => q.s), surface: f.map(() => 0), surfaces: ['gravel'] });
   const { v, sim } = start(1);
   const p = path.pose(2, 1, 0, .3);

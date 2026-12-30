@@ -1,4 +1,4 @@
-// What lies and grows on the soil: stones in three sizes, low plants, cones, twigs and roots.
+// What lies and grows on the soil: stones in four sizes, low plants, cones, twigs and roots. soilMaker.ts strews them.
 // Everything stands on the living height map in the vertex shader, so it sinks and lifts with the ground.
 import * as THREE from 'three/webgpu';
 import {
@@ -8,8 +8,10 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fogU } from '../look/fog';
 import { breeze } from './meadow';
-import { mulberry32, noise, sat } from './relief';
-import { HALF, type Soil } from './soil';
+import { mulberry32, noise, sat } from './numbers';
+import type { Soil } from './soil';
+import { LOT, type Tile } from './soilMaker';
+import { HALF, ROWS } from './soilTrack';
 import { soilAt } from './soilLook';
 
 type N = THREE.Node<'float'>;
@@ -110,7 +112,7 @@ const rgb = (r: number, g: number, b: number) => new THREE.Color().setRGB(r, g, 
 const OVAL = [0, 1, .85, 0], BLADE = [1, .75, 0], ROUND = [.15, 1, .5];
 const at = (r: Rng, spread: number, y = 0) => { const a = r() * 6.283, d = Math.sqrt(r()) * spread; return new THREE.Vector3(Math.cos(a) * d, y, Math.sin(a) * d); };
 
-/** Low plants of a Siberian forest edge. Each returns one plant or a hand-sized clump. */
+/** Low plants of a Siberian forest edge, then of the dry steppe. Each returns one plant or a hand-sized clump. */
 const PLANTS: Record<string, (r: Rng) => THREE.BufferGeometry> = {
   grass(r) {
     const g = new Shape();
@@ -159,6 +161,19 @@ const PLANTS: Record<string, (r: Rng) => THREE.BufferGeometry> = {
       const top = g.leaf(at(r, .03), r() * 6.283, 1.35, .3, .1 + r() * .03, .002, [1, 1], dark, light, 0);
       if (i) for (let k = 0; k < 5; k++) g.leaf(top, k * 1.2566, .3, .3, .013, .0065, ROUND, rgb(.62, .56, .4), rgb(.8, .77, .68));
       else g.dome(top.add(new THREE.Vector3(0, -.014, 0)), .008, .013, rgb(.3, .022, .02), rgb(.46, .05, .035), r);
+    }
+    return g.build();
+  },
+  straw(r) {
+    const g = new Shape();
+    for (let i = 0; i < 12; i++) g.leaf(at(r, .045), r() * 6.283, 1.4 - r() * .6, .35 + r() * .9, .06 + r() ** 2 * .17, .0035 + r() * .0025, BLADE, rgb(.14, .105, .05), i % 4 ? rgb(.42, .32, .15) : rgb(.23, .235, .1), 0);
+    return g.build();
+  },
+  sage(r) {
+    const g = new Shape(), dark = rgb(.085, .09, .06), light = rgb(.25, .265, .18);
+    for (let i = 0; i < 9; i++) {
+      const yaw = r() * 6.283, top = g.leaf(at(r, .04), yaw, 1.2 - r() * .4, .3, .07 + r() * .08, .0035, [1, 1], rgb(.12, .09, .055), dark, 0);
+      for (let k = 0; k < 4; k++) g.leaf(top, yaw + k * 1.57 + r(), .5 + r() * .5, .3, .025 + r() * .02, .0055, OVAL, dark, light);
     }
     return g.build();
   },
@@ -227,10 +242,10 @@ function stoneMaterial(soil: Soil): THREE.MeshStandardNodeMaterial {
   tint = mix(tint, vec3(.5, .44, .36), vein.mul(.55)) as unknown as V3;
   tint = mix(tint, vec3(.34, .335, .235), smoothstep(.2, .34, wave(4.3, 11)).mul(smoothstep(-.1, .5, up)).mul(grown).mul(.7)) as unknown as V3;
   const shady = smoothstep(.1, -.75, dot(n, fogU.toSun)).mul(.6).add(smoothstep(.35, .95, up).mul(.55));
-  tint = mix(tint, mix(vec3(.03, .043, .012), vec3(.12, .145, .036), speck.mul(2).add(.5)), saturate(shady.add(wave(3.1, 4).mul(1.5)).sub(.28).mul(1.6)).mul(grown).mul(.85)) as unknown as V3;
+  tint = mix(tint, mix(vec3(.03, .043, .012), vec3(.12, .145, .036), speck.mul(2).add(.5)), saturate(shady.add(wave(3.1, 4).mul(1.5)).sub(.28).mul(1.6)).mul(grown).mul(.85).mul(varying(tone.z))) as unknown as V3;
   const high = above.div(size) as unknown as N;
   const earth = float(1).sub(smoothstep(-.05, .3, high.add(speck.mul(.3))));
-  mat.colorNode = mix(tint, vec3(.105, .062, .036), earth.mul(.6)).mul(smoothstep(-.25, .4, high).mul(.4).add(.6));
+  mat.colorNode = mix(tint, mix(vec3(.29, .235, .165), vec3(.105, .062, .036), varying(tone.z)), earth.mul(.6)).mul(smoothstep(-.25, .4, high).mul(.4).add(.6));
   return mat;
 }
 
@@ -255,22 +270,21 @@ function plantMaterial(soil: Soil): THREE.MeshLambertNodeMaterial {
 
 // ---------------------------------------------------------------- placing
 
-interface Lot { s: number; l: number; scale: number; lift: number; yaw: number; tilt: number; tone: number; need: number }
-
 class Batch {
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry>;
-  constructor(geometry: THREE.BufferGeometry, material: THREE.Material, readonly lots: Lot[], private readonly soil: Soil, private readonly base: (x: number, z: number) => number, r: Rng) {
-    const geo = new THREE.InstancedBufferGeometry();
+  /** `lots`: see LOT in soilMaker.ts. */
+  constructor(geometry: THREE.BufferGeometry, material: THREE.Material, readonly lots: Float32Array, private readonly soil: Soil, private readonly base: (x: number, z: number) => number) {
+    const geo = new THREE.InstancedBufferGeometry(), n = lots.length / LOT;
     if (geometry.index) geo.setIndex(geometry.index);
     for (const [k, a] of Object.entries(geometry.attributes)) geo.setAttribute(k, a);
-    for (const name of ['aRoot', 'aLie', 'aTone']) geo.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(4 * lots.length), 4));
-    geo.instanceCount = lots.length;
+    for (const name of ['aRoot', 'aLie', 'aTone']) geo.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(4 * n), 4));
+    geo.instanceCount = n;
     const box = new THREE.Box3(), p = new THREE.Vector3();
-    lots.forEach((q, i) => {
-      geo.getAttribute('aTone').setXYZW(i, q.tone, q.tilt, q.need, r());
-      const [x, y, z] = this.write(geo, i);
-      box.expandByPoint(p.set(x, y, z));
-    });
+    for (let i = 0; i < n; i++) {
+      const o = i * LOT;
+      geo.getAttribute('aTone').setXYZW(i, lots[o + 6], lots[o + 5], lots[o + 7], (lots[o + 4] * 997 + lots[o + 6] * 131) % 1);
+      box.expandByPoint(p.set(...this.write(geo, i)));
+    }
     geo.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
     geo.boundingSphere.radius += 2.5;
     this.mesh = new THREE.Mesh(geo, material);
@@ -278,9 +292,9 @@ class Batch {
   }
 
   private write(geo: THREE.BufferGeometry, i: number): [number, number, number] {
-    const q = this.lots[i], [x, z] = this.soil.world(q.s, q.l), y = this.base(x, z);
-    geo.getAttribute('aRoot').setXYZW(i, x, y, z, q.scale);
-    geo.getAttribute('aLie').setXYZW(i, ...this.soil.texel(q.s, q.l), q.lift, q.yaw);
+    const { track } = this.soil, [s, l, scale, lift, yaw] = this.lots.subarray(i * LOT), [x, z] = track.world(s, l), y = this.base(x, z);
+    geo.getAttribute('aRoot').setXYZW(i, x, y, z, scale);
+    geo.getAttribute('aLie').setXYZW(i, (l + HALF) / (2 * HALF), s / track.step / (track.ring * ROWS), lift, yaw);
     return [x, y, z];
   }
 
@@ -289,106 +303,107 @@ class Batch {
     this.write(this.mesh.geometry, i);
     for (const name of ['aRoot', 'aLie']) this.mesh.geometry.getAttribute(name).needsUpdate = true;
   }
+
+  dispose(): void {
+    // the shape's own attributes are shared with other batches
+    const geo = this.mesh.geometry;
+    for (const name of Object.keys(geo.attributes)) if (!['aRoot', 'aLie', 'aTone'].includes(name)) geo.deleteAttribute(name);
+    geo.setIndex(null);
+    geo.dispose();
+    this.mesh.removeFromParent();
+  }
 }
 
-const SECTION = 110 / 14; // m of road per batch
 /** Distance (m) up to which each kind of thing is drawn. */
-const SEEN = { grit: 15, cobble: 45, rock: 130, plant: 17, litter: 14 };
+const SEEN = { chips: 10.5, grit: 15, cobble: 45, rock: 130, plant: 17, litter: 14 };
+interface Shown { batch: Batch; until: number }
 
-/** Stones and litter lie on all of the soil; `roadside` is the part whose verge is planted and lined with rocks. */
-export class ForestFloor {
+/** Dresses the tiles near the camera with what the soil's maker strewed over them. */
+export class RoadFloor {
   readonly group = new THREE.Group();
-  private readonly shown: { mesh: THREE.Mesh; until: number }[] = [];
+  private readonly lots = new Map<number, Tile['lots']>();
+  private readonly dressed = new Map<number, Shown[]>();
+  /** Tiles whose rocks have bodies. They stay for good. */
+  private readonly solid = new Set<number>();
   /** Loose stones by half metre of road, for the wheels to kick. */
   private readonly loose = new Map<number, { batch: Batch; i: number }[]>();
+  private readonly shapes: Record<string, THREE.BufferGeometry[]>;
+  private readonly rocky: THREE.Material;
+  private readonly green: THREE.Material;
   private kicks = 1;
 
-  constructor(private readonly soil: Soil, base: (x: number, z: number) => number, rapier: typeof RAPIER, world: RAPIER.World, roadside: [number, number]) {
-    this.group.name = 'forest-floor';
-    const r = mulberry32(90210), rocky = stoneMaterial(soil), green = plantMaterial(soil);
-    const chips = [0, 1, 2].map(() => stone(r, 0, 4, .66)), grit = [0, 1, 2].map(() => stone(r, 1, 7, .62)), cobble = [0, 1, 2, 3].map(() => stone(r, 2, 9, .66)), rock = [0, 1, 2, 3].map(() => stone(r, 4, 13, .74));
-    const plants = Object.entries(PLANTS).map(([name, make]) => ({ name, shapes: [make(r), make(r)] }));
-    const litter = [mergeGeometries([stick(r, .34, .0055, .06, 5, 4), stick(r, .16, .0035, .04, 4, 3).translate(.07, 0, .05)]), stick(r, .22, .004, .05, 4, 4), cone(r)];
-    const long = stick(r, 2.5, .034, .22, 26, 7);
-    const lot = (s: number, l: number, scale: number, lift: number, need = 0): Lot => ({ s, l, scale, lift, yaw: r() * 6.283, tilt: (r() - .5) * .5, tone: r(), need });
-    const fits = (s: number, l: number) => soil.weight(s, l) > .5;
-    const add = (shapes: THREE.BufferGeometry[], material: THREE.Material, lots: Lot[], until: number, shadow: boolean) => shapes.map((shape, k) => {
-      const mine = lots.filter((_, i) => i % shapes.length === k);
-      if (!mine.length) return null;
-      const batch = new Batch(shape, material, mine, soil, base, r);
-      batch.mesh.castShadow = shadow;
-      this.group.add(batch.mesh);
-      this.shown.push({ mesh: batch.mesh, until });
-      return batch;
+  constructor(private readonly soil: Soil, private readonly base: (x: number, z: number) => number, rapier: typeof RAPIER, world: RAPIER.World) {
+    this.group.name = 'road-floor';
+    const r = mulberry32(90210);
+    this.rocky = stoneMaterial(soil);
+    this.green = plantMaterial(soil);
+    this.shapes = {
+      chips: [0, 1, 2].map(() => stone(r, 0, 4, .66)), grit: [0, 1, 2].map(() => stone(r, 1, 7, .62)), cobble: [0, 1, 2, 3].map(() => stone(r, 2, 9, .66)), rock: [0, 1, 2, 3].map(() => stone(r, 4, 13, .74)),
+      ...Object.fromEntries(Object.entries(PLANTS).map(([name, make]) => [name, [make(r), make(r)]])),
+      litter: [mergeGeometries([stick(r, .34, .0055, .06, 5, 4), stick(r, .16, .0035, .04, 4, 3).translate(.07, 0, .05)]), stick(r, .22, .004, .05, 4, 4), cone(r)],
+      root: [stick(r, 2.5, .034, .22, 26, 7)],
+    };
+    soil.onTile.push(({ tile, lots }, replaced) => {
+      this.strip(replaced);
+      this.lots.delete(replaced);
+      this.lots.set(tile, lots);
+      if (this.solid.has(tile)) return;
+      this.solid.add(tile);
+      const rock = lots.rock ?? [];
+      for (let o = 0; o < rock.length; o += LOT) if (rock[o + 2] > .2) {
+        const [x, z] = soil.track.world(rock[o], rock[o + 1]), size = rock[o + 2];
+        world.createCollider(rapier.ColliderDesc.ball(size * .72).setTranslation(x, base(x, z) + size * .05, z));
+      }
     });
+    soil.onWork = (s, l, ds, dl, slip) => this.kick(s, l, ds, dl, slip);
+  }
 
-    for (let section = 0; section < Math.ceil(soil.length / SECTION); section++) {
-      const from = section * SECTION, dressed = from > roadside[0] - SECTION / 2 && from < roadside[1] - SECTION / 2, pick = <T>(list: T[], n: number) => Array.from({ length: n }, (_, i) => list[(section + i) % list.length]);
-      const spot = (): [number, number] => [from + r() * SECTION, (r() * 2 - 1) * (HALF - .7)];
-      const sown = (tries: number, chance: (s: number, l: number, k: number) => number, make: (s: number, l: number) => Lot) => {
-        const list: Lot[] = [];
-        for (let i = 0; i < tries; i++) {
-          const [s, l] = spot(), keep = r();
-          if (fits(s, l) && keep < chance(s, l, soil.index(s, l))) list.push(make(s, l));
-        }
-        return list;
-      };
-      const drift = (s: number, l: number, size: number, seed: number) => sat(noise(s / size + seed, l / size + seed * 1.7) * 2.6 - .85);
-
-      // big ones beside the road, with a body to hit; some of them shoulder the edge
-      const rocks = sown(dressed ? 11 : 0, (s, l) => soil.edge(s, l) > .75 ? .1 + drift(s, l, 4, 3) * .6 : 0, (s, l) => lot(s, l, .14 + r() ** 2 * .4, 0));
-      for (const q of rocks) {
-        q.lift = q.scale * .12;
-        soil.harden(q.s, q.l, q.scale * .95, q.scale * .1);
-        const [x, z] = soil.world(q.s, q.l);
-        if (q.scale > .2) world.createCollider(rapier.ColliderDesc.ball(q.scale * .72).setTranslation(x, base(x, z) + q.scale * .05, z));
-      }
-      add(pick(rock, 2), rocky, rocks, SEEN.rock, true);
-
-      // half-buried cobbles: the soil lies against them and the wheels climb them
-      const cobbles = sown(107, (s, l, k) => (.12 + drift(s, l, 1.6, 9) * .7) * (soil.edge(s, l) < 0 ? .55 : 1) * (1 - soil.pack[k] * .5), (s, l) => lot(s, l, .036 + r() ** 2 * .075, 0));
-      for (const q of cobbles) {
-        q.lift = Math.max(soil.h[soil.index(q.s, q.l)], -.06) + q.scale * .1;
-        soil.harden(q.s, q.l, q.scale * .9, q.lift);
-        q.lift = q.scale * .02;
-      }
-      add(pick(cobble, 2), rocky, cobbles, SEEN.cobble, false);
-
-      // loose stones, swept out of the tracks and gathered along their ridges
-      const small = sown(3714, (s, l, k) => (.14 + .86 * drift(s, l, .9, 21)) * sat(1.35 - soil.pack[k] * 1.1) * (.35 + sat(soil.h[k] * 12 + .5)) * (1 - soil.cover[k] * .7), (s, l) => lot(s, l, .011 + r() ** 2.6 * .032, .001 + r() * .004));
-      const fine = small.filter((q) => q.scale < .02), coarse = small.filter((q) => q.scale >= .02);
-      for (const batch of [...add(pick(chips, 1), rocky, fine, SEEN.grit * .7, false), ...add(pick(grit, 2), rocky, coarse, SEEN.grit, false)]) batch?.lots.forEach((q, i) => {
-        const key = Math.floor(q.s * 2), list = this.loose.get(key);
-        if (list) list.push({ batch, i });
-        else this.loose.set(key, [{ batch, i }]);
-      });
-
-      const edge = (s: number, l: number) => soil.edge(s, l);
-      const grows: Record<string, [tries: number, size: number, chance: (s: number, l: number) => number]> = {
-        grass: [1643, 1.25, (s, l) => .25 + drift(s, l, 1.3, 31) * .75],
-        clover: [330, 1.35, (s, l) => drift(s, l, 1.5, 41) * (edge(s, l) < 1.8 ? 1 : .4)],
-        plantain: [90, 1.3, (s, l) => edge(s, l) < 1.3 ? .15 + drift(s, l, 1.8, 51) : .05],
-        fern: [164, 1.25, (s, l) => edge(s, l) > 1 ? drift(s, l, 3.4, 61) : 0],
-        strawberry: [343, 1.35, (s, l) => edge(s, l) > .2 ? drift(s, l, 1.7, 71) * .9 : 0],
-      };
-      if (dressed) for (const { name, shapes } of plants) {
-        const [tries, size, chance] = grows[name];
-        const lots = sown(tries, (s, l, k) => soil.cover[k] > .5 && soil.fresh[k] < .3 ? chance(s, l) * soil.cover[k] : 0, (s, l) => ({ ...lot(s, l, size * (.7 + r() * .65), -.006, 1), tilt: (r() - .5) * .25, tone: .78 + r() * .45 }));
-        add([shapes[section % 2]], green, lots, SEEN.plant, false);
-      }
-      const bits = sown(186, (_s, _l, k) => .75 - soil.pack[k] * .8, (s, l) => ({ ...lot(s, l, .9 + r() * .8, 0), tilt: 0, tone: .75 + r() * .6 }));
-      add(litter, green, bits, SEEN.litter, false);
-
-      // here and there a root creeps across the road; the wheels feel it
-      if (r() < .3 && from > 8 && from < soil.length - 16) {
-        const s0 = from + r() * SECTION, l0 = (r() < .5 ? -1 : 1) * (soil.frame(s0).half - 1.1 + r() * .5), yaw = 1.2 + r() * .55;
-        const f = soil.frame(s0), ds = Math.cos(yaw), dl = Math.sin(yaw);
-        for (let t = -1.15; t <= 1.15; t += .05) soil.harden(s0 + ds * t, l0 + dl * t, .085, .008 * (1.4 - Math.abs(t)));
-        add([long], green, [{ s: s0, l: l0, scale: 1, lift: .012, yaw: -Math.atan2(f.tz * ds + f.tx * dl, f.tx * ds - f.tz * dl), tilt: 0, tone: 1.15, need: 0 }], SEEN.cobble, true);
+  private dress(tile: number): void {
+    const shown: Shown[] = [], lots = { ...this.lots.get(tile)! };
+    // the finest stones are simpler and vanish earlier
+    const small = lots.small ?? new Float32Array(), pick = (test: (size: number) => boolean) => {
+      const out: number[] = [];
+      for (let o = 0; o < small.length; o += LOT) if (test(small[o + 2])) out.push(...small.subarray(o, o + LOT));
+      return Float32Array.from(out);
+    };
+    delete lots.small;
+    lots.chips = pick((v) => v < .02);
+    lots.grit = pick((v) => v >= .02);
+    const several: Record<string, number> = { rock: 2, cobble: 2, grit: 2, litter: 3 };
+    for (const [name, list] of Object.entries(lots)) {
+      const shapes = this.shapes[name], kinds = several[name] ?? 1, stony = name in { rock: 1, cobble: 1, grit: 1, chips: 1 };
+      for (let k = 0; k < kinds; k++) {
+        const mine: number[] = [];
+        for (let i = k; i * LOT < list.length; i += kinds) mine.push(...list.subarray(i * LOT, (i + 1) * LOT));
+        if (!mine.length) continue;
+        const batch = new Batch(shapes[(tile + k) % shapes.length], stony ? this.rocky : this.green, Float32Array.from(mine), this.soil, this.base);
+        batch.mesh.castShadow = name === 'rock' || name === 'root';
+        this.group.add(batch.mesh);
+        shown.push({ batch, until: SEEN[name as keyof typeof SEEN] ?? (name === 'root' ? SEEN.cobble : SEEN.plant) });
+        if (name === 'chips' || name === 'grit') for (let i = 0; i * LOT < mine.length; i++) this.lay(mine[i * LOT], { batch, i });
       }
     }
+    this.dressed.set(tile, shown);
+  }
 
-    soil.onWork = (s, l, ds, dl, slip) => this.kick(s, l, ds, dl, slip);
+  private strip(tile: number): void {
+    const shown = this.dressed.get(tile);
+    if (!shown) return;
+    const gone = new Set(shown.map((q) => q.batch));
+    for (const { batch } of shown) batch.dispose();
+    const { step } = this.soil.track;
+    for (let key = Math.floor(tile * ROWS * step * 2) - 4; key <= (tile + 1) * ROWS * step * 2 + 4; key++) {
+      const left = this.loose.get(key)?.filter((q) => !gone.has(q.batch));
+      if (left?.length) this.loose.set(key, left);
+      else this.loose.delete(key);
+    }
+    this.dressed.delete(tile);
+  }
+
+  private lay(s: number, stone: { batch: Batch; i: number }): void {
+    const key = Math.floor(s * 2), list = this.loose.get(key);
+    if (list) list.push(stone);
+    else this.loose.set(key, [stone]);
   }
 
   /** A wheel passes: loose stones hop aside, further when it slides. */
@@ -398,26 +413,33 @@ export class ForestFloor {
       const list = this.loose.get(key);
       if (!list) continue;
       for (let n = list.length - 1; n >= 0; n--) {
-        const { batch, i } = list[n], q = batch.lots[i], a = q.s - s, b = q.l - l;
+        const { batch, i } = list[n], q = batch.lots.subarray(i * LOT, (i + 1) * LOT), a = q[0] - s, b = q[1] - l;
         if (a * a + b * b > .018) continue;
         const h = Math.imul(this.kicks++, 0x9e3779b1) >>> 0, u = (h & 1023) / 1023, v = (h >>> 10 & 1023) / 1023;
         const side = b * ds - a * dl >= 0 ? 1 : -1, far = .1 + u * .12 + Math.min(slip, 9) * .11 * v, back = Math.min(slip, 9) * .13 * u;
-        q.s = Math.min(this.soil.length - .6, Math.max(.6, q.s - side * dl / run * far - ds / run * back));
-        q.l = Math.min(HALF - .8, Math.max(.8 - HALF, q.l + side * ds / run * far - dl / run * back));
-        q.yaw += u * 5;
+        q[0] = Math.min(this.soil.track.length - .6, Math.max(.6, q[0] - side * dl / run * far - ds / run * back));
+        q[1] = Math.min(HALF - .8, Math.max(.8 - HALF, q[1] + side * ds / run * far - dl / run * back));
+        q[4] += u * 5;
         batch.move(i);
         list.splice(n, 1);
-        const to = Math.floor(q.s * 2), next = this.loose.get(to);
-        if (next) next.push({ batch, i });
-        else this.loose.set(to, [{ batch, i }]);
+        this.lay(q[0], { batch, i });
       }
     }
   }
 
   update(eye: THREE.Vector3, reach: number): void {
-    for (const { mesh, until } of this.shown) {
-      const b = mesh.geometry.boundingSphere!;
-      mesh.visible = b.center.distanceTo(eye) - b.radius < until * reach;
+    const { track } = this.soil;
+    let spare = 1;
+    for (const tile of this.lots.keys()) {
+      const [x, z] = track.world((tile + .5) * ROWS * track.step, 0), d = Math.hypot(x - eye.x, z - eye.z) - 9, shown = this.dressed.get(tile);
+      if (!shown && (d < SEEN.plant || (spare && d < SEEN.rock * reach))) {
+        this.dress(tile);
+        spare--;
+      }
+      for (const { batch, until } of shown ?? []) {
+        const b = batch.mesh.geometry.boundingSphere!;
+        batch.mesh.visible = b.center.distanceTo(eye) - b.radius < until * reach;
+      }
     }
   }
 }

@@ -16,18 +16,17 @@ The car is a textured Sketchfab model (`CREDITS.md`: non-commercial use only). `
 
 ### Living soil
 
-Between the two distances in `soil` (the whole forest) the road is a height map that wheels change (`src/world/soil.ts`). It has 4 cm cells in road coordinates, 880 m long and 16 m wide. Each cell holds its height, how freshly it was torn up, how hard it is packed and how much still grows on it.
+Every road is a height map that wheels change (`src/world/soil.ts`). It has 4 cm cells in road coordinates and is 16 m wide. Each cell holds its height, how freshly it was torn up, how hard it is packed and how much still grows on it. Between the two distances in `forest` the road is damp forest floor, elsewhere dry gravel; they blend into each other (`earth`, 1 and 0).
 
-- `contact` gives the wheels their ground, grip and drag. `work` presses, digs and throws earth after each physics step. Loose earth slides off steep edges. `EARTH` holds every value that sets the feel.
-- `wearIn` drives 31 cars over the road at load. `pass` sums up each wheel's stamps per row of cells, which is much faster than single stamps. The result depends only on the wheels' paths, so equal paths give equal ground on every client.
-- `soilLook.ts` colours and lights the map. `soilGround.ts` draws it in chunks. `forestFloor.ts` adds stones, low plants, litter and roots; they all read the same map, so they sink, lie down and disappear with it.
-- The GPU holds the map as columns side by side (`texel`), because textures may not be longer than 8192 cells. Only changed cells are sent, in blocks of up to 128 × 128.
-- The far level of the ground always exists. Finer levels are built as the camera comes near and dropped behind it.
-- The body of the car has its own ground 0.2 m below the road there; the terrain mesh lies 0.45 m lower and is cut away under the map (`inside`).
+- `soilTrack.ts` cuts the road into tiles of 5 m. A ring of 64 tiles (320 m) around the car is in memory. What wheels changed is kept when a tile leaves and laid over it again when it returns, so tracks of the last lap stay.
+- `soilMaker.ts` makes a tile: it lays the road, drives 31 cars over it (`pass` sums up each wheel's stamps per row of cells), weathers it and strews stones and plants. A tile depends only on the road, so equal paths give equal ground on every client. `EARTH` holds every value that sets the feel.
+- `soilWorker.ts` makes tiles beside the game. Where a wheel needs one at once, `need` makes it on the spot.
+- `contact` gives the wheels their ground, grip and drag. `work` presses, digs and throws earth after each physics step. Loose earth slides off steep edges.
+- `soilLook.ts` colours and lights the map. `soilGround.ts` draws it in tiles, finer near the camera; beyond the ring a plain ribbon shows the same colours. `roadFloor.ts` dresses the tiles near the camera with stones, low plants, litter and roots; they all read the same map, so they sink, lie down and disappear with it.
+- Only changed cells are sent to the GPU, tile by tile.
+- The body of the car has its own ground 0.2 m below the road; the terrain mesh lies 0.45 m lower and is cut away under the map (`inside`).
 
-A fork inside the forest gets a map of its own. It ends where the map of the road begins, and `Soils` hands both to the wheels as one ground.
-
-Between the two distances in `roadside` the verge is planted and lined with rocks.
+A fork gets a map of its own. It ends where the map of the road begins, and `Soils` hands all of them to the wheels as one ground.
 
 The outer hills follow a coarser survey of the region. The ranges on the skyline are procedural. These distant meshes are scenery only. Yellow posts mark the crests. Direction boards sit outside bends.
 
