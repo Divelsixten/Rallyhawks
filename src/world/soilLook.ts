@@ -21,7 +21,9 @@ export const soilAt = (soil: Soil, at: V2): V4 => texture(soil.texture, at).leve
  * Loose earth seen from above, 2.5 m to a side, tileable: r height of crumbs and clods, g grit (0 = none, else
  * its tone), b fine grain, a needles and bits of bark. Painted once from a few thousand small shapes.
  */
+let crumbMap: THREE.DataTexture | undefined;
 function buildCrumbMap(): THREE.DataTexture {
+  if (crumbMap) return crumbMap;
   const size = 1024, bytes = new Uint8Array(size * size * 4), r = mulberry32(60617);
   const height = new Float32Array(size * size), wrap = (v: number) => v & (size - 1);
   for (let k = 0; k < size * size; k++) {
@@ -58,7 +60,7 @@ function buildCrumbMap(): THREE.DataTexture {
   map.anisotropy = 8;
   map.generateMipmaps = true;
   map.needsUpdate = true;
-  return map;
+  return crumbMap = map;
 }
 
 export function soilMaterial(soil: Soil, detail: THREE.DataTexture, plain: V3): THREE.MeshStandardNodeMaterial {
@@ -145,7 +147,9 @@ export function soilMaterial(soil: Soil, detail: THREE.DataTexture, plain: V3): 
   // into the plain ground at the rim
   const side = spot.y.abs(), end = spot.z;
   const ragged = macro.g.sub(.5).mul(2.4);
-  const own = float(1).sub(smoothstep(6, 7.7, side.add(ragged.mul(.5)))).mul(smoothstep(1, 7.5, end.add(ragged)));
+  const inner = float(1).sub(smoothstep(6, 7.7, side.add(ragged.mul(.5))));
+  const own = soil.isFork ? inner : inner.mul(smoothstep(1, 7.5, end.add(ragged)));
+  if (soil.isFork) mat.maskNode = end.greaterThan(-.4); // the road's own map lies there
   mat.colorNode = mix(plain, tone, own).mul(float(1).sub(carShade(p)));
   mat.roughnessNode = mix(float(1), float(.66), damp.mul(own));
   return mat;

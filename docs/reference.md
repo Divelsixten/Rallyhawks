@@ -1,6 +1,8 @@
 # Rallyhawks • Altai circuit
 
-The lap measures 4,849 m in plan and lies on the shore of the Bukhtarma reservoir in East Kazakhstan (49.305° N, 84.111° E). The road is 6 to 14 m wide. `public/data/altai-course.json` holds the centreline, the widths, the six crests, the village street and two rough forks, all in world metres. `src/world/course.ts` turns it into the road.
+The lap measures 5,573 m in plan and lies on the shore of the Bukhtarma reservoir in East Kazakhstan (49.305° N, 84.111° E). The road is 6 to 14 m wide. `public/data/altai-course.json` holds the centreline, the widths, the crests, the village street and two rough forks, all in world metres. `src/world/course.ts` turns it into the road. After the village the road climbs the 50 m ridge in the middle of the map and drops towards the lake in hairpins.
+
+Lines lead through the open steppe: earth banks beside the road (`bank` in `playground.ts`), a power line (`wires`, `src/world/wayside.ts`), rows of birches (`birches`, planted by `forest.ts`) and whitewashed posts wherever the ground falls away (`courseMarks.ts`).
 
 ## Terrain
 
@@ -22,6 +24,8 @@ Between the two distances in `soil` (the whole forest) the road is a height map 
 - The GPU holds the map as columns side by side (`texel`), because textures may not be longer than 8192 cells. Only changed cells are sent, in blocks of up to 128 × 128.
 - The far level of the ground always exists. Finer levels are built as the camera comes near and dropped behind it.
 - The body of the car has its own ground 0.2 m below the road there; the terrain mesh lies 0.45 m lower and is cut away under the map (`inside`).
+
+A fork inside the forest gets a map of its own. It ends where the map of the road begins, and `Soils` hands both to the wheels as one ground.
 
 Between the two distances in `roadside` the verge is planted and lined with rocks.
 

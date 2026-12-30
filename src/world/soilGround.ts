@@ -89,7 +89,9 @@ function ribbon(soil: Soil, base: (x: number, z: number) => number, first: numbe
       const dx = slopes[2 * a] * (1 - t) + slopes[2 * a + 2] * t, dz = slopes[2 * a + 1] * (1 - t) + slopes[2 * a + 3] * t, m = Math.hypot(dx, 1, dz);
       up.set([-dx / m, 1 / m, -dz / m], 3 * k);
       along.set([f.tx, 0, f.tz], 3 * k);
-      spot.set([i === 0 || i === nl ? rim : low, l, Math.min(s, soil.length - s)], 3 * k);
+      // where a fork goes on into its own map the soil keeps its look up to the rim
+      const side = Math.min(Math.abs(l), 5.5 + 2 * Math.max(0, soil.edge(s, l)));
+      spot.set([i === 0 || i === nl ? rim : low, side, soil.margin(s, l)], 3 * k);
     }
   };
   // the rim dives under the terrain

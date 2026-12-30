@@ -5,7 +5,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { Road } from '../sim/road';
 import type { Surface } from '../sim/tuning';
 import type { SurfaceQuery } from '../sim/vehicle';
-import { PathIndex, buildCourse, type Course, type CourseData, type Nearest } from './course';
+import { PathIndex, buildCourse, type Course, type CourseData, type Nearest, type Station } from './course';
 import { courseMarks } from './courseMarks';
 import { Deadwood } from './deadwood';
 import { forestAt, plantForest, type Tree } from './forest';
@@ -14,8 +14,9 @@ import { terrainMaterial, terrainTone } from './meadow';
 import { buildPanorama } from './panorama';
 import { buildVillage } from './placeholders';
 import { blend, buildDetailMap, ease, mulberry32, noise, sat } from './relief';
-import { BODY_SINK, HALF as SOIL_HALF, Soil } from './soil';
+import { BODY_SINK, HALF as SOIL_HALF, Soil, Soils } from './soil';
 import { SoilGround } from './soilGround';
+import { buildWayside } from './wayside';
 import { DEM_RES, HALF_WORLD, HEIGHT_RES, TerrainMesh, WATER_Y, WORLD_SIZE, gridNormals, gridToWorld, heightOn, heightfieldCollider } from './terrain';
 
 export { DEM_RES, HALF_WORLD, HEIGHT_RES, WATER_Y, WORLD_SIZE } from './terrain';
@@ -114,7 +115,14 @@ function dataTexture(data: Uint8Array, filter: THREE.MagnificationTextureFilter)
 }
 
 /** Carve the roads into the survey and bake the masks: r road, g signed road distance, b dryness, a poppies. */
-function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks: PathIndex, { soil, roadside }: CourseData): BakedField {
+function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks: PathIndex, soft: PathIndex[], { soil, roadside, village }: CourseData): BakedField {
+  // Graders and wheels have worn the open road into the steppe: earth banks of changing height line it.
+  const bank = (x: number, z: number, road: Nearest, fork: Nearest) => {
+    const d = road.dist - road.half, shut = (a: number, b: number) => 1 - sat((road.s - a) / 30) * sat((b - road.s) / 30);
+    if (d < .9 || d > 13) return 0;
+    const open = shut(soil[0] - 30, soil[1] + 30) * shut(village[0] - 30, village[1] + 30) * sat((fork.dist - fork.half - 1) / 5);
+    return open * ease(sat((d - .9) / 2.6)) * ease(sat((13 - d) / 8)) * (.2 + 1.15 * sat(noise(x / 34 + road.side * 7, z / 34) * 2 - .55));
+  };
   const n = HEIGHT_RES;
   const grid = new Float32Array(n * n), bed = new Float32Array(n * n), body = new Float32Array(n * n), edge = new Float32Array(n * n), inside = new Float32Array(n * n), shaded = new Float32Array(n * n);
   const mask = new Uint8Array(n * n * 4);
@@ -125,11 +133,12 @@ function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks
     // The survey is smooth below 20 m. Hummocks give the open steppe some life under the wheels.
     let h = raw(x, z);
     h += ((noise(x / 13, z / 13) - .5) * .45 + (noise(x / 37, z / 37) - .5) * 1.1) * sat(h / 3);
-    h = carve(carve(h, fork, 9), road, 16);
+    h = carve(carve(h, fork, 9), road, 16) + bank(x, z, road, fork);
     grid[k] = h;
-    const under = Soil.sink(road.s, road.dist, soil);
+    const off = Math.min(99, ...soft.map((q) => q.nearest(x, z).dist)), whole: [number, number] = [-Infinity, Infinity];
+    const under = Math.max(Soil.sink(road.s, road.dist, soil), Soil.sink(0, off, whole));
     bed[k] = h - under;
-    inside[k] = Soil.inside(road.s, road.dist, soil);
+    inside[k] = Math.max(Soil.inside(road.s, road.dist, soil), Soil.inside(0, off, whole));
     body[k] = under ? h - BODY_SINK : h;
     minY = Math.min(minY, h);
     maxY = Math.max(maxY, h);
@@ -139,7 +148,7 @@ function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks
     if (e > EDGE && road.dist < SOIL_HALF + 4 && e === profile(road)) {
       const near = ease(sat((road.s - roadside[0]) / 8)) * ease(sat((roadside[1] - road.s) / 8));
       e = EDGE + Math.max(0, e - EDGE - 1.7 * near);
-    }
+    } else if (e > EDGE && off < SOIL_HALF + 4) e = EDGE + Math.max(0, e - EDGE - 1.7);
     let r = ease(1 - sat((e - EDGE) / SHOULDER_WIDTH));
     let side = road.side;
     // The shore is bare gravel like the road, without its ruts.
@@ -173,7 +182,7 @@ function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks
 }
 
 /** Finish gate, corner chevrons, weathered outcrops, sagebrush and loose gravel on the verges. */
-function buildSteppeScenery(course: Course, baked: BakedField, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
+function buildSteppeScenery(course: Course, soil: [number, number], baked: BakedField, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
   const group = new THREE.Group();
   group.name = 'steppe-scenery';
   const rng = mulberry32(7875), ROCKS = 90, SAGE = 260;
@@ -185,7 +194,7 @@ function buildSteppeScenery(course: Course, baked: BakedField, rapier: typeof RA
   const inVillage = (x: number, z: number) => loop.some((s) =>
     s.s > course.village[0] - 20 && s.s < course.village[1] + 20 && Math.hypot(s.x - x, s.z - z) < 60);
   const barren = (x: number, z: number, gap: number) => clear(x, z) < gap || height(x, z) < WATER_Y + 1.2 || inVillage(x, z);
-  group.add(courseMarks(loop, height, course.crests, course.village));
+  group.add(courseMarks(loop, height, course.crests, course.village, soil));
 
   // The rocks have colliders, so they keep their own PRNG stream. Small scree
   // and leaf variations use an independent stream and never add colliders.
@@ -297,7 +306,9 @@ export interface Playground {
   maxY: number;
   road: Road;
   course: Course;
+  /** The living soil of the road, and all living soil together, forks included. */
   soil: Soil;
+  soils: Soils;
   trees: Tree[];
   deadwood: Deadwood;
   lapLengthM: number;
@@ -342,10 +353,13 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const valley = (x: number, z: number) => sampleDem(dem.valley, dem.meta.valley, x, z);
   const course = buildCourse(dem.course, valley);
   const main = new PathIndex([course.loop], true), forks = new PathIndex(course.forks, false);
-  const baked = bakeField(valley, main, forks, dem.course);
+  // forks through the forest have living soil as well
+  const [from, to] = dem.course.soil, softPaths: Station[][] = course.forks.filter((_, i) => dem.course.forks[i].from > from && dem.course.forks[i].to < to);
+  const baked = bakeField(valley, main, forks, softPaths.map((p) => new PathIndex([p], false)), dem.course);
   const heightAt = (x: number, z: number) => heightOn(baked.grid, x, z);
   world.createCollider(heightfieldCollider(rapier, baked.body));
   const soil = new Soil(course, dem.course.soil, heightAt);
+  const soils = new Soils([soil, ...softPaths.map((path) => new Soil(course, [0, path[path.length - 1].s], heightAt, { path, road: main }))]);
   const roadside = dem.course.roadside.map((s) => s - soil.range[0]) as [number, number];
 
   const detail = buildDetailMap();
@@ -358,16 +372,18 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     return sat((y - 48) / 25) * sat(noise(x / 420, z / 420) * 2.2 - .35 + sat((x - z) / 2500) * .5);
   };
   const ground = { heightTex: baked.heightTex, maskTex: baked.maskTex, detail, slopeTex, minY: baked.minY, maxY: baked.maxY };
-  const soilGround = new SoilGround(soil, heightAt, terrainTone(baked.maskTex, slopeTex, detail, WORLD_SIZE) as THREE.Node<'vec3'>, detail, rapier, world, roadside);
-  soil.seal();
+  const plain = terrainTone(baked.maskTex, slopeTex, detail, WORLD_SIZE) as THREE.Node<'vec3'>;
+  const soilGrounds = soils.maps.map((map) => new SoilGround(map, heightAt, plain, detail, rapier, world, map === soil ? roadside : map.range));
+  for (const map of soils.maps) map.seal();
   const deadwood = new Deadwood(heightAt, [main, forks], detail, rapier, world);
-  const trees = plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world);
+  const trees = plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches });
   group.add(
     terrain.group,
-    soilGround.group,
+    ...soilGrounds.map((g) => g.group),
+    buildWayside(course, dem.course.wires, heightAt, [main, forks], rapier, world),
     buildPanorama(HALF_WORLD, DEM_RES / PANORAMA_STEP, heightAt, horizon, woods, reach, detail),
     buildLake(ground, reach * .75),
-    buildSteppeScenery(course, baked, rapier, world),
+    buildSteppeScenery(course, dem.course.soil, baked, rapier, world),
     buildVillage(course, heightAt, [main, forks], mulberry32(911), rapier, world),
   );
 
@@ -378,14 +394,14 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const spawnPos = new THREE.Vector3(start.x, heightAt(start.x, start.z) + .35, start.z);
   const spawnYawDeg = Math.atan2(start.tz, start.tx) * 180 / Math.PI;
   return {
-    group, ...ground, course, soil, trees, deadwood, surfaceAt, heightAt,
+    group, ...ground, course, soil, soils, trees, deadwood, surfaceAt, heightAt,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
     spawn: () => ({ position: spawnPos.clone(), yawDeg: spawnYawDeg }),
     update: (camera) => {
       terrain.update(camera.position);
-      soilGround.update(camera.position);
+      for (const g of soilGrounds) g.update(camera.position);
     },
-    upload: (renderer) => soil.upload(renderer),
+    upload: (renderer) => soils.upload(renderer),
   };
 }

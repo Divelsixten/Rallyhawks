@@ -74,7 +74,7 @@ async function main() {
   scene.add(model.root);
   const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, drivesLike);
   const vehicle = new Vehicle(rapier, world, tuning, playground.surfaceAt, car.wheel_pos_cm);
-  vehicle.soil = playground.soil;
+  vehicle.soil = playground.soils;
   const arcade = createArcade(vehicle);
   vehicle.arcade = arcade;
   const sim = new Simulation(world, vehicle);
