@@ -39,8 +39,8 @@ export function buildWayside(course: Course, wires: CourseData['wires'], height:
     for (let i = 0; i < course.loop.length; i += GAP) {
       const s = course.loop[i];
       if (s.s < from || s.s > to) continue;
-      const out = side * (s.half + 6.5), x = s.x - s.tz * out, z = s.z + s.tx * out;
-      if (roads.some((road) => { const n = road.nearest(x, z); return n.dist - n.half < 3.5; })) continue;
+      const out = side * (s.half + (s.s > course.village[0] && s.s < course.village[1] ? 1.5 : 6.5)), x = s.x - s.tz * out, z = s.z + s.tx * out;
+      if (roads.some((road) => { const n = road.nearest(x, z); return n.dist - n.half < 1.2; })) continue;
       o.position.set(x, height(x, z), z);
       o.rotation.set((r() - .5) * .07, Math.atan2(-s.tz, s.tx), (r() - .5) * .07, 'YXZ');
       o.updateMatrix();

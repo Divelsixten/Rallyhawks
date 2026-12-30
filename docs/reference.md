@@ -56,7 +56,14 @@ The outer hills follow a coarser survey of the region. The ranges on the skyline
 
 The mood comes from `public/data/conditions.json`: a low golden sun and haze that hugs the ground (`src/look/fog.ts`), glows towards the sun and closes the horizon of the sky as well. `src/look/post.ts` adds light shafts (`shaftTaps` in `quality.ts`) and the warm grade.
 
-All of them share the gusts of `breeze` in `meadow.ts`. The village is still a placeholder (`src/world/placeholders.ts`): its size, position and collision are meant to stay, its models are not.
+All of them share the gusts of `breeze` in `meadow.ts`. 
+
+## Village
+
+- `src/world/village.ts` lays out lots along both sides of the street from one seed: house, gate, fence, shed, privy, garden, small things, trees. A second, plainer row stands behind. `worn` lists where grass is trodden down (`tread` in `playground.ts` draws it into the mask).
+- `src/world/houses.ts` builds a house from a `HouseSpec`: log, plaster or board walls, slate or tin roof, carved window frames. `src/world/mesher.ts` collects the faces; `either(close, far)` gives a part a simple form for the distance. Each lot is one mesh and changes form at 80 m times the tier's `reach`.
+- `src/world/villageLook.ts` holds the one material (kind of surface per face, attribute `aSurf`) and the chimney smoke.
+- `src/world/fences.ts`: panels of 2 m. Above 5 m/s across it, a panel breaks, costs 4.5 % of the speed and stands again when the car is 160 m away. Houses, gates and sheds do not break.
 
 ## Clock and recovery
 

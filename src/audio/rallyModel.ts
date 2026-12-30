@@ -56,3 +56,22 @@ export function rasp(amount: number, points = 1024): Float32Array<ArrayBuffer> {
   }
   return out;
 }
+
+/** Dry boards giving way: a crack, then splinters and pieces that clatter to the ground (mono, peak 1). */
+export function woodBreak(sampleRate: number, r: () => number): Float32Array<ArrayBuffer> {
+  const n = Math.floor(sampleRate * .75), out = new Float32Array(n);
+  const knocks = Array.from({ length: 11 }, (_, i) => ({ at: i < 3 ? r() * .025 : .04 + r() ** 1.6 * .55, f: 170 + 640 * r(), a: i < 3 ? 1 : .15 + .4 * r(), d: 26 + 50 * r() }));
+  for (const k of knocks) {
+    const from = Math.floor(k.at * sampleRate);
+    let dull = 0;
+    for (let i = from; i < n; i++) {
+      const t = (i - from) / sampleRate;
+      if (t > .25) break;
+      dull += ((r() * 2 - 1) - dull) * .4;
+      out[i] += k.a * Math.min(1, t * 3000) * (dull * 1.6 * Math.exp(-t * 85) + (Math.sin(6.283 * k.f * t) * .6 + Math.sin(6.283 * k.f * 2.7 * t) * .3) * Math.exp(-t * k.d));
+    }
+  }
+  const peak = out.reduce((m, v) => Math.max(m, Math.abs(v)), 1e-6);
+  for (let i = 0; i < n; i++) out[i] = out[i] / peak * Math.min(1, (n - i) / 400);
+  return out;
+}
