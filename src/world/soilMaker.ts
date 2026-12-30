@@ -65,6 +65,7 @@ export class SoilMaker {
     this.drive(0, 28, 1.15, .8);
     this.weather();
     this.drive(50, 3, .9, .4);
+    this.flood();
     const lots = this.strew(tile), cut = (a: Float32Array) => a.slice(APRON * NL, (APRON + ROWS) * NL);
     return { tile, h: cut(this.h), fresh: cut(this.fresh), pack: cut(this.pack), cover: cut(this.cover), floor: cut(this.floor), lots };
   }
@@ -241,6 +242,26 @@ export class SoilMaker {
     }
   }
 
+  /** Running water leaves no tracks: it washes the road down to packed, rounded stones with sand between them. */
+  private flood(): void {
+    const { track, h, floor, fresh, pack, cover } = this;
+    if (!track.data.ford) return;
+    for (let j = 0; j < J; j++) {
+      const s = (this.first + j + .5) * track.step, wet = track.wet(s);
+      if (!wet) continue;
+      const { x, z, tx, tz } = track.frame(s, this.f);
+      for (let i = 0; i < NL; i++) {
+        const l = (i + .5) * CELL - HALF, k = i + j * NL, u = x - tz * l, v = z + tx * l, w = wet * Track.across(l);
+        const bars = (noise(u / 1.7 + 31, v / 1.7) - .5) * .1, stones = Math.max(0, noise(u / .23, v / .23 + 40) - .42) * .13;
+        h[k] = blend(h[k], bars + stones - .02, w);
+        floor[k] = blend(floor[k], h[k] - .004, wet);
+        fresh[k] *= 1 - wet;
+        cover[k] *= 1 - wet;
+        pack[k] = blend(pack[k], .55, wet);
+      }
+    }
+  }
+
   /** Rock or root: the soil cannot sink below `top` (m over the plain road) here, and lies against it. */
   private harden(s: number, l: number, radius: number, top: number): void {
     const { h, floor, first } = this, { step } = this.track, n = Math.ceil(radius / CELL) + 1, i0 = Math.floor((l + HALF) / CELL), j0 = Math.floor(s / step) - first;
@@ -256,6 +277,7 @@ export class SoilMaker {
   /** Stones in four sizes, low plants, needles, twigs, cones and roots. */
   private strew(tile: number): Lots {
     const { track } = this, r = mulberry32(90210 + tile * 7919 + (track.closed ? 0 : 500009)), from = tile * ROWS * track.step, long = ROWS * track.step, lots: Lots = {};
+    if (track.bare(tile)) return lots;
     const drift = (s: number, l: number, size: number, seed: number) => { const f = track.frame(s, this.f); return sat(noise((f.x - f.tz * l) / size + seed, (f.z + f.tx * l) / size + seed * 1.7) * 2.6 - .85); };
     const at = (s: number, l: number) => Math.floor((l + HALF) / CELL) + (Math.floor(s / track.step) - this.first) * NL;
     type Rule = (s: number, l: number, k: number, earth: number) => number;
@@ -280,13 +302,14 @@ export class SoilMaker {
       this.harden(q[0], q[1], q[2] * .95, q[2] * .1);
     }, .5);
     // half-buried cobbles: the soil lies against them and the wheels climb them
-    sow('cobble', 68, (s, l, k, e) => (.12 + drift(s, l, 1.6, 9) * .7) * (track.edge(s, l) < 0 ? blend(.4, .55, e) : 1) * (1 - pack[k] * .5), () => .036 + r() ** 2 * .075, (q, k) => {
+    sow('cobble', track.wet(from) + track.wet(from + long) > 0 ? 420 : 68, (s, l, k, e) => track.wet(s) > r() ? .25 + drift(s, l, 1.6, 9) * .75 : (track.wet(s) ? .16 : 1) * (.12 + drift(s, l, 1.6, 9) * .7) * (track.edge(s, l) < 0 ? blend(.4, .55, e) : 1) * (1 - pack[k] * .5), () => .036 + r() ** 2 * .075, (q, k) => {
       q[3] = Math.max(h[k], -.06) + q[2] * .1;
       this.harden(q[0], q[1], q[2] * .9, q[3]);
       q[3] = q[2] * .02;
+      if (track.wet(q[0]) > .5) q[6] *= .45; // dark and slimy
     }, .12);
     // loose stones, swept out of the tracks and gathered along their ridges
-    sow('small', 2380, (s, l, k, e) => (blend(.3, .14, e) + .86 * drift(s, l, .9, 21)) * sat(1.35 - pack[k] * 1.1) * (.35 + sat(h[k] * blend(18, 12, e) + .5)) * (1 - cover[k] * .7), () => .011 + r() ** 2.6 * .032, (q) => { q[3] = .001 + r() * .004; });
+    sow('small', 2380, (s, l, k, e) => (1 - .9 * track.wet(s)) * (blend(.3, .14, e) + .86 * drift(s, l, .9, 21)) * sat(1.35 - pack[k] * 1.1) * (.35 + sat(h[k] * blend(18, 12, e) + .5)) * (1 - cover[k] * .7), () => .011 + r() ** 2.6 * .032, (q) => { q[3] = .001 + r() * .004; });
 
     const edge = (s: number, l: number) => track.edge(s, l), green: Record<string, [tries: number, size: number, chance: (s: number, l: number) => number]> = {
       grass: [1050, 1.25, (s, l) => .25 + drift(s, l, 1.3, 31) * .75],

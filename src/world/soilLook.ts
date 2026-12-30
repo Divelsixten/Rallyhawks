@@ -2,7 +2,7 @@
 import * as THREE from 'three/webgpu';
 import {
   attribute, cameraPosition, cameraViewMatrix, dot, float, fract, length, max, mix, normalize, positionGeometry, positionWorld,
-  saturate, sin, smoothstep, texture, uniform, uv, vec2, vec3, vec4,
+  saturate, sin, smoothstep, texture, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { fogU } from '../look/fog';
 import { carShade } from './meadow';
@@ -79,7 +79,7 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown |
   const step = vec2(1 / map.image.width, 1 / map.image.height);
   // skirts hang below the ground to hide the seams between levels of detail
   const spot = attribute('aSpot', 'vec4') as unknown as V4, drop = spot.x; // drop, metres from the centreline, metres from the other road's map, forest floor
-  const way = attribute('aWay', 'vec3') as unknown as V3, earth = saturate(spot.w) as unknown as N; // metres along, across, outside the driven width
+  const way = attribute('aWay', 'vec3') as unknown as V3, earth = saturate(spot.w) as unknown as N, bed = saturate(spot.w.negate()) as unknown as N; // metres along, across, outside the driven width
   mat.positionNode = (positionGeometry as unknown as V3).add(vec3(0, (shown ? float(0) : soilAt(soil, at).r).sub(drop), 0));
 
   const p = vec2(positionWorld.x, positionWorld.z) as unknown as V2;
@@ -160,12 +160,25 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown |
   dry = mix(dry, mix(vec3(.17, .135, .07), vec3(.31, .235, .115), fine.b.mul(.6).add(patchy.mul(.5))), turf.mul(.82)) as unknown as V3;
   dry = dry.mul(mix(float(1), float(.74), damp)) as unknown as V3;
   tone = mix(dry, tone, earth) as unknown as V3;
+  // the river bed: rounded stones in olive, slate and rust with dark sand between them, a skin of algae, and light
+  // that the waves above throw onto it
+  const pebble = texture(crumbs, p.div(7.3)).toVar() as unknown as V4, big = texture(crumbs, turned.div(15)).toVar() as unknown as V4;
+  const rounded = max(pebble.r, big.r.mul(1.1)) as unknown as N, kind = fract(pebble.g.mul(3.7).add(big.g.mul(5.3)).add(macro.g.mul(2)));
+  const slate = mix(vec3(.085, .1, .095), vec3(.2, .15, .095), smoothstep(.3, .8, kind));
+  let river = mix(vec3(.05, .052, .034), slate, smoothstep(.13, .34, rounded)) as unknown as V3;
+  river = mix(river, vec3(.045, .075, .026), smoothstep(.45, .75, wide.g.add(macro.b.sub(.5).mul(.5))).mul(.6)) as unknown as V3;
+  const q0 = p.mul(2.1).add(vec2(sin(p.y.mul(1.7).add(time.mul(1.1))), sin(p.x.mul(1.9).sub(time.mul(.9)))).mul(.7));
+  const net = float(1).sub(sin(q0.x.add(sin(q0.y.mul(1.3).add(time)))).add(sin(q0.y.mul(1.1).sub(time.mul(.7)))).abs().mul(.9)).max(0).pow(3);
+  river = river.mul(net.mul(1.3).mul(smoothstep(0, -.12, positionWorld.y)).add(rounded.mul(1.1)).add(.62)) as unknown as V3;
+  tone = mix(tone, river, bed) as unknown as V3;
+  // the lake keeps the road dark a hand's breadth above its surface
+  tone = tone.mul(mix(vec3(.5, .47, .43), vec3(1), smoothstep(.06, .34, positionWorld.y.add(macro.r.sub(.5).mul(.2))))) as unknown as V3;
 
 
   // crumbs, grit and needles, each its own tone
   const relief = fine.r.mul(.62).add(broad.r.mul(.38)) as unknown as N;
   tone = tone.mul(mix(float(1), relief.mul(1.75).add(.42), loose.mul(crisp).add(.1).min(1))) as unknown as V3;
-  const gritHere = smoothstep(.15, .3, fine.g).mul(smoothstep(mix(float(.2), float(.36), earth), .62, macro.b.mul(.5).add(loose.mul(.42)).add(wide.g.mul(.2)))).mul(crisp) as unknown as N;
+  const gritHere = float(1).sub(bed).mul(smoothstep(.15, .3, fine.g)).mul(smoothstep(mix(float(.2), float(.36), earth), .62, macro.b.mul(.5).add(loose.mul(.42)).add(wide.g.mul(.2)))).mul(crisp) as unknown as N;
   const gritTone = mix(vec3(.10, .08, .065), vec3(.30, .245, .185), fine.g).mul(mix(vec3(1), vec3(1.1, .9, .72), saturate(sin(fine.g.mul(61)).mul(.5).add(.5))));
   tone = mix(tone, mix(gritTone.mul(1.25).add(.045), gritTone, earth), gritHere.mul(.7)) as unknown as V3;
   const litter = smoothstep(.2, .4, fine.a).mul(saturate(cover.mul(.8).add(loose.mul(.35)).sub(fresh.mul(.6)))).mul(crisp).mul(earth.mul(.85).add(.15)) as unknown as N;

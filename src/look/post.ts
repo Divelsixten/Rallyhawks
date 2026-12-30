@@ -75,7 +75,7 @@ export const postU = {
   // light shafts: where the sun stands on the screen, and how strongly it shines into the lens
   sunAt: uniform(new THREE.Vector2(.5, .8)),
   shafts: uniform(0),
-  shaftColor: uniform(new THREE.Color(1, .72, .4)),
+  shaftColor: uniform(new THREE.Color(1, .6, .22)),
   // dynamic lens effects driven by ChaseCamera telemetry
   motionBlur: uniform(0),
   carScreenPos: uniform(new THREE.Vector2(0.5, 0.35)),

@@ -171,6 +171,7 @@ export class Soil implements SoilContact, Layers {
     const at = this.track.locate(x, z);
     if (at) {
       const t = Math.floor(at.s / this.track.step / ROWS);
+      if (this.track.bare(t)) return null;
       for (let k = -1; k <= 1; k++) this.need(t + k);
     }
     return at;

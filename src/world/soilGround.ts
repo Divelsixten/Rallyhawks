@@ -33,7 +33,7 @@ export class SoilGround {
     this.material = soilMaterial(soil, detail, plain);
     const far = farMaterial(soil, detail, plain, this.shown), { track } = soil;
     for (let t = 0; t < track.tiles; t += GROUP) {
-      const parts = Array.from({ length: Math.min(GROUP, track.tiles - t) }, (_, i) => ribbon(track, base, t + i, 25, 20));
+      const parts = Array.from({ length: Math.min(GROUP, track.tiles - t) }, (_, i) => t + i).filter((i) => !track.bare(i)).map((i) => ribbon(track, base, i, 25, 20));
       const mesh = new THREE.Mesh(mergeGeometries(parts), far);
       mesh.receiveShadow = true;
       this.group.add(mesh);
@@ -84,7 +84,7 @@ export class SoilGround {
     this.shown.half.value = (to - from) / 2 * long;
     let spare = 1;
     for (const [tile, c] of this.chunks) {
-      const visible = (track.closed ? ((tile - from) % track.tiles + track.tiles) % track.tiles : tile - from) < to - from && tile - from >= (track.closed ? -Infinity : 0);
+      const visible = !track.bare(tile) && (track.closed ? ((tile - from) % track.tiles + track.tiles) % track.tiles : tile - from) < to - from && tile - from >= (track.closed ? -Infinity : 0);
       const d = Math.hypot(c.x - eye.x, c.y - eye.y, c.z - eye.z), level = d < RANGES[0] ? 0 : d < RANGES[1] ? 1 : 2;
       if (visible && !c.levels[level]) this.build(tile, c, level);
       for (const [i, range] of RANGES.entries()) {
@@ -112,7 +112,7 @@ function ribbon(track: Track, base: Height, tile: number, step: number, wide: nu
   const SLOPE = .5, lots = Math.round(2 * HALF / SLOPE) + 1, slopes = new Float32Array(2 * lots);
   let k = 0;
   const add = (j: number, low: number, rim: number) => {
-    const row = Math.min(j * step, ROWS), s = (first + row) * track.step, f = track.frame(s), e = .5, earth = track.earth(s);
+    const row = Math.min(j * step, ROWS), s = (first + row) * track.step, f = track.frame(s), e = .5, earth = track.earth(s) - track.wet(s);
     for (let q = 0; q < lots; q++) {
       const l = q * SLOPE - HALF, x = f.x - f.tz * l, z = f.z + f.tx * l;
       slopes[2 * q] = (base(x + e, z) - base(x - e, z)) / (2 * e);

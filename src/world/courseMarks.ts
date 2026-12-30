@@ -3,7 +3,8 @@
 import * as THREE from 'three/webgpu';
 import { float } from 'three/tsl';
 import { occluder } from '../look/materials';
-import type { Station } from './course';
+import type { Course, Station } from './course';
+import { WATER_Y } from './terrain';
 
 type Ground = (x:number, z:number) => number;
 
@@ -56,7 +57,7 @@ function finishBanner(width: number) {
   return face;
 }
 
-export function courseMarks(loop: Station[], ground: Ground, crests: number[], village: [number, number], soil: [number, number]) {
+export function courseMarks({ loop, crests, village, bridge }: Course, ground: Ground, soil: [number, number]) {
   const group = new THREE.Group();
   group.name = 'course-marks';
   const posts: THREE.Matrix4[] = [], colours: THREE.Color[] = [];
@@ -77,6 +78,8 @@ export function courseMarks(loop: Station[], ground: Ground, crests: number[], v
     colours.push(c);
   };
 
+  const onBridge = (s:Station) => s.s>bridge[0]-3 && s.s<bridge[1]+3;
+
   station(loop[0],0);
   const span = loop[0].half + 1.3;
   for (const sign of [-1,1]) {
@@ -95,6 +98,7 @@ export function courseMarks(loop: Station[], ground: Ground, crests: number[], v
   const v = new THREE.Vector3();
   for (let i=6; i<loop.length; i+=6) {
     const s=loop[i];
+    if (onBridge(s)) continue;
     if (Math.abs(s.curvature)<.0085 || (s.s>village[0]-15 && s.s<village[1]+15) || crests.some(crest => Math.abs(crest-s.s)<7)) continue;
     const turn = Math.sign(s.curvature);
     station(s,-turn*(s.half+1.84),turn*.21);
@@ -115,6 +119,16 @@ export function courseMarks(loop: Station[], ground: Ground, crests: number[], v
   const chalk = new THREE.Color('#d9d3c0');
   for (let i=0; i<loop.length; i+=2) {
     const s=loop[i];
+    if (onBridge(s)) continue;
+    // tall stakes show the way through the ford
+    if (ground(s.x,s.z)<WATER_Y-.05) {
+      if (i%4===0) for (const side of [-1,1]) {
+        station(s,side*(s.half+.9));
+        box(0,.7,0,.13,2.3,.13,chalk);
+        box(0,1.55,0,.136,.3,.136,carbon);
+      }
+      continue;
+    }
     if (s.s>soil[0]-20 && s.s<soil[1]+20 || s.s>village[0]-15 && s.s<village[1]+15) continue;
     for (const side of [-1,1]) {
       const low=(l:number) => s.y-ground(s.x-s.tz*side*(s.half+l),s.z+s.tx*side*(s.half+l));

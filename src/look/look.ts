@@ -9,7 +9,7 @@ import { U, TINTED } from './uniforms';
 import { interpTo, type LensTelemetry } from '../camera/chaseCamera';
 
 const EXPOSURE_SCALE = 0.94;
-const SKY_SCALE = 0.55;
+const SKY_SCALE = 1.35;
 const CASCADES = [48, 95, 170];
 
 export interface LookOptions {
@@ -53,6 +53,7 @@ export class Look {
   private placeFog(): void {
     const want = this.fogOff || (this.quality.postFog && this.post.enabled) ? null : this.vertexFog;
     if (this.scene.fogNode !== want) this.scene.fogNode = want;
+    fogU.inScene.value = want ? 1 : 0;
   }
 
   get scale(): number {
@@ -174,7 +175,7 @@ export class Look {
     const ahead = this.tmp.copy(this.cond.sun.dir).negate().dot(cam.getWorldDirection(new THREE.Vector3()));
     const sunAt = this.tmp.copy(this.cond.sun.dir).multiplyScalar(-1000).add(cam.position).project(cam);
     if (ahead > .05) postU.sunAt.value.set(sunAt.x * .5 + .5, this.sunRow(sunAt.y));
-    postU.shafts.value = .95 * THREE.MathUtils.smoothstep(ahead, .3, .85);
+    postU.shafts.value = .5 * THREE.MathUtils.smoothstep(ahead, .3, .85);
     if (lens) {
       postU.motionBlur.value = lens.motionBlur;
       postU.chroma.value = lens.chroma;

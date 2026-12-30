@@ -12,6 +12,14 @@ export const ROWS = 125;
 export const RING = 64;
 const FRAMES = 10; // per tile
 
+/** Tiles of a closed lap: whole rings, so that the ring closes with it. */
+const lapTiles = (lap: number) => Math.max(1, Math.round(lap / ROWS / CELL / RING)) * RING;
+/** The nearest run of whole tiles to a stretch of the lap. */
+export function snapToTiles([from, to]: [number, number], lap: number): [number, number] {
+  const long = lap / lapTiles(lap);
+  return [Math.round(from / long) * long, Math.round(to / long) * long];
+}
+
 /** Everything that describes a road's soil; plain data, so a worker can have it too. */
 export interface TrackData {
   stations: Station[];
@@ -19,6 +27,10 @@ export interface TrackData {
   lap?: number;
   /** Forest floor between these distances, gravel elsewhere. */
   forest: [number, number];
+  /** Whole tiles without any soil: the bridge. */
+  bridge?: [number, number];
+  /** Under water between these distances: a bed of river stones instead of a road. */
+  ford?: [number, number];
   /** Roads that join this one. */
   forks: Station[][];
   /** The lap an open road branches off from. Its soil lies wherever the lap's does not. */
@@ -46,7 +58,7 @@ export class Track {
     const { stations: q, lap } = data, n = q.length;
     this.closed = lap !== undefined;
     this.length = lap ?? q[n - 1].s;
-    this.tiles = this.closed ? Math.max(1, Math.round(this.length / ROWS / CELL / RING)) * RING : Math.min(RING, Math.round(this.length / ROWS / CELL));
+    this.tiles = this.closed ? lapTiles(this.length) : Math.min(RING, Math.round(this.length / ROWS / CELL));
     this.ring = Math.min(RING, this.tiles);
     this.ns = this.tiles * ROWS;
     this.step = this.length / this.ns;
@@ -77,6 +89,11 @@ export class Track {
   /** A row, a tile or a distance beyond the finish goes on after the start. */
   row(j: number): number { return this.closed ? (j % this.ns + this.ns) % this.ns : Math.min(this.ns - 1, Math.max(0, j)); }
   tile(t: number): number { return this.closed ? (t % this.tiles + this.tiles) % this.tiles : t; }
+  /** No soil here: planks. */
+  bare(t: number): boolean {
+    const b = this.data.bridge, s = (t + .5) * ROWS * this.step;
+    return !!b && s > b[0] && s < b[1];
+  }
   /** The shorter way from a to b along the road. */
   way(a: number, b: number): number {
     const d = b - a;
@@ -100,6 +117,12 @@ export class Track {
   earth(s: number): number {
     const [from, to] = this.data.forest;
     return ease(sat((s - from + 12) / 26)) * ease(sat((to + 12 - s) / 26));
+  }
+
+  /** 1 = river bed, 0 = road. */
+  wet(s: number): number {
+    const f = this.data.ford;
+    return f ? ease(sat((s - f[0] + 14) / 10)) * ease(sat((f[1] + 14 - s) / 10)) : 0;
   }
 
   /** Metres outside the driven width (negative inside), forks included. */

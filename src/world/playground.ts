@@ -9,7 +9,9 @@ import { PathIndex, buildCourse, type Course, type CourseData, type Nearest } fr
 import { courseMarks } from './courseMarks';
 import { Deadwood } from './deadwood';
 import { forestAt, plantForest, type Tree } from './forest';
+import { Bridge } from './bridge';
 import { buildLake } from './lake';
+import { buildShore } from './shore';
 import { terrainMaterial, terrainTone } from './meadow';
 import { buildPanorama } from './panorama';
 import { buildVillage } from './placeholders';
@@ -76,7 +78,7 @@ export function poppyPatchAt(x: number, z: number): number {
     const dx=x-cx, dz=z-cz;
     return sat(1.05 - ((dx*.85-dz*.53)/sx)**2 - ((dz*.85+dx*.53)/sz)**2);
   };
-  const start = Math.max(drift(-584,-528,15,26),drift(-622,-572,12,20),drift(-560,-590,10,15));
+  const start = Math.max(drift(-184,-276,16,24),drift(-232,-312,13,20),drift(-140,-330,11,16));
   const flecks = noise(wx/17,wz/12)*.44 + noise(x/6,z/6)*.23 - .335;
   return sat(Math.max(raw,start)+flecks);
 }
@@ -116,12 +118,12 @@ function dataTexture(data: Uint8Array, filter: THREE.MagnificationTextureFilter)
 }
 
 /** Carve the roads into the survey and bake the masks: r road, g signed road distance, b dryness, a poppies. */
-function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks: PathIndex, paths: Course['forks'], { forest, village, forks: ways }: CourseData): BakedField {
+function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks: PathIndex, { forks: paths, bridge }: Course, { cutting, forest, village, forks: ways }: CourseData): BakedField {
   // Graders and wheels have worn the open road into the steppe: earth banks of changing height line it.
-  const bank = (x: number, z: number, road: Nearest, fork: Nearest) => {
+  const bank = (x: number, z: number, h: number, road: Nearest, fork: Nearest) => {
     const d = road.dist - road.half, shut = (a: number, b: number) => 1 - sat((road.s - a) / 30) * sat((b - road.s) / 30);
     if (d < .9 || d > 13) return 0;
-    const open = shut(forest[0] - 30, forest[1] + 30) * shut(village[0] - 30, village[1] + 30) * sat((fork.dist - fork.half - 1) / 5);
+    const open = shut(forest[0] - 30, forest[1] + 30) * shut(village[0] - 30, village[1] + 30) * sat((fork.dist - fork.half - 1) / 5) * sat((h - WATER_Y - 1) / 1.5) * (1 + 1.3 * (1 - shut(cutting[0], cutting[1])));
     return open * ease(sat((d - .9) / 2.6)) * ease(sat((13 - d) / 8)) * (.2 + 1.15 * sat(noise(x / 34 + road.side * 7, z / 34) * 2 - .55));
   };
   const n = HEIGHT_RES, woods = paths.map((p) => new PathIndex([p], false));
@@ -134,11 +136,14 @@ function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks
     // The survey is smooth below 20 m. Hummocks give the open steppe some life under the wheels.
     let h = raw(x, z);
     h += ((noise(x / 13, z / 13) - .5) * .45 + (noise(x / 37, z / 37) - .5) * 1.1) * sat(h / 3);
-    h = carve(carve(h, fork, 9), road, 16) + bank(x, z, road, fork);
+    // under the bridge the shore falls away to the lake bed
+    const open = sat(Math.min(road.s - bridge[0], bridge[1] - road.s) / 2.5), wet = open > 0 && road.dist < 20;
+    h = wet ? blend(carve(h, road, 16), Math.min(h, WATER_Y - .5), open) : carve(carve(h, fork, 9), road, 16);
+    h += bank(x, z, h, road, fork);
     grid[k] = h;
-    const under = sinkAt(Math.min(road.dist, fork.dist));
+    const under = wet ? 0 : sinkAt(Math.min(road.dist, fork.dist));
     bed[k] = h - under;
-    inside[k] = insideAt(Math.min(road.dist, fork.dist));
+    inside[k] = wet ? 0 : insideAt(Math.min(road.dist, fork.dist));
     body[k] = under ? h - BODY_SINK : h;
     minY = Math.min(minY, h);
     maxY = Math.max(maxY, h);
@@ -193,7 +198,7 @@ function buildSteppeScenery(course: Course, soil: [number, number], baked: Baked
   const inVillage = (x: number, z: number) => loop.some((s) =>
     s.s > course.village[0] - 20 && s.s < course.village[1] + 20 && Math.hypot(s.x - x, s.z - z) < 60);
   const barren = (x: number, z: number, gap: number) => clear(x, z) < gap || height(x, z) < WATER_Y + 1.2 || inVillage(x, z);
-  group.add(courseMarks(loop, height, course.crests, course.village, soil));
+  group.add(courseMarks(course, height, soil));
 
   // The rocks have colliders, so they keep their own PRNG stream. Small scree
   // and leaf variations use an independent stream and never add colliders.
@@ -295,6 +300,8 @@ export interface Playground {
   deadwood: Deadwood;
   lapLengthM: number;
   surfaceAt: SurfaceQuery;
+  /** Height of the lake's surface where a car at `p` wades in it, else null. */
+  waterAt(p: THREE.Vector3): number | null;
   heightAt(x: number, z: number): number;
   spawn(): { position: THREE.Vector3; yawDeg: number };
   /** After the camera moved: choose the terrain's levels of detail. */
@@ -319,7 +326,7 @@ function bakeSlope({ normals, inside, wood }: BakedField): THREE.DataTexture {
 function buildRoad(course: Course, height: (x: number, z: number) => number): Road {
   const all = [...course.loop, { ...course.loop[0], s: course.length }];
   return new Road({
-    p: all.flatMap((s) => [s.x, height(s.x, s.z), s.z]),
+    p: all.flatMap((s) => [s.x, s.s > course.bridge[0] && s.s < course.bridge[1] ? s.y : height(s.x, s.z), s.z]),
     half_width: all.map((s) => s.half),
     s: all.map((s) => s.s),
     surface: all.map(() => 0),
@@ -335,11 +342,11 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const valley = (x: number, z: number) => sampleDem(dem.valley, dem.meta.valley, x, z);
   const course = buildCourse(dem.course, valley);
   const main = new PathIndex([course.loop], true), forks = new PathIndex(course.forks, false);
-  const baked = bakeField(valley, main, forks, course.forks, dem.course);
+  const baked = bakeField(valley, main, forks, course, dem.course);
   const heightAt = (x: number, z: number) => heightOn(baked.grid, x, z);
   world.createCollider(heightfieldCollider(rapier, baked.body));
   const wild: [number, number] = [-Infinity, Infinity], { forest } = dem.course;
-  const soil = new Soil({ stations: course.loop, lap: course.length, forest, forks: course.forks }, heightAt);
+  const soil = new Soil({ stations: course.loop, lap: course.length, forest, forks: course.forks, bridge: course.bridge, ford: [dem.course.level[1][0], dem.course.level[1][1]] }, heightAt);
   const soils = new Soils([soil, ...course.forks.map((stations, i) => new Soil({
     stations, forest: dem.course.forks[i].from > forest[0] && dem.course.forks[i].to < forest[1] ? wild : [0, -99], forks: [], road: course.loop,
   }, heightAt))]);
@@ -363,19 +370,27 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     ...soilGrounds.map((g) => g.group),
     buildWayside(course, dem.course.wires, heightAt, [main, forks], rapier, world),
     buildPanorama(HALF_WORLD, DEM_RES / PANORAMA_STEP, heightAt, horizon, woods, reach, detail),
+    new Bridge(course, heightAt, detail, rapier, world).group,
+    buildShore(heightAt, [main, forks], course.bridge, detail, rapier, world),
     buildLake(ground, reach * .75),
     buildSteppeScenery(course, forest, baked, rapier, world),
     buildVillage(course, heightAt, [main, forks], mulberry32(911), rapier, world),
   );
 
-  const surfaceAt: SurfaceQuery = (_c, _f, point): Surface =>
-    heightOn(baked.edge, point.x, point.z) < EDGE + .6 ? 'gravel' : heightAt(point.x, point.z) < WATER_Y - .1 ? 'water' : 'grass';
+  const surfaceAt: SurfaceQuery = (_c, _f, point): Surface => {
+    const ground = heightAt(point.x, point.z), shore = ground < WATER_Y + .6;
+    // over the water only the bridge can carry a wheel
+    if (shore && point.y > ground + .45 && point.y > WATER_Y + .5) return 'rock';
+    if (shore && ground < WATER_Y - .1) return 'water';
+    return heightOn(baked.edge, point.x, point.z) < EDGE + .6 ? 'gravel' : 'grass';
+  };
 
   const start = course.loop[0];
   const spawnPos = new THREE.Vector3(start.x, heightAt(start.x, start.z) + .35, start.z);
   const spawnYawDeg = Math.atan2(start.tz, start.tx) * 180 / Math.PI;
   return {
     group, ...ground, course, soil, soils, trees, deadwood, surfaceAt, heightAt,
+    waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
     spawn: () => ({ position: spawnPos.clone(), yawDeg: spawnYawDeg }),
