@@ -7,6 +7,7 @@
 import type { Vehicle } from '../sim/vehicle';
 import { events } from '../game/events';
 import { Blowoff, EngineSound, limiterEnv, turboWhistle, type EngineLayerSpec } from './engineModel';
+import { RallyAudio } from './rallyAudio';
 import { surfaceMix } from './surfaceModel';
 import type { AudioSystem, Loop } from './system';
 import { Vector3 } from 'three';
@@ -18,6 +19,7 @@ export class CarAudio {
   private layers: Loop[] = [];
   private readonly bus: GainNode;
   private readonly detune: ConstantSourceNode;
+  private readonly rally: RallyAudio;
   private turbo: Loop | null = null;
   private readonly blowoff = new Blowoff();
   private readonly roll: { gravel: Loop; tarmac: Loop; skidGravel: Loop; skidTarmac: Loop };
@@ -45,7 +47,8 @@ export class CarAudio {
   constructor(readonly sys: AudioSystem, readonly vehicle: Vehicle, readonly car: string, seed = 1) {
     const ctx = sys.ctx;
     this.bus = ctx.createGain();
-    this.bus.connect(sys.groups.engine);
+    this.rally = new RallyAudio(sys, vehicle);
+    this.bus.connect(this.rally.input);
     this.detune = ctx.createConstantSource();
     this.detune.offset.value = 0;
     this.detune.start();
@@ -81,6 +84,7 @@ export class CarAudio {
       wheels: v.wheels.map((w, i) => ({ inContact: w.inContact, latSlipCms: w.latSlipCms, longSlipCms: w.longSlipCms, driven: v.defs[i].driven })),
     });
     this.scheduleLimiter();
+    this.rally.update(dt);
     for (let i = 0; i < this.layers.length; i++) this.layers[i].set(en.weights[i] * en.volume, en.pitch[i], dt, 0.012);
     this.level = en.volume;
 
@@ -169,6 +173,7 @@ export class CarAudio {
     for (const l of this.layers) l.dispose();
     this.turbo?.dispose();
     for (const l of Object.values(this.roll)) l.dispose();
+    this.rally.dispose();
     this.detune.stop();
     this.bus.disconnect();
   }

@@ -2,6 +2,8 @@
 // Values stay in the JSON's units except where a field name says otherwise; the vehicle converts.
 // Traction assist on = the arcade block again with arcade.traction_assist merged over it.
 
+import { DEFAULT_AXLE_LSD, type LsdConfig } from './tireModel';
+
 export type Drivetrain = 'RWD' | 'FWD' | 'AWD';
 export type Surface = 'tarmac' | 'gravel' | 'dirt' | 'grass' | 'rock' | 'water' | 'snow' | 'none';
 
@@ -19,6 +21,10 @@ export interface AxleTuning {
   damping_ratio: number;
   wheel_load_ratio: number;
   rollbar_scaling: number;
+  /** Optional: natural frequency (Hz), damping when the wheel drops over when it is pushed up, slip angle of most grip (deg). */
+  ride_hz?: number;
+  rebound_scale?: number;
+  slip_peak_deg?: number;
 }
 
 export interface SurfaceTuning {
@@ -51,6 +57,8 @@ export const ARCADE_DEFAULTS = {
   esc_yaw_gain: 0, esc_min_kmh: 45, esc_full_kmh: 75, esc_wheelbase_m: 2.45, esc_grip_g: 1.1, esc_margin_dps: 3,
   digital_soft_start_kmh: 0, digital_soft_full_kmh: 0, digital_max_high_speed: 1, digital_rate_high_speed: 1,
   air_angular_damping: 2, air_level_strength: 6, ground_angular_damping: 0.2,
+  // front drive (0 or 1 = off): lifting off turns the tail out, power pulls the nose in, left-foot braking spares the front
+  lift_rear_grip: 1, lift_yaw_accel: 0, lift_stability_scale: 1, pull_yaw_accel: 0, left_foot_share: 0, torque_steer: 0,
   auto_recover_s: 3, stuck_speed_kmh: 2, recover_drop_cm: 60, reverse_delay_s: 0.4, reverse_hold_kmh: 3.6,
 };
 export type ArcadeTuning = typeof ARCADE_DEFAULTS;
@@ -85,6 +93,8 @@ export interface CarTuning {
   drivetrain: Drivetrain;
   /** Rear share of the drive torque on AWD (Chaos FrontRearSplit: > 0.5 = more to the rear). */
   frontRearSplit: number;
+  /** Lock of the axle's differential under power and off it (0 = open, 1 = solid). */
+  lsd: LsdConfig;
   steering: {
     max_angle_deg: number;
     high_speed_ratio: number;
@@ -172,6 +182,7 @@ export function loadCarTuning(tuningJson: Json, carJson: Json, id: string): CarT
     finalDrive: (gearbox.final_drive as number) ?? 0,
     drivetrain: (c.drivetrain as Json).type as Drivetrain,
     frontRearSplit: (c.drivetrain as Json).front_rear_split as number,
+    lsd: { ...DEFAULT_AXLE_LSD, accelLock: (c.drivetrain as Json).lsd_accel as number ?? DEFAULT_AXLE_LSD.accelLock, decelLock: (c.drivetrain as Json).lsd_coast as number ?? DEFAULT_AXLE_LSD.decelLock },
     steering: c.steering as CarTuning['steering'],
     front: c.front as unknown as AxleTuning,
     rear: c.rear as unknown as AxleTuning,

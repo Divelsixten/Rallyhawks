@@ -33,6 +33,8 @@ export interface CarState {
   wheelsInContact?: number;
   throttle?: number;
   brake?: number;
+  /** Pull of the engine on the steering, -1..1. */
+  tug?: number;
   yawRateDeg?: number;
   inWater?: boolean;
   bodySlipDeg?: number;
@@ -204,7 +206,7 @@ export class ChaseCamera {
     if (isChase) this.camera.rotateX(.057);
 
     // Apply local camera-space rotational feedback: G-force roll, braking pitch, landing kick, Perlin shake
-    this.euler.set(rigOut.pitchRad, rigOut.yawRad, rigOut.rollRad, 'YXZ');
+    this.euler.set(rigOut.pitchRad, rigOut.yawRad, rigOut.rollRad + (car.tug ?? 0) * .0035 * effectScale, 'YXZ');
     this.shakeQ.setFromEuler(this.euler);
     this.camera.quaternion.multiply(this.shakeQ);
 

@@ -12,7 +12,17 @@ One grid of 901 × 901 heights (2 m apart) feeds the mesh, the Rapier height fie
 
 ### The car
 
-The car is a textured Sketchfab model (`CREDITS.md`: non-commercial use only). `tools/convert/car.mjs` turns the download into `public/assets/cars/vaz2108.glb`: all parts stay, grouped by what moves together. Its size and wheel positions are in `public/data/cars/vaz2108.json`; `drives_like` names the car whose engine, handling and sound it uses. `?car=swift` shows the earlier test car.
+The car is a textured Sketchfab model (`CREDITS.md`: non-commercial use only). `tools/convert/car.mjs` turns the download into `public/assets/cars/vaz2108.glb`: all parts stay, grouped by what moves together. Its size and wheel positions are in `public/data/cars/vaz2108.json`; `sounds_like` names the car whose engine recordings it uses. `?car=swift` shows the earlier test car.
+
+### The VAZ
+
+Its values are the `vaz2108` block in `public/data/cars_tuning.json`: 880 kg, front drive with a tight differential, about 158 hp that arrive above 4500 rpm, soft springs with long travel and strong rebound damping. `test/vaz.test.ts` drives it on a flat plane and holds the character in place.
+
+- Lifting off in a bend (`updateLift` in `src/sim/arcade.ts`) makes the tail light and turns the car in. Power, opposite lock or a slide of more than about 30° ends it, so it cannot spin the car by itself.
+- Power pulls the nose into the bend (`pull_yaw_accel`), like the locked differential does.
+- With both pedals down the front brakes hold back (`left_foot_share`), the gear stays in.
+- The engine tugs at the steering over uneven ground (`torque_steer`): under half a degree at the wheels, up to 60 km/h and fading out by 120, more visible at the steering wheel than felt.
+- `src/audio/rallyModel.ts` and `rallyAudio.ts` add gear whine, stones on the floor and a rougher engine, all made in code.
 
 ### Living soil
 
@@ -54,7 +64,7 @@ R and automatic recovery return the car to the road. The clock keeps the elapsed
 
 ## Tests
 
-Run `npm test` for the unit and integration tests. Run `npm run test:handling` for the driving check. The test uses the shipped DEM and the VAZ with the Swift's tuning. It launches a fresh car 55 m before each crest with a steering and speed controller. The table reports the mean speed and maximum absolute lateral offset within 12 m of the crest. Air time is the longest continuous interval with all wheels off the ground in the measured run. Two laps follow in a steady and in a fast style, the first from rest and the second with a flying start. The controller also drives 24 times through the tight forest bend, four times through the whole forest and once over both forks. `npm run test:handling -- laps` and `-- soil` run one half each. The controller is for repeatable comparisons only. The results do not predict human lap times.
+Run `npm test` for the unit and integration tests. Run `npm run test:handling` for the driving check. The test uses the shipped DEM and the VAZ. It launches a fresh car 55 m before each crest with a steering and speed controller. The table reports the mean speed and maximum absolute lateral offset within 12 m of the crest. Air time is the longest continuous interval with all wheels off the ground in the measured run. Two laps follow in a steady and in a fast style, the first from rest and the second with a flying start. The controller also drives 24 times through the tight forest bend, four times through the whole forest and once over both forks. `npm run test:handling -- steady`, `-- fast`, `-- crests` and `-- soil` run one part each, side by side if you like. `CAR=swift` drives another tuning. The controller is for repeatable comparisons only. The results do not predict human lap times.
 
 The application entry point is src/main.ts. Circuit logic lives in src/game/circuit.ts. The driving check lives in tools/check/altai.ts.
 
