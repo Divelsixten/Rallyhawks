@@ -56,7 +56,7 @@ function finishBanner(width: number) {
   return face;
 }
 
-export function courseMarks(loop: Station[], ground: Ground, crests: number[], village: [number, number]) {
+export function courseMarks(loop: Station[], ground: Ground, crests: number[], village: [number, number], soil: [number, number]) {
   const group = new THREE.Group();
   group.name = 'course-marks';
   const posts: THREE.Matrix4[] = [], colours: THREE.Color[] = [];
@@ -109,6 +109,19 @@ export function courseMarks(loop: Station[], ground: Ground, crests: number[], v
     for (const y of [-.323,.323]) {
       point(-.293,y); point(-.014,y); point(.293,0);
       point(-.293,y); point(.293,0); point(.014,0);
+    }
+  }
+  // whitewashed posts wherever the ground falls away beside the road
+  const chalk = new THREE.Color('#d9d3c0');
+  for (let i=0; i<loop.length; i+=2) {
+    const s=loop[i];
+    if (s.s>soil[0]-20 && s.s<soil[1]+20 || s.s>village[0]-15 && s.s<village[1]+15) continue;
+    for (const side of [-1,1]) {
+      const low=(l:number) => s.y-ground(s.x-s.tz*side*(s.half+l),s.z+s.tx*side*(s.half+l));
+      if (low(15)<2.2) continue;
+      station(s,side*(s.half+1.25));
+      box(0,.36,0,.17,1.0,.17,chalk);
+      box(0,.7,0,.176,.16,.176,carbon);
     }
   }
   for (const distance of crests) {

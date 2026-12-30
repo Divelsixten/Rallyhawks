@@ -30,7 +30,7 @@ const rounded = (n: number) => Number(n.toFixed(3));
 function start(s: number) {
   const v = new Vehicle(r, world, t, pg.surfaceAt, car.wheel_pos_cm);
   v.arcade = createArcade(v);
-  v.soil = pg.soil;
+  v.soil = pg.soils;
   const sim = new Simulation(world, v);
   world.step();
   const p = s === 0 ? pg.spawn() : road.pose(s, 1, 0, .30);

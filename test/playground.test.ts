@@ -37,9 +37,9 @@ describe('Altai circuit', () => {
     }
   });
 
-  it('is a dry 4.8 km lap that breathes between 6 and 14 m', () => {
-    expect(pg.lapLengthM).toBeGreaterThan(4700);
-    expect(pg.lapLengthM).toBeLessThan(5000);
+  it('is a dry 5.6 km lap that breathes between 6 and 14 m', () => {
+    expect(pg.lapLengthM).toBeGreaterThan(5400);
+    expect(pg.lapLengthM).toBeLessThan(5700);
     const { loop, forks } = pg.course;
     const width = loop.map((s) => 2 * s.half);
     expect(Math.min(...width)).toBeCloseTo(6, 1);
@@ -111,6 +111,20 @@ describe('Altai ground', () => {
       checked++;
     }
     expect(checked).toBeGreaterThan(8);
+  });
+
+  it('carries on into the fork through the forest, level with the road\'s own map', () => {
+    const [main, fork] = pg.soils.maps;
+    expect(pg.soils.maps.length).toBe(2);
+    let inFork = 0;
+    for (const p of pg.course.forks[0]) {
+      const at = fork.locate(p.x, p.z);
+      if (!at) continue; // its very ends, on the road
+      const margin = fork.margin(at.s, at.l), h = fork.h[fork.index(at.s, at.l)];
+      if (margin > 3) { expect(fork.weight(at.s, at.l)).toBeCloseTo(1); inFork++; }
+      if (margin < .3) { expect(Math.abs(h)).toBeLessThan(.012); expect(main.locate(p.x, p.z, .5)).not.toBeNull(); }
+    }
+    expect(inFork).toBeGreaterThan(35);
   });
 
   it('gives way under a sliding wheel, piles the earth up beside it, and does so the same way every time', () => {

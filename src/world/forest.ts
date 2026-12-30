@@ -10,7 +10,7 @@ import {
 import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { U } from '../look/uniforms';
-import type { PathIndex } from './course';
+import type { PathIndex, Station } from './course';
 import { foliageAtlas, mipChain, pictureTexture } from './foliage';
 import { mulberry32, noise, sat } from './relief';
 import { HALF_WORLD } from './terrain';
@@ -40,7 +40,8 @@ export interface Tree {
 }
 
 /** The same trees for every player, with a collider wherever a car can get to. */
-export function plantForest(height: Height, roads: PathIndex[], rng: () => number, rapier: typeof RAPIER, world: RAPIER.World): Tree[] {
+export function plantForest(height: Height, roads: PathIndex[], rng: () => number, rapier: typeof RAPIER, world: RAPIER.World,
+  avenue: { loop: Station[]; rows: [number, number, number][] }): Tree[] {
   const trees: Tree[] = [], own = mulberry32(6143);
   for (let i = 0; i < 36000; i++) {
     const x = 180 + rng() * (HALF_WORLD - 190), z = -HALF_WORLD + 10 + rng() * (HALF_WORLD + 330);
@@ -63,6 +64,15 @@ export function plantForest(height: Height, roads: PathIndex[], rng: () => numbe
     trees.push({ x, y: h - .12, z, yaw, scale, stretch: .9 + keep * .35, tone, lean, variant });
     if (gap < 40) world.createCollider(rapier.ColliderDesc.cylinder(2, Math.max(.1, o.trunk * scale)).setTranslation(x, h + 1.8, z));
   }
+  // windbreaks: rows of birches planted along the open road
+  for (const [from, to, side] of avenue.rows) avenue.loop.forEach((s, i) => {
+    if (s.s < from || s.s > to || i % 2 || own() < .14) return;
+    const out = side * (s.half + 5.6 + own() * .9), x = s.x - s.tz * out, z = s.z + s.tx * out, variant = own() < .65 ? 5 : 6, scale = .82 + own() * .4;
+    if (roads.some((r) => { const q = r.nearest(x, z); return q.dist - q.half < 4.6; })) return;
+    const y = height(x, z);
+    trees.push({ x, y: y - .12, z, yaw: own() * 6.283, scale, stretch: .95 + own() * .3, tone: .85 + own() * .3, lean: (own() - .5) * .08, variant });
+    world.createCollider(rapier.ColliderDesc.cylinder(2, TREES[variant].trunk * scale).setTranslation(x, y + 1.8, z));
+  });
   return trees;
 }
 

@@ -16,6 +16,9 @@ export interface CourseData {
   roadside: [number, number];
   /** The village street between two lap distances. */
   village: [number, number];
+  /** Power lines and rows of birches along the road: [from, to, side], side 1 = right. */
+  wires: [number, number, number][];
+  birches: [number, number, number][];
   /** Rough alternatives that leave the road at `from` and rejoin it at `to`. */
   forks: { name: string; from: number; to: number; via: [number, number][]; width: number }[];
 }

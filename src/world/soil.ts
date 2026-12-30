@@ -3,7 +3,7 @@
 // Changes only depend on the wheels' path, so clients that see the same cars get the same ground.
 import * as THREE from 'three/webgpu';
 import type { SoilContact, SoilHit, WheelState } from '../sim/vehicle';
-import type { Course } from './course';
+import type { Course, PathIndex, Station } from './course';
 import { blend, ease, noise, sat } from './relief';
 
 /** Cell size, and half the width the map covers (m). */
@@ -73,11 +73,16 @@ export class Soil implements SoilContact {
   private readonly dirty = new THREE.Box2().makeEmpty();
   private stage: THREE.DataTexture | null = null;
 
-  constructor(course: Course, readonly range: [number, number], private readonly base: (x: number, z: number) => number) {
-    const [from, to] = range, { loop, length } = course, n = loop.length, spacing = length / n;
+  /**
+   * The stretch `range` of the lap; or, with `fork`, that whole fork as far as it lies outside the map of
+   * the road it leaves (`road`), where the two maps meet.
+   */
+  constructor(course: Course, readonly range: [number, number], private readonly base: (x: number, z: number) => number,
+    private readonly fork?: { path: Station[]; road: PathIndex }) {
+    const [from, to] = range, loop = fork?.path ?? course.loop, n = loop.length, spacing = fork ? loop[n - 1].s / (n - 1) : course.length / n;
     this.length = to - from;
     this.ns = Math.round(this.length / CELL);
-    const at = (i: number) => loop[(i % n + n) % n];
+    const at = (i: number) => loop[fork ? Math.min(n - 1, Math.max(0, i)) : (i % n + n) % n];
     const bends = (i: number) => (at(i - 1).curvature + 2 * at(i).curvature + at(i + 1).curvature) / 4;
     for (let k = 0; k <= this.length / ROW + .5; k++) {
       const u = (from + k * ROW) / spacing, i = Math.floor(u), t = u - i;
@@ -97,7 +102,7 @@ export class Soil implements SoilContact {
     this.pack = new Float32Array(count);
     this.cover = new Float32Array(count);
     this.floor = new Float32Array(count);
-    this.joinForks(course.forks);
+    if (!fork) this.joinForks(course.forks);
     this.lay();
     this.wearIn();
 
@@ -158,7 +163,20 @@ export class Soil implements SoilContact {
 
   /** 1 inside the map, easing to 0 towards its rim, where it must meet the plain ground. */
   weight(s: number, l: number): number {
-    return ease(sat((HALF - .6 - Math.abs(l)) / 1.5)) * ease(sat((Math.min(s, this.length - s) - .3) / 6));
+    return ease(sat((HALF - .6 - Math.abs(l)) / 1.5)) * this.along(this.margin(s, l));
+  }
+
+  get isFork(): boolean {
+    return !!this.fork;
+  }
+
+  private along(margin: number): number {
+    return ease(sat(this.fork ? (margin - .6) / 1.5 : (margin - .3) / 6));
+  }
+
+  /** Metres from the map's end: from its first or last row, or from the map of the road the fork joins (negative inside it). */
+  margin(s: number, l: number): number {
+    return this.fork ? this.fork.road.nearest(...this.world(s, l)).dist - HALF : Math.min(s, this.length - s);
   }
 
   frame(s: number, out: Frame = {} as Frame): Frame {
@@ -377,13 +395,14 @@ export class Soil implements SoilContact {
     const { ns, nl } = this, from = this.range[0];
     const bigs = this.slowly((s, l) => noise((s + from) / 2.3, l / 1.7 + 50) - .5), mids = this.slowly((s, l) => noise((s + from) / .62, l / .55 + 90) - .5);
     const holes = this.slowly((s, l) => sat(noise((s + from) / 1.5 + 7, l / 1.1 + 11) * 5.2 - 4.25)), edges = this.slowly((s, l) => this.edge(s, l));
-    const across = Float32Array.from({ length: nl }, (_, i) => this.weight(this.length / 2, (i + .5) * CELL - HALF));
+    const across = Float32Array.from({ length: nl }, (_, i) => ease(sat((HALF - .6 - Math.abs((i + .5) * CELL - HALF)) / 1.5)));
+    const margins = this.fork ? this.slowly((s, l) => Math.min(20, this.margin(s, l))) : null;
     for (let j = 0; j < ns; j++) {
-      const s = (j + .5) * CELL, S = s + from, along = this.weight(s, 0);
+      const s = (j + .5) * CELL, S = s + from, along = this.weight(s, 0), margin = margins?.(j);
       const big = bigs(j), mid = mids(j), hole = holes(j), edge = edges(j);
       const wander = (noise(S / 9, 3) - .5) * .8, grown = sat(noise(S / 2.7, 77) * 2.4 - .55);
       for (let i = 0; i < nl; i++) {
-        const l = (i + .5) * CELL - HALF, k = i + j * nl, w = along * across[i];
+        const l = (i + .5) * CELL - HALF, k = i + j * nl, w = (margin ? this.along(margin[i]) : along) * across[i];
         const verge = sat((edge[i] + .7 + big[i] * 1.6) / 1.3);
         if (w > 0) {
           const small = noise(S / .19, l / .17 + 20) - .5;
@@ -537,5 +556,26 @@ export class Soil implements SoilContact {
       renderer.copyTextureToTexture(stage, this.texture, region, to.set(c * this.nl + i, PAD + j - c * COLUMN));
     }
     this.dirty.makeEmpty();
+  }
+}
+
+/** Several maps as one ground for the wheels. Where two meet, the first one counts. */
+export class Soils implements SoilContact {
+  constructor(readonly maps: Soil[]) {}
+
+  contact(top: THREE.Vector3, down: THREE.Vector3, reach: number): SoilHit | null | undefined {
+    for (const m of this.maps) {
+      const hit = m.contact(top, down, reach);
+      if (hit !== undefined) return hit;
+    }
+    return undefined;
+  }
+
+  work(i: number, w: WheelState, forward: THREE.Vector3, loadShare: number, dt: number): void {
+    for (const m of this.maps) m.work(i, w, forward, loadShare, dt);
+  }
+
+  upload(renderer: THREE.Renderer): void {
+    for (const m of this.maps) m.upload(renderer);
   }
 }
