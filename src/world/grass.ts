@@ -174,7 +174,7 @@ function grassMaterial(g: Ground, o: Range): THREE.MeshStandardNodeMaterial {
   const light = slopeLight(g, centre, lean.mul(t).mul(.16).add(dir.mul(.05)) as unknown as V2);
 
   // Light only reaches down so far between the stems. Looking into the sun, tips and plumes glow.
-  const shade = smoothstep(-.05, .95, t).mul(.78).add(.22);
+  const shade = smoothstep(-.05, .95, t).mul(.66).add(.34);
   const depth = mix(shade, float(1), max(float(1).sub(edge).mul(.45), o.merge * .62));
   const tint = grassTint(patches);
   const leafTone = strawTone(dry).mul(tint).mul(look.y).mul(rnd.z.mul(.26).add(.87)).mul(gust.mul(t).mul(.62).add(.8));

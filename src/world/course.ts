@@ -3,6 +3,7 @@
 import * as THREE from 'three/webgpu';
 import { ease, sat } from './numbers';
 import type { Station } from './path';
+import { snapToTiles } from './soilTrack';
 
 export { PathIndex, type Nearest, type Station } from './path';
 
@@ -13,6 +14,12 @@ export interface CourseData {
   width: [number, number][];
   /** Jumps: [distance, height, lead-in, drop-off] in metres. */
   crests: [number, number, number, number][];
+  /** Fixed road heights over water: [from, to, height above the lake, metres to ease in and out]. */
+  level: [number, number, number, number][];
+  /** The wooden bridge, between two lap distances: no ground is raised there. */
+  bridge: [number, number];
+  /** Where the road runs deep between earth banks. */
+  cutting: [number, number];
   /** Forest floor instead of gravel, between two lap distances. */
   forest: [number, number];
   /** The village street between two lap distances. */
@@ -30,6 +37,7 @@ export interface Course {
   length: number;
   crests: number[];
   village: [number, number];
+  bridge: [number, number];
 }
 
 type Height = (x: number, z: number) => number;
@@ -85,6 +93,7 @@ export function buildCourse(data: CourseData, ground: Height): Course {
       d -= length * Math.round(d / length);
       h += height * Math.exp(-1.45 * (d / (d < 0 ? lead : drop)) ** 2);
     }
+    for (const [from, to, height, ease_] of data.level) h += (height - h) * ease(1 - sat(Math.max(from - i * spacing, i * spacing - to) / ease_));
     return h;
   });
   const loop = stations(xz, y, (i) => widthAt(data.width, i * spacing, length) / 2, spacing, true);
@@ -106,5 +115,5 @@ export function buildCourse(data: CourseData, ground: Height): Course {
     });
     return stations(path.xz, heights, () => f.width / 2, path.length / (m - 1), false);
   });
-  return { loop, forks, length, crests: data.crests.map(([s]) => s), village: data.village };
+  return { loop, forks, length, crests: data.crests.map(([s]) => s), village: data.village, bridge: snapToTiles(data.bridge, length) };
 }

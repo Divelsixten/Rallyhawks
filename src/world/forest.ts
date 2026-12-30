@@ -73,6 +73,16 @@ export function plantForest(height: Height, roads: PathIndex[], rng: () => numbe
     trees.push({ x, y: y - .12, z, yaw: own() * 6.283, scale, stretch: .95 + own() * .3, tone: .85 + own() * .3, lean: (own() - .5) * .08, variant });
     world.createCollider(rapier.ColliderDesc.cylinder(2, TREES[variant].trunk * scale).setTranslation(x, y + 1.8, z));
   });
+  // light groves of birch, with a larch here and there, on the island and along its shore
+  for (let i = 0; i < 2600; i++) {
+    const x = -HALF_WORLD + 20 + own() * 520, z = 230 + own() * (HALF_WORLD - 250), pick = own(), size = own(), yaw = own() * 6.283, y = height(x, z);
+    if (y < 1.1 || noise(x / 52 + 3, z / 52 + 8) < .56 + pick * .14) continue;
+    const gap = Math.min(...roads.map((r) => { const q = r.nearest(x, z); return q.dist - q.half; }));
+    if (gap < 4.4 || trees.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < 9)) continue;
+    const variant = pick < .1 ? 3 : pick < .6 ? 5 : 6, scale = .62 + size * .55;
+    trees.push({ x, y: y - .12, z, yaw, scale, stretch: .9 + own() * .3, tone: .85 + own() * .3, lean: (own() - .5) * .1, variant });
+    if (gap < 40) world.createCollider(rapier.ColliderDesc.cylinder(2, Math.max(.1, TREES[variant].trunk * scale)).setTranslation(x, y + 1.8, z));
+  }
   return trees;
 }
 

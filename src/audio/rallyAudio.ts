@@ -3,7 +3,7 @@ import type { Vehicle } from '../sim/vehicle';
 import { gearWhine, rasp, stoneHit, stoneRate } from './rallyModel';
 import type { AudioSystem } from './system';
 
-const WHINE = .05, STONE = .34, HITS = 10;
+const WHINE = .05, STONE = .34, HITS = 10, RUSH = .32;
 
 export class RallyAudio {
   /** Put the engine through this. */
@@ -12,6 +12,9 @@ export class RallyAudio {
   private readonly whine: GainNode;
   private readonly nodes: AudioNode[];
   private readonly hits: AudioBuffer[];
+  private readonly rush: { src: AudioBufferSourceNode; tone: BiquadFilterNode; gain: GainNode };
+  private wet = 0;
+  private plunge = 0;
   private due = 0;
   private playing = 0;
 
@@ -47,7 +50,17 @@ export class RallyAudio {
       osc.start();
       return { osc, pick };
     });
-    this.nodes = [input, clean, drive, shape, wet, tin, whine, soft];
+    // water under the floor: noise that swells with speed, with a thump of it on the way in
+    const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), wave = noise.getChannelData(0);
+    for (let i = 0; i < wave.length; i++) wave[i] = Math.random() * 2 - 1;
+    this.rush = { src: ctx.createBufferSource(), tone: ctx.createBiquadFilter(), gain: ctx.createGain() };
+    this.rush.src.buffer = noise;
+    this.rush.src.loop = true;
+    this.rush.tone.type = 'lowpass';
+    this.rush.gain.gain.value = 0;
+    this.rush.src.connect(this.rush.tone).connect(this.rush.gain).connect(sys.groups.surface);
+    this.rush.src.start();
+    this.nodes = [this.rush.tone, this.rush.gain, input, clean, drive, shape, wet, tin, whine, soft];
     this.hits = Array.from({ length: HITS }, () => {
       const data = stoneHit(ctx.sampleRate, Math.random), buffer = ctx.createBuffer(1, data.length, ctx.sampleRate);
       buffer.copyToChannel(data, 0);
@@ -60,6 +73,13 @@ export class RallyAudio {
     const s = gearWhine({ wheelRadS: v.forwardSpeed / v.t.wheelRadius, gear: v.gear, finalDrive: v.t.finalDrive, load: v.throttleInput, shifting: v.shiftTimer > 0 });
     this.whine.gain.setTargetAtTime(s.whine * WHINE, now, .03);
     for (const { osc, pick } of this.tones) osc.frequency.setTargetAtTime(Math.min(6000, Math.max(20, pick(s))), now, .02);
+
+    const wet = v.wheels.filter((w) => w.inContact && w.surface === 'water').length / 4, fast = Math.min(v.speedKmh / 80, 1);
+    if (wet > 0 && this.wet === 0) this.plunge = fast;
+    this.wet = wet;
+    this.plunge *= Math.exp(-dt * 3.5);
+    this.rush.gain.gain.setTargetAtTime(RUSH * (wet * fast + this.plunge), now, .04);
+    this.rush.tone.frequency.setTargetAtTime(500 + 2600 * fast + 1800 * this.plunge, now, .05);
 
     const { rate, force } = stoneRate(v.wheels, v.speedKmh);
     this.due += rate * dt;
@@ -85,6 +105,7 @@ export class RallyAudio {
   }
 
   dispose(): void {
+    this.rush.src.stop();
     for (const { osc } of this.tones) osc.stop();
     for (const n of this.nodes) n.disconnect();
   }

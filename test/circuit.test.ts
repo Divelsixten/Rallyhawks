@@ -99,7 +99,7 @@ describe('Steppe timing and recovery', () => {
     expect(outsideTerrain(new Vector3(0, WATER_Y - 1, 0))).toBe(true);
   });
 
-  it('keeps the timer idle during the actual Rapier spawn drop and recovers after straight driving', async () => {
+  it('keeps the timer idle during the actual Rapier spawn drop and recovers from the lake', async () => {
     const r = await initPhysics();
     const car = json('cars/swift');
     const v = new Vehicle(r, world, loadCarTuning(json('cars_tuning'), car, 'swift'), pg.surfaceAt, car.wheel_pos_cm);
@@ -111,6 +111,9 @@ describe('Steppe timing and recovery', () => {
     recovered = 0; // exclude initial spawn
     for (let i = 0; i < 240; i++) sim.advance(1 / 60, noInput());
     expect(c.elapsed).toBe(0);
+    v.teleport(new Vector3(-500, pg.heightAt(-500, 600) + .4, 600), 0); // on the island, facing the water
+    sim.snap();
+    c.snap(v.position);
     for (let i = 0; i < 2400 && !recovered; i++) sim.advance(1 / 60, { ...noInput(), digitalSteer: true, throttle: 1 });
     expect(recovered).toBe(1);
     expect(c.elapsed).toBeGreaterThan(0);
@@ -118,6 +121,37 @@ describe('Steppe timing and recovery', () => {
     expect(v.airTime).toBe(0);
     expect(pg.surfaceAt(null as never, undefined, v.position)).toBe('gravel');
     world.removeRigidBody(v.body);
+  });
+
+  it('wades through the ford: slower than on gravel, over stones that keep no tracks', async () => {
+    const r = await initPhysics(), car = json('cars/vaz2108'), [from, to] = json('altai-course').level[1];
+    const run = (s: number) => {
+      const v = new Vehicle(r, world, loadCarTuning(json('cars_tuning'), car, 'vaz2108'), pg.surfaceAt, car.wheel_pos_cm);
+      v.arcade = createArcade(v);
+      v.soil = pg.soils;
+      const sim = new Simulation(world, v), pose = pg.road.pose(s, 1, 0, .3);
+      v.teleport(pose.position, pose.yawDeg);
+      sim.snap();
+      for (let i = 0; i < 60; i++) sim.advance(1 / 60, noInput());
+      v.launch(22);
+      let wet = 0, up = 1;
+      for (let i = 0; i < 60; i++) { sim.advance(1 / 60, noInput()); wet += pg.waterAt(v.position) === null ? 0 : 1; up = Math.min(up, v.up.y); }
+      world.removeRigidBody(v.body);
+      return { kmh: v.speedKmh, wet, up };
+    };
+    const ford = run(from + 8), dry = run(2500);
+    console.log(ford, dry);
+    expect(ford.wet).toBeGreaterThan(55);
+    expect(dry.wet).toBe(0);
+    expect(ford.kmh).toBeLessThan(dry.kmh - 8);
+    expect(ford.kmh).toBeGreaterThan(35);
+    expect(ford.up).toBeGreaterThan(.95);
+    const { soil } = pg, tile = Math.floor((from + to) / 2 / soil.track.step / 125);
+    soil.need(tile);
+    const at = tile % soil.track.ring * 125 * 400;
+    let give = 0;
+    for (let k = at; k < at + 125 * 400; k++) give = Math.max(give, soil.h[k] - soil.floor[k]);
+    expect(give).toBeLessThan(.01);
   });
 
   it('rounds before splitting minutes and seconds', () => {

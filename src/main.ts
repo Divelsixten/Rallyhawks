@@ -20,6 +20,7 @@ import { QUALITY } from './look/quality';
 import { AUTO_DEFAULTS, AutoQuality, initialRung } from './look/autoQuality';
 import { Fx } from './fx/fx';
 import type { FxJson } from './fx/config';
+import { wading } from './world/lake';
 import { CarEvents, mainSurface } from './game/carEvents';
 import { events as fxEvents } from './game/events';
 import { createRenderer, dofOptions, gpuName, lookOverrides, type DofJson } from './boot';
@@ -120,6 +121,7 @@ async function main() {
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, { enabled: params.get('fx') !== '0' });
   fx.setQuality(look.qualityName);
   const carEvents = new CarEvents();
+  carEvents.waterAt = playground.waterAt;
 
   look.onQuality = (q, name) => {
     for (const p of plants) p.setQuality(q.plants);
@@ -217,6 +219,8 @@ async function main() {
     camState.rpmNorm = vehicle.t.maxRpm > 0 ? vehicle.rpm / vehicle.t.maxRpm : 0;
     camState.slip = Math.min(maxSlip, 1.5);
     camState.surface = mainSurface(vehicle);
+    camState.inWater = playground.waterAt(vehicle.position) !== null;
+    wading.value += ((camState.inWater ? Math.min(vehicle.speedKmh / 80, 1) : 0) - wading.value) * Math.min(1, dt * 6);
     camState.wheelsInContact = vehicle.wheelsInContact;
     camState.throttle = vehicle.input.throttle;
     camState.tug = vehicle.torqueSteer;

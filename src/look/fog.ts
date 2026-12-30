@@ -6,6 +6,9 @@ import { Fn, abs, cameraPosition, dot, exp2, float, length, max, min, output, po
 
 type V3 = THREE.Node<'vec3'>;
 
+/** Share of the grey haze that gives way to the sun's own colour when you look straight at it. */
+export const GOLD = .72;
+
 export const fogU = {
   density: uniform(0.003), // per metre
   falloff: uniform(0.008), // per metre
@@ -17,6 +20,8 @@ export const fogU = {
   dirExponent: uniform(6),
   dirStart: uniform(60),
   toSun: uniform(new THREE.Vector3(0, 1, 0)),
+  /** 1 = materials add the fog themselves, 0 = the post chain does (or nobody). */
+  inScene: uniform(1),
 };
 
 /** Transmittance (x) and the fog colour to add (yzw) for a world position seen from `cam`. */
@@ -38,7 +43,8 @@ const fogTermsAt = Fn(([world, cam]: [V3, V3]) => {
   const dirLight = pow(saturate(dot(dir, fogU.toSun)), fogU.dirExponent);
   const dirFactor = saturate(exp2(shared.mul(max(len.sub(fogU.dirStart), 0)).negate()));
   const dirIn = fogU.dirColor.mul(dirLight).mul(float(1).sub(dirFactor));
-  const fogColour = fogU.color.mul(float(1).sub(transmittance)).add(dirIn);
+  // towards the sun its gold takes the place of the grey haze; the two on top of each other burn out to white
+  const fogColour = fogU.color.mul(float(1).sub(dirLight.mul(GOLD))).mul(float(1).sub(transmittance)).add(dirIn);
   return vec4(transmittance, fogColour);
 });
 

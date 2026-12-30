@@ -108,7 +108,7 @@ for (const [style, grip] of [['steady', 5], ['fast', 8]] as const) if (part(styl
   sim.onStep = dt => clock.step(dt, v.position, v.velocity);
   const laps: number[] = [];
   let off = 0, where = 0, air = 0;
-  for (let i = 0; i < 520 / step && clock.lap < 3; i++) {
+  for (let i = 0; i < 640 / step && clock.lap < 3; i++) {
     const p = road.project(v.position), over = Math.abs(p.lateral) - p.halfWidth;
     if (over > off) { off = over; where = p.s; }
     air = Math.max(air, v.airTime);
@@ -124,7 +124,7 @@ for (const [style, grip] of [['steady', 5], ['fast', 8]] as const) if (part(styl
 
 // The living soil remembers every pass. After a long race it must still carry a car at speed:
 // 24 passes through the tight bend, then the whole forest and a stretch of gravel in both styles.
-if (part('soil')) for (const [[from, to], passes] of [[[1935, 2045], 24], [json('altai-course').forest, 4], [[200, 700], 6]] as const) {
+if (part('soil')) for (const [[from, to], passes] of [[[1266, 1376], 24], [json('altai-course').forest, 4], [[2500, 3000], 6]] as const) {
   const { soil } = pg, tile = Math.floor((from + to) / 2 / soil.track.step / ROWS), at = () => { soil.need(tile); return soil.h.slice(tile % soil.track.ring * ROWS * 400, (tile % soil.track.ring + 1) * ROWS * 400); };
   const first = at(), rows = [];
   for (let pass = 1; pass <= passes; pass++) {

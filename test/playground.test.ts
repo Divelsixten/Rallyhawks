@@ -38,24 +38,47 @@ describe('Altai circuit', () => {
     }
   });
 
-  it('is a dry 5.6 km lap that breathes between 6 and 14 m', () => {
-    expect(pg.lapLengthM).toBeGreaterThan(5400);
-    expect(pg.lapLengthM).toBeLessThan(5700);
+  it('is a 6.2 km lap that breathes between 6 and 14 m, dry but for the ford', () => {
+    expect(pg.lapLengthM).toBeGreaterThan(6100);
+    expect(pg.lapLengthM).toBeLessThan(6350);
     const { loop, forks } = pg.course;
     const width = loop.map((s) => 2 * s.half);
     expect(Math.min(...width)).toBeCloseTo(6, 1);
     expect(Math.max(...width)).toBeCloseTo(14, 1);
+    const { level: [, [wetFrom, wetTo]] } = loadDem().course, { bridge } = pg.course, main = new Set(loop);
     for (const s of [...loop, ...forks.flat()]) {
-      expect(pg.heightAt(s.x, s.z)).toBeGreaterThan(WATER_Y + .8);
-      expect(pg.surfaceAt(null as never, undefined, new THREE.Vector3(s.x, 0, s.z))).toBe('gravel');
+      const y = pg.heightAt(s.x, s.z), on = (from: number, to: number) => main.has(s) && s.s > from && s.s < to;
+      if (on(bridge[0] - 4, bridge[1] + 4)) continue;
+      if (on(wetFrom - 24, wetTo + 24)) {
+        expect(y).toBeGreaterThan(WATER_Y - .3); // shallow enough to drive through
+        if (on(wetFrom, wetTo)) expect(pg.surfaceAt(null as never, undefined, new THREE.Vector3(s.x, y, s.z))).toBe('water');
+        continue;
+      }
+      expect(y).toBeGreaterThan(WATER_Y + .5);
+      expect(pg.surfaceAt(null as never, undefined, new THREE.Vector3(s.x, y, s.z))).toBe('gravel');
     }
     // a fork is shorter than the road it bypasses
     for (const [i, f] of loadDem().course.forks.entries()) expect(forks[i].at(-1)!.s - 48).toBeLessThan(f.to - f.from);
   });
 
+  it('crosses the lake on planks, with water under them and no soil on them', () => {
+    const { loop, bridge } = pg.course, over = loop.filter((s) => s.s > bridge[0] + 4 && s.s < bridge[1] - 4);
+    expect(over.length).toBeGreaterThan(8);
+    for (const s of over) {
+      expect(pg.heightAt(s.x, s.z)).toBeLessThan(WATER_Y - .4);
+      const hit = world.castRay(new rapier.Ray({ x: s.x, y: s.y + 2, z: s.z }, { x: 0, y: -1, z: 0 }), 5, true);
+      expect(s.y + 2 - hit!.timeOfImpact).toBeCloseTo(s.y, 1);
+      const p = new THREE.Vector3(s.x, s.y, s.z);
+      expect(pg.surfaceAt(null as never, undefined, p)).toBe('rock');
+      expect(pg.soils.contact(p.clone().setY(s.y + .5), new THREE.Vector3(0, -1, 0), 1)).toBeUndefined();
+      expect(pg.road.sampleAt(s.s).p.y).toBeCloseTo(s.y, 1);
+    }
+  });
+
   it('keeps the ribbon level across and free of steps along the road', () => {
     const { loop } = pg.course;
     loop.forEach((s, i) => {
+      if (s.s > pg.course.bridge[0] - 5 && s.s < pg.course.bridge[1] + 5) return;
       const at = (l: number) => pg.heightAt(s.x - s.tz * l, s.z + s.tx * l);
       expect(Math.abs(at(-s.half * .9) - at(s.half * .9))).toBeLessThan(.6);
       const next = loop[(i + 1) % loop.length];
@@ -97,7 +120,7 @@ describe('Altai ground', () => {
       for (let j = 0; j < ROWS; j++) for (const i of [0, NL - 1]) expect(Math.abs(soil.h[at(t) + j * NL + i])).toBeLessThan(.012);
       for (let k = at(t); k < at(t) + ROWS * NL; k++) if (!(soil.h[k] > -.27 && soil.h[k] < .3)) throw new Error(`soil at ${soil.h[k]} m`);
     }
-    for (const [s, l] of [[12.3, 2.2], [1739.9, -5], [2071.7, 6.4], [track.length - .4, 0]]) {
+    for (const [s, l] of [[12.3, 2.2], [1739.9, -5], [1402, 6.4], [track.length - .4, 0]]) {
       const back = track.locate(...track.world(s, l))!;
       expect(back.s).toBeCloseTo(s, 1);
       expect(back.l).toBeCloseTo(l, 2);
@@ -126,7 +149,7 @@ describe('Altai ground', () => {
 
   it('gives way under a sliding wheel, piles the earth up beside it, and does so the same way every time', () => {
     const run = () => {
-      const { loop, length } = pg.course, soil = new Soil({ stations: loop, lap: length, forest: [1520, 2400], forks: [] }, pg.heightAt), S = 2025;
+      const { loop, length } = pg.course, soil = new Soil({ stations: loop, lap: length, forest: loadDem().course.forest, forks: [] }, pg.heightAt), S = 1356;
       const [x0, z0] = soil.track.world(S, 4), [x1, z1] = soil.track.world(S + 3, 4), tile = Math.floor(S / soil.track.step / ROWS);
       for (const t of [tile - 1, tile, tile + 1]) soil.need(t);
       const before = soil.h.slice();
@@ -153,7 +176,7 @@ describe('Altai ground', () => {
 
   it('shows exactly one level of detail per chunk, fine ones near the camera', () => {
     const camera = new THREE.PerspectiveCamera();
-    camera.position.set(-628, 20, -526);
+    camera.position.set(-205, 60, -291);
     pg.update(camera);
     const chunks = (pg.group.getObjectByName('steppe-terrain') as THREE.Group).children as THREE.Mesh[];
     const shown = chunks.filter((m) => m.visible);
@@ -183,6 +206,7 @@ describe('Altai ground', () => {
       const centre = pixel(p.x,p.z);
       expect(data![centre]).toBeGreaterThan(250);
       expect(data![centre+3]).toBeLessThan(6);
+      if (pg.heightAt(p.x,p.z) < WATER_Y + 1.6) continue; // the beach has no ruts
       const right = pixel(p.x-2.5*dz,p.z+2.5*dx);
       const left = pixel(p.x+2.5*dz,p.z-2.5*dx);
       expect(data![right+1]).toBeGreaterThan(128);

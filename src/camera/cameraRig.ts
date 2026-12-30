@@ -404,7 +404,7 @@ export class CameraRig {
         this.gravelAccum = 0;
       }
     } else if (t.inWater && speedKmh > 18) {
-      this.triggerDirt(dt * 0.9, 'water');
+      this.triggerDirt(dt * 0.3, 'water');
     } else {
       this.gravelAccum = Math.max(0, this.gravelAccum - dt * 0.25);
     }

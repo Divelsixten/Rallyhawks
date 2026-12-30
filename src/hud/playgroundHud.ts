@@ -60,7 +60,7 @@ export class PlaygroundHud {
     const k = Math.round(Math.abs(speedKmh));
     this.speedEl.textContent = String(k);
     this.gearEl.textContent = gear < 0 ? 'R' : gear === 0 ? 'N' : String(gear);
-    this.surfaceEl.textContent = surface === 'grass' ? 'STEPPE' : surface.toUpperCase();
+    this.surfaceEl.textContent = surface === 'grass' ? 'STEPPE' : surface === 'rock' ? 'TIMBER' : surface.toUpperCase();
     this.lapNumEl.textContent = String(lap);
     this.lapTimeEl.textContent = fmtTime(lapTimeS);
     if (bestLapS !== null) {

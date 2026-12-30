@@ -64,7 +64,7 @@ function stump(r: Rng, snapped: boolean): THREE.BufferGeometry {
   return shape(parts);
 }
 
-function material(detail: THREE.DataTexture, rock: boolean): THREE.MeshLambertNodeMaterial {
+export function material(detail: THREE.DataTexture, rock: boolean): THREE.MeshLambertNodeMaterial {
   const mat = new THREE.MeshLambertNodeMaterial(), p = positionWorld, l = positionLocal;
   const grain = texture(detail, vec2(p.x.add(p.y.mul(.7)), p.z.sub(p.y.mul(.6))).div(3.1)), fine = texture(detail, vec2(p.x.sub(p.y), p.z.add(p.y)).div(.9));
   const wood = attribute('aWood', 'float') as unknown as N;
