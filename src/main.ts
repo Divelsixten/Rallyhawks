@@ -69,10 +69,9 @@ async function main() {
   const playground = buildPlayground(dem, rapier, world);
   scene.add(playground.group);
 
-  const drivesLike = car.drives_like ?? CAR_ID;
   const model = await loadCarModel(car);
   scene.add(model.root);
-  const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, drivesLike);
+  const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, CAR_ID);
   const vehicle = new Vehicle(rapier, world, tuning, playground.surfaceAt, car.wheel_pos_cm);
   vehicle.soil = playground.soils;
   const arcade = createArcade(vehicle);
@@ -116,7 +115,7 @@ async function main() {
   const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants), playground.deadwood];
   scene.add(...plants.map((p) => p.group));
 
-  const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: drivesLike }, { enabled: params.get('fx') !== '0' });
+  const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, { enabled: params.get('fx') !== '0' });
   fx.setQuality(look.qualityName);
   const carEvents = new CarEvents();
 
@@ -144,7 +143,7 @@ async function main() {
   const controls = new Controls();
   const pgHud = new PlaygroundHud(document.body);
   const debugHud = new FrameHud(document.body, backend);
-  void startPlaygroundAudio(vehicle, drivesLike, chase.camera, params).catch(() => {});
+  void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params).catch(() => {});
 
   addEventListener('keydown', (e) => {
     if (e.repeat) return;
@@ -199,7 +198,7 @@ async function main() {
 
     model.root.position.copy(sim.renderPos);
     model.root.quaternion.copy(sim.renderRot);
-    model.pose(vehicle.wheelAngleDeg * (Math.PI / 180), vehicle.wheels);
+    model.pose(vehicle.wheelAngleDeg * (Math.PI / 180), vehicle.wheels, vehicle.torqueSteer);
 
     let maxSlip = 0;
     for (let i = 0; i < vehicle.wheels.length; i++) {
@@ -214,6 +213,7 @@ async function main() {
     camState.surface = mainSurface(vehicle);
     camState.wheelsInContact = vehicle.wheelsInContact;
     camState.throttle = vehicle.input.throttle;
+    camState.tug = vehicle.torqueSteer;
     camState.brake = vehicle.input.brake;
     camState.yawRateDeg = vehicle.yawRateDeg;
     camState.bodySlipDeg = vehicle.bodySlipDeg;

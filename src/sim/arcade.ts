@@ -38,6 +38,9 @@ export class Arcade implements ArcadeLayer {
   private pwCountersteerScale = 1;
   private tcSpinScale = 1;
   private tcCap = 1;
+  /** Lift-off oversteer in force, 0..1, and the throttle of a moment ago. */
+  lift = 0;
+  private power = 0;
   // debug readouts
   dbgStabYaw = 0;
   dbgCountersteer = 0;
@@ -59,6 +62,17 @@ export class Arcade implements ArcadeLayer {
     this.time += dt;
     this.updateHandbrake(v, dt);
     this.updatePowerSlide(v, dt);
+    this.updateLift(v, dt);
+  }
+
+  /** Off the power in a bend: weight goes to the front, the tail gets light and comes round. Power or opposite lock ends it. */
+  private updateLift(v: Vehicle, dt: number): void {
+    const { throttle, brake } = v.input, sm = v.smoothedSteer;
+    this.power += (throttle - this.power) * (1 - Math.exp(-dt / (throttle > this.power ? .15 : .75)));
+    const dropped = brake > .1 && throttle > .1 ? 0 : clamp((this.power - throttle) * 1.6 - .3, 0, 1);
+    const wanted = v.a.lift_yaw_accel > 0 && v.wheelsInContact >= 3 && v.gear > 0 && sm * v.bodySlipDeg <= 0
+      ? dropped * ramp(v.speedKmh, 35, 65) * ramp(Math.abs(sm), .08, .45) * (1 - ramp(Math.abs(v.bodySlipDeg), 22, 38)) : 0;
+    this.lift = interpConstantTo(this.lift, wanted, dt, wanted > this.lift ? 7 : 5);
   }
 
   private updateHandbrake(v: Vehicle, dt: number): void {
@@ -204,7 +218,7 @@ export class Arcade implements ArcadeLayer {
     if (i < 2) return lerp(1, A.power_front_grip, v.powerUnder);
     const hb = lerp(1, A.handbrake_rear_grip, v.handbrakeEngage);
     const pw = Math.max(0.2, lerp(1, A.power_rear_grip, v.powerStrength));
-    return hb * pw;
+    return hb * pw * lerp(1, A.lift_rear_grip, this.lift);
   }
 
   // ---------------------------------------------------------------- forces
@@ -227,6 +241,11 @@ export class Arcade implements ArcadeLayer {
         if (A.power_countersteer_cancels > 0.5 && this.powerCountersteer) dir = 0;
         yaw += dir * A.power_yaw_accel * v.powerStrength;
       }
+      yaw += v.smoothedSteer * A.lift_yaw_accel * this.lift;
+      // the locked differential drags the nose into the bend under power
+      if (A.pull_yaw_accel > 0 && v.gear > 0 && v.smoothedSteer * v.bodySlipDeg <= 0) {
+        yaw += v.smoothedSteer * A.pull_yaw_accel * ramp(v.throttleInput, .5, 1) * ramp(kmh, 15, 40) * (1 - ramp(kmh, 90, 150) * .6);
+      }
       if (v.handbrakeEngage > 0) {
         const rise = ramp(kmh, A.handbrake_min_kmh, A.handbrake_yaw_full_kmh);
         const fade = lerp(1, A.handbrake_yaw_high_speed_scale, ramp(kmh, A.handbrake_yaw_full_kmh, A.handbrake_yaw_fade_kmh));
@@ -234,7 +253,7 @@ export class Arcade implements ArcadeLayer {
         yaw += v.smoothedSteer * A.handbrake_yaw_accel * rise * fade * v.handbrakeEngage * (v.gear < 0 ? -1 : 1);
       }
       // stability assist: damp yaw that grows the slide, pull the nose back past the max slip angle
-      const stab = this.stabilityAssist * this.hbStabilityScale * this.pwStabilityScale;
+      const stab = this.stabilityAssist * this.hbStabilityScale * this.pwStabilityScale * lerp(1, A.lift_stability_scale, this.lift);
       const before = yaw;
       if (stab > 0 && fwdCms > 500) {
         const absSlip = Math.abs(v.bodySlipDeg);

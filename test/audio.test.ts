@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { CALIBRATION_DB, attenuate, crossfade, dbToLin, finalGain, groupGain, musicDuckTarget, stepDuck, voiceGain, type MixJson } from '../src/audio/mix';
 import { Blowoff, EngineSound, limiterEnv, rng, turboWhistle, type EngineInput, type EngineLayerSpec } from '../src/audio/engineModel';
+import { gearWhine, rasp, stoneHit, stoneRate } from '../src/audio/rallyModel';
 import { surfaceMix } from '../src/audio/surfaceModel';
 import type { AudioManifest } from '../src/audio/system';
 
@@ -306,5 +307,35 @@ describe('tyres', () => {
     expect(at(400)).toBeCloseTo(0.5);
     expect(at(650)).toBeCloseTo(1);
     expect(at(2000)).toBeCloseTo(1);
+  });
+});
+
+describe('rally car sounds', () => {
+  it('whines higher with speed, louder under load, and pauses for a shift', () => {
+    const at = (kmh: number, o = {}) => gearWhine({ wheelRadS: kmh / 3.6 / .29, gear: 3, finalDrive: 5, load: 1, shifting: false, ...o });
+    expect(at(100).gear).toBeCloseTo(at(50).gear * 2, 5);
+    expect(at(100).gear).toBeLessThan(2500);
+    expect(at(100).whine).toBeGreaterThan(at(100, { load: 0 }).whine);
+    expect(at(100, { shifting: true }).whine).toBe(0);
+    expect(at(0).whine).toBe(0);
+  });
+
+  it('throws stones at the floor on gravel, few in the forest, none in the air', () => {
+    const on = (o = {}) => Array.from({ length: 4 }, () => ({ inContact: true, surface: 'gravel', soilEarth: 0, latSlipCms: 0, longSlipCms: 0, ...o }));
+    expect(stoneRate(on(), 100).rate).toBeGreaterThan(8);
+    expect(stoneRate(on({ latSlipCms: 800 }), 100).rate).toBeGreaterThan(stoneRate(on(), 100).rate * 1.4);
+    expect(stoneRate(on({ soilEarth: 1 }), 100).rate).toBeLessThan(stoneRate(on(), 100).rate * .3);
+    expect(stoneRate(on({ inContact: false }), 100).rate).toBe(0);
+    expect(stoneRate(on(), 0).rate).toBe(0);
+  });
+
+  it('makes clean samples: silent ends, no clipping, silence stays silence', () => {
+    const hit = stoneHit(48000, rng(3)), curve = rasp(.55, 1025);
+    expect(hit.length).toBeLessThan(48000 * .16);
+    expect(Math.max(...hit.map(Math.abs))).toBeCloseTo(1, 5);
+    expect(Math.abs(hit[0]) + Math.abs(hit[hit.length - 1])).toBeLessThan(.01);
+    expect(curve[512]).toBeCloseTo(0, 6);
+    expect(Math.max(...curve.map(Math.abs))).toBeLessThanOrEqual(1);
+    for (let i = 1; i < curve.length; i++) expect(curve[i]).toBeGreaterThanOrEqual(curve[i - 1]);
   });
 });

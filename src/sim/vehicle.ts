@@ -290,7 +290,7 @@ export class Vehicle {
       const axle = front ? t.front : t.rear;
       const p = wheelPosCm[key];
       const corner = (t.massKg * (front ? frontShare : 1 - frontShare)) / 2;
-      const k = corner * (2 * Math.PI * TYRE.suspensionHz) ** 2;
+      const k = corner * (2 * Math.PI * (axle.ride_hz ?? TYRE.suspensionHz)) ** 2;
       const driven = t.drivetrain === 'AWD' || (t.drivetrain === 'FWD') === front;
       const driveShare = !driven ? 0 : nDriven === 2 ? 0.5 : (front ? 1 - t.frontRearSplit : t.frontRearSplit) / 2;
       this.defs.push({
@@ -393,7 +393,7 @@ export class Vehicle {
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     for (const w of this.wheels) w.omega = 0;
     this.hadContact.fill(false);
-    this.smoothedSteer = this.appliedSteer = 0;
+    this.smoothedSteer = this.appliedSteer = this.torqueSteer = 0;
     this.gear = 1;
     this.shiftTimer = 0;
     this.standstillBrakeTime = 0;
@@ -429,7 +429,7 @@ export class Vehicle {
     const { throttle, brake, handbrake } = this.standstillBrake(dt);
     this.updatePedals(dt, throttle, brake, handbrake);
     this.updateClutchKick(dt);
-    this.updateGearbox(dt, throttle, brake);
+    this.updateGearbox(dt, brake);
     this.updateTurbo(dt);
     // Smooth non-linear throttle curve (input^1.5) for crisp modulation & snappy full deflection
     const shapedThrottle = applyInputCurve(this.throttleInput, 1.5);
@@ -605,7 +605,7 @@ export class Vehicle {
       if (!w.inContact) continue;
       const prev = this.hadContact[i] ? this.prevCompression[i] : w.compression;
       const vel = (w.compression - prev) / dt;
-      let f = d.staticLoad + d.k * w.compression + d.c * vel;
+      let f = d.staticLoad + d.k * w.compression + d.c * (vel < 0 ? d.axle.rebound_scale ?? 1 : 1) * vel;
       if (w.compression > d.raise) f += d.k * TYRE.bumpStopRate * (w.compression - d.raise);
       const other = this.wheels[i ^ 1];
       if (other.inContact) f += d.axle.rollbar_scaling * d.k * (w.compression - other.compression);
@@ -643,8 +643,22 @@ export class Vehicle {
     }
     let steer = this.smoothedSteer * limit;
     if (this.arcade) steer = this.arcade.assistSteer(this, steer);
-    this.appliedSteer = clamp(steer + this.damageSteerPull, -1, 1);
+    this.updateTorqueSteer(dt);
+    this.appliedSteer = clamp(steer + this.damageSteerPull + this.torqueSteer * a.torque_steer, -1, 1);
     this.wheelAngleDeg = this.appliedSteer * s.max_angle_deg;
+  }
+
+  /** How the engine tugs at the steering of a front-driven car, -1..1: the front wheel with more load pulls towards the other side. */
+  torqueSteer = 0;
+
+  private updateTorqueSteer(dt: number): void {
+    const [l, r] = this.wheels;
+    let pull = 0;
+    if (this.a.torque_steer > 0 && this.gear > 0 && this.wheelsInContact >= 2) {
+      const calm = 1 - ramp(this.speedKmh, 60, 120);
+      pull = clamp((l.load - r.load) / Math.max(1, l.load + r.load) * 2, -1, 1) * ramp(this.throttleInput, .5, 1) * calm * (1 - ramp(Math.abs(this.smoothedSteer), .1, .5));
+    }
+    this.torqueSteer += (pull - this.torqueSteer) * (1 - Math.exp(-dt * 14));
   }
 
   damageSteerPull = 0;
@@ -759,7 +773,7 @@ export class Vehicle {
     return false;
   }
 
-  private updateGearbox(dt: number, _throttle: number, _brake: number): void {
+  private updateGearbox(dt: number, brake: number): void {
     const t = this.t;
     if (this.shiftTimer > 0) this.shiftTimer = Math.max(0, this.shiftTimer - dt);
     const ratio = this.gearRatio();
@@ -780,7 +794,7 @@ export class Vehicle {
       const norm = roadRpm(this.gear) / t.maxRpm;
       const rpmNorm = this.rpm / t.maxRpm;
       const wantsUp = norm > t.shiftUpRpmNorm || (rpmNorm > 0.96 && norm > 0.78);
-      if (wantsUp && this.gear < t.gearRatios.length) {
+      if (wantsUp && brake < .2 && this.gear < t.gearRatios.length) {
         this.gear++;
         this.shiftTimer = t.shiftTime;
         this.sinceShift = 0;
@@ -874,13 +888,13 @@ export class Vehicle {
     const wheelAsked: [number, number, number, number] = [0, 0, 0, 0];
 
     if (t.drivetrain === 'FWD') {
-      const [fl, fr] = applyLsDiff(totalWheelDriveT, this.wheels[0].omega, this.wheels[1].omega, this.wheels[0].inContact, this.wheels[1].inContact, isAccel);
-      const [afl, afr] = applyLsDiff(totalWheelAskedT, this.wheels[0].omega, this.wheels[1].omega, this.wheels[0].inContact, this.wheels[1].inContact, isAccel);
+      const [fl, fr] = applyLsDiff(totalWheelDriveT, this.wheels[0].omega, this.wheels[1].omega, this.wheels[0].inContact, this.wheels[1].inContact, isAccel, t.lsd);
+      const [afl, afr] = applyLsDiff(totalWheelAskedT, this.wheels[0].omega, this.wheels[1].omega, this.wheels[0].inContact, this.wheels[1].inContact, isAccel, t.lsd);
       wheelDrive[0] = fl; wheelDrive[1] = fr;
       wheelAsked[0] = afl; wheelAsked[1] = afr;
     } else if (t.drivetrain === 'RWD') {
-      const [rl, rr] = applyLsDiff(totalWheelDriveT, this.wheels[2].omega, this.wheels[3].omega, this.wheels[2].inContact, this.wheels[3].inContact, isAccel);
-      const [arl, arr] = applyLsDiff(totalWheelAskedT, this.wheels[2].omega, this.wheels[3].omega, this.wheels[2].inContact, this.wheels[3].inContact, isAccel);
+      const [rl, rr] = applyLsDiff(totalWheelDriveT, this.wheels[2].omega, this.wheels[3].omega, this.wheels[2].inContact, this.wheels[3].inContact, isAccel, t.lsd);
+      const [arl, arr] = applyLsDiff(totalWheelAskedT, this.wheels[2].omega, this.wheels[3].omega, this.wheels[2].inContact, this.wheels[3].inContact, isAccel, t.lsd);
       wheelDrive[2] = rl; wheelDrive[3] = rr;
       wheelAsked[2] = arl; wheelAsked[3] = arr;
     } else {
@@ -892,12 +906,12 @@ export class Vehicle {
       const rearShare = clamp(baseRear + centerShift, 0.35, 0.85);
       const frontT = totalWheelDriveT * (1 - rearShare);
       const rearT = totalWheelDriveT * rearShare;
-      const [fl, fr] = applyLsDiff(frontT, this.wheels[0].omega, this.wheels[1].omega, this.wheels[0].inContact, this.wheels[1].inContact, isAccel);
-      const [rl, rr] = applyLsDiff(rearT, this.wheels[2].omega, this.wheels[3].omega, this.wheels[2].inContact, this.wheels[3].inContact, isAccel);
+      const [fl, fr] = applyLsDiff(frontT, this.wheels[0].omega, this.wheels[1].omega, this.wheels[0].inContact, this.wheels[1].inContact, isAccel, t.lsd);
+      const [rl, rr] = applyLsDiff(rearT, this.wheels[2].omega, this.wheels[3].omega, this.wheels[2].inContact, this.wheels[3].inContact, isAccel, t.lsd);
       wheelDrive[0] = fl; wheelDrive[1] = fr; wheelDrive[2] = rl; wheelDrive[3] = rr;
 
-      const [afl, afr] = applyLsDiff(totalWheelAskedT * (1 - rearShare), this.wheels[0].omega, this.wheels[1].omega, this.wheels[0].inContact, this.wheels[1].inContact, isAccel);
-      const [arl, arr] = applyLsDiff(totalWheelAskedT * rearShare, this.wheels[2].omega, this.wheels[3].omega, this.wheels[2].inContact, this.wheels[3].inContact, isAccel);
+      const [afl, afr] = applyLsDiff(totalWheelAskedT * (1 - rearShare), this.wheels[0].omega, this.wheels[1].omega, this.wheels[0].inContact, this.wheels[1].inContact, isAccel, t.lsd);
+      const [arl, arr] = applyLsDiff(totalWheelAskedT * rearShare, this.wheels[2].omega, this.wheels[3].omega, this.wheels[2].inContact, this.wheels[3].inContact, isAccel, t.lsd);
       wheelAsked[0] = afl; wheelAsked[1] = afr; wheelAsked[2] = arl; wheelAsked[3] = arr;
     }
 
@@ -914,7 +928,8 @@ export class Vehicle {
         if (wRpm >= t.maxRpm) driveT = 0;
         else if (wRpm > t.maxRpm * 0.94) driveT *= clamp((t.maxRpm - wRpm) / (t.maxRpm * 0.06), 0, 1);
       }
-      let brakeT = brake * d.axle.brake_torque;
+      // left foot on the brake, right foot on the power: the driven fronts keep pulling, the rears steady the car
+      let brakeT = brake * d.axle.brake_torque * (d.front && d.driven && this.gear > 0 ? 1 - this.a.left_foot_share * throttle : 1);
       if (engineBraking && d.driven) brakeT += t.engineBrake * this.rpm;
       // Chaos ApplyInput: the handbrake replaces the wheel's brake torque while it is held
       if (handbrake > 0 && !d.front && d.axle.handbrake_torque > 0) brakeT = handbrake * d.axle.handbrake_torque;
@@ -986,7 +1001,7 @@ export class Vehicle {
       };
       let om = solve(w.omega, null);
       // combined slip
-      const alphaPeak = TYRE.slipAnglePeakDeg * (400 / Math.max(50, d.axle.cornering_stiffness)) ** TYRE.corneringExponent;
+      const alphaPeak = (d.axle.slip_peak_deg ?? TYRE.slipAnglePeakDeg) * (400 / Math.max(50, d.axle.cornering_stiffness)) ** TYRE.corneringExponent;
       const slipAngle = Math.atan2(vLat, Math.max(Math.abs(vLong), TYRE.slipAngleRefSpeed));
       // How hard the drive or the brake asks the tyre to push, relative to its longitudinal peak.
       // Chaos clips the force the wheel *asks for* to the grip, so a spinning or locked wheel keeps

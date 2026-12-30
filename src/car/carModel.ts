@@ -21,8 +21,8 @@ export interface CarModel {
   setLivery(l: Livery): void;
   /** Paint lerped toward `dirt` by `amount` 0..1 (the original's SetPaintGrime: damage and dust; rims stay clean). */
   setGrime(amount: number, dirt: string): void;
-  /** Front-wheel angle (rad, + = right) and each wheel's spin angle (rad) and suspension compression (m). */
-  pose(steer: number, wheels: { angle: number; compression: number }[]): void;
+  /** `tug`: how the engine pulls at the steering wheel, -1..1. Front-wheel angle (rad, + = right) and each wheel's spin angle (rad) and suspension compression (m). */
+  pose(steer: number, wheels: { angle: number; compression: number }[], tug?: number): void;
 }
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -91,14 +91,14 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       dirtColor.set(dirt);
       model.setLivery(livery);
     },
-    pose(steer, state) {
+    pose(steer, state, tug = 0) {
       WHEELS.forEach((k, i) => {
         const w = wheels[k], hub = hubs[k];
         w.rotation.z = -state[i].angle; // rolling forward (+X) turns the wheel about -Z
         hub.rotation.y = k[0] === 'f' ? -steer : 0;
         hub.position.y = hub.userData.restY + state[i].compression;
       });
-      if (steeringWheel) steeringWheel.quaternion.copy(lean!).multiply(roll.setFromAxisAngle(AXIS, steer * STEERING_RATIO));
+      if (steeringWheel) steeringWheel.quaternion.copy(lean!).multiply(roll.setFromAxisAngle(AXIS, steer * STEERING_RATIO + tug * .12));
     },
   };
   if (livery) model.setLivery(livery);

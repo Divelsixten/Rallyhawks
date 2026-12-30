@@ -1,0 +1,58 @@
+// What a stripped rally car adds to its engine, minus the Web Audio: the whine of straight-cut gears and stones
+// against the bare floor. Sound only; nothing here touches the drive.
+import { clamp, ramp } from './mix';
+
+export interface RallySound {
+  /** Tooth-mesh frequency of the gear in use (Hz) and of the final drive; loudness 0..1. */
+  gear: number;
+  final: number;
+  whine: number;
+}
+
+/** Straight-cut gears sing with the speed of their shafts, loudest under load, and fall silent while shifting. */
+export function gearWhine(o: { wheelRadS: number; gear: number; finalDrive: number; load: number; shifting: boolean }): RallySound {
+  const shaft = Math.abs(o.wheelRadS) / (2 * Math.PI) * o.finalDrive; // gearbox output, turns per second
+  const teeth = 31 - 3 * clamp(o.gear, 1, 5); // the driven wheel gets smaller with every gear
+  return {
+    gear: shaft * teeth, final: shaft * 11,
+    whine: o.gear === 0 || o.shifting ? 0 : ramp(shaft, 4, 45) * (.45 + .55 * clamp(o.load, 0, 1)),
+  };
+}
+
+/** Stones that hit the floor per second, and how hard (0..1). Damp forest floor throws few of them. */
+export function stoneRate(wheels: readonly { inContact: boolean; surface: string; soilEarth: number; latSlipCms: number; longSlipCms: number }[], kmh: number): { rate: number; force: number } {
+  let loose = 0, slip = 0;
+  for (const w of wheels) {
+    if (!w.inContact || (w.surface !== 'gravel' && w.surface !== 'dirt')) continue;
+    loose += .25 * (1 - .8 * clamp(w.soilEarth, 0, 1));
+    slip += .25 * ramp(Math.hypot(w.latSlipCms, w.longSlipCms), 150, 900);
+  }
+  const speed = ramp(kmh, 18, 120);
+  return { rate: loose * (22 * speed + 16 * slip * ramp(kmh, 5, 40)), force: clamp(.25 + .6 * speed + .3 * slip, 0, 1) };
+}
+
+/** One stone on sheet metal: a short click and a few badly damped modes of the panel. `r` returns 0..1. */
+export function stoneHit(sampleRate: number, r: () => number): Float32Array<ArrayBuffer> {
+  const n = Math.floor(sampleRate * (.07 + .08 * r())), out = new Float32Array(n), base = 260 + 520 * r();
+  const modes = [1, 1.59 + r() * .2, 2.41 + r() * .3, 3.7 + r() * .6, 5.9 + r()].map((k, i) => ({ w: 2 * Math.PI * base * k / sampleRate, a: (.3 + r()) / (1 + i * .55), d: (55 + 45 * i + 40 * r()) / sampleRate }));
+  let peak = 1e-6, dull = 0;
+  for (let i = 0; i < n; i++) {
+    dull += ((r() * 2 - 1) - dull) * .55;
+    let v = dull * Math.exp(-i / (sampleRate * .0022)) * 1.3;
+    for (const m of modes) v += m.a * Math.sin(m.w * i) * Math.exp(-m.d * i);
+    out[i] = v * Math.min(1, i / 12) * Math.min(1, (n - i) / 200);
+    peak = Math.max(peak, Math.abs(out[i]));
+  }
+  for (let i = 0; i < n; i++) out[i] /= peak;
+  return out;
+}
+
+/** Transfer curve that roughens the engine: a little lopsided, so it adds even and odd overtones, and never louder than 1. */
+export function rasp(amount: number, points = 1024): Float32Array<ArrayBuffer> {
+  const out = new Float32Array(points), k = 1 + 5 * amount, bias = .18 * amount, zero = Math.tanh(k * bias), top = Math.tanh(k * (1 + bias)) - zero;
+  for (let i = 0; i < points; i++) {
+    const x = i / (points - 1) * 2 - 1;
+    out[i] = clamp((Math.tanh(k * (x + bias)) - zero) / top, -1, 1);
+  }
+  return out;
+}
