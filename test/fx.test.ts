@@ -125,24 +125,41 @@ describe('car effects', () => {
     chip: new Pool('chip', 1536, chipGeometry(), mat, new Rng(6)),
     spark: new Pool('spark', 384, chipGeometry(), mat, new Rng(7)),
   });
-  it('raises dust on gravel from 12 km/h, more with slip, and chips only when sliding', () => {
-    const v = fakeVehicle();
-    const P = pools(), skids = new SkidMarks(64, mat, 0.025);
-    const fx = new CarFx(cfg, P, skids, new Rng(8), 0.19);
-    v.velocity.set(10 / 3.6, 0, 0); // 10 km/h: below the dust threshold
-    fx.update(v, 1, 0, false);
-    expect(P.dust.spawned).toBe(0);
+  const run = (set: (v: Vehicle) => void, damp = 0) => {
+    const v = fakeVehicle(), P = pools(), fx = new CarFx(cfg, P, new SkidMarks(64, mat, 0.025), new Rng(8), 0.19);
+    fx.dampAt = () => damp;
+    set(v);
+    for (let i = 0; i < 60; i++) fx.update(v, 1 / 60, i / 60, false);
+    return { dust: P.dust.spawned, chips: P.chip.spawned };
+  };
+  const slide = (v: Vehicle) => {
     v.velocity.set(100 / 3.6, 0, 0);
-    fx.update(v, 1, 0, false);
-    const straight = P.dust.spawned;
-    // 4 wheels x 16/s x rate_scale 2.4 x speed ramp 0.89 ~ 137 a second
-    expect(straight).toBeGreaterThan(120);
-    expect(straight).toBeLessThan(150);
-    expect(P.chip.spawned).toBe(0);
     for (const w of v.wheels) w.latSlipCms = 700;
-    fx.update(v, 1, 0, false);
-    expect(P.dust.spawned - straight).toBeGreaterThan(straight * 2); // x (1 + 1.3)
-    expect(P.chip.spawned).toBeGreaterThan(150);
+  };
+  it('raises a little dust on dry gravel, much more in a slide, and throws stones only then', () => {
+    expect(run((v) => v.velocity.set(10 / 3.6, 0, 0)).dust).toBe(0);
+    const straight = run((v) => v.velocity.set(100 / 3.6, 0, 0)), drift = run(slide);
+    expect(straight.dust).toBeGreaterThan(30);
+    expect(straight.chips).toBe(0);
+    expect(drift.dust).toBeGreaterThan(straight.dust * 2);
+    expect(drift.chips).toBeGreaterThan(150);
+  });
+  it('raises no dust in the woods or with wet wheels, but earth still flies', () => {
+    const woods = run(slide, 1);
+    expect(woods.dust).toBe(0);
+    expect(woods.chips).toBeGreaterThan(150);
+    const soil = run((v) => { slide(v); for (const w of v.wheels) w.soilEarth = 1; });
+    expect(soil.dust).toBe(0);
+    const v = fakeVehicle(), P = pools(), fx = new CarFx(cfg, P, new SkidMarks(64, mat, 0.025), new Rng(8), 0.19);
+    slide(v);
+    for (const w of v.wheels) w.surface = 'water';
+    fx.update(v, 1 / 60, 0, false);
+    for (const w of v.wheels) w.surface = 'gravel';
+    const before = P.dust.spawned;
+    for (let i = 0; i < 15; i++) fx.update(v, 1 / 60, 0, false);
+    expect(P.dust.spawned - before).toBeLessThan(6);
+    for (let i = 0; i < 400; i++) fx.update(v, 1 / 60, 0, false);
+    expect(P.dust.spawned - before).toBeGreaterThan(200);
   });
   it('lays skid marks while sliding, 35 cm per segment, and none across a teleport', () => {
     const v = fakeVehicle();
@@ -229,7 +246,8 @@ describe('exhaust', () => {
     const v = fakeVehicle();
     const flames = new Pool('flame', 256, chipGeometry(), mat, new Rng(10));
     const sparks = new Pool('spark', 384, chipGeometry(), mat, new Rng(11));
-    const ex = new Exhaust(cfg, 'kaze', [[-220, 45, 24]], 4.2, flames, sparks, new Rng(12));
+    const smoke = new Pool('dust', 512, chipGeometry(), mat, new Rng(13));
+    const ex = new Exhaust(cfg, 'kaze', [[-220, 45, 24]], 4.2, flames, sparks, smoke, new Rng(12));
     const got: boolean[] = [];
     const off = events.on('backfire', (e) => got.push(e.antilag));
     const pos = new THREE.Vector3(), rot = new THREE.Quaternion();
@@ -247,5 +265,6 @@ describe('exhaust', () => {
     expect(got.some((a) => a)).toBe(true); // kaze has anti-lag
     expect(flames.spawned).toBeGreaterThan(0);
     expect(sparks.spawned).toBeGreaterThan(0);
+    expect(smoke.spawned).toBeGreaterThan(100);
   });
 });

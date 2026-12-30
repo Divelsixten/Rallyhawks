@@ -830,7 +830,9 @@ export class Vehicle {
     if (this.rpm >= t.maxRpm) return 0; // limiter
     // Exaggerated rally acceleration punch in low/mid gears (important out of hairpins & up to crests)
     const accelPunch = this.gear === 1 ? 1.24 : this.gear === 2 ? 1.20 : this.gear === 3 ? 1.12 : 1.05;
-    return throttle * torqueShare(t, this.rpm / t.maxRpm) * this.appliedMaxTorque * accelPunch;
+    // strong away from rest, flatter from the middle of the speed range on
+    const pull = lerp(1, this.a.pull_high_speed_scale, clamp((this.speedKmh - this.a.pull_fade_start_kmh) / (this.a.pull_fade_full_kmh - this.a.pull_fade_start_kmh), 0, 1));
+    return throttle * torqueShare(t, this.rpm / t.maxRpm) * this.appliedMaxTorque * accelPunch * pull;
   }
 
   /** Friction coefficient for wheel i on its surface, before the arcade multipliers. */
@@ -967,7 +969,9 @@ export class Vehicle {
       const muBase = this.surfaceGrip(i) * w.soilGrip;
       const boostGrip = this.compressionBoostTimer > 0 ? 1.25 : 1;
       const muLat = muBase * arcadeGrip * tireProf.latMult * boostGrip;
-      const muLong = muBase * tireProf.longMult * boostGrip;
+      // driven wheels bite harder while pulling away
+      const launch = driveT > 0 ? lerp(this.a.launch_grip, 1, clamp(this.speedKmh / this.a.launch_fade_kmh, 0, 1)) : 1;
+      const muLong = muBase * tireProf.longMult * boostGrip * launch;
       // Blend dynamic suspension compression load with explicit accel/cornering weight transfer + load sensitivity
       const blendedLoad = w.load * 0.65 + this.dynLoads[i] * 0.35;
       const fz = applyLoadSensitivity(lerp(d.staticLoad, blendedLoad, d.axle.wheel_load_ratio), d.staticLoad);

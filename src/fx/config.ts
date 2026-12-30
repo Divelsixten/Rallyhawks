@@ -5,7 +5,9 @@ import { Color } from 'three';
 export type Range = [number, number];
 
 export interface DustSurface {
+  /** Puffs a second from each rear wheel into the plume, and into the thin veil at every wheel. */
   rate: number;
+  veil: number;
   min_kmh?: number;
   slip_only?: number;
   color: string[] | string;
@@ -28,9 +30,12 @@ export interface FxJson {
   pools: Record<'puff' | 'chip' | 'spark' | 'flame' | 'dust', { size: number; shadow: boolean }>;
   condition_tint: Record<string, [number, number, number]>;
   dust: {
-    rate_scale: number; size_scale: number; min_kmh: number; full_kmh: number; slip_start_cms: number; slip_full_cms: number;
-    slip_boost: number; inherit: number; spread_cms: number; rise_cms: Range; drag: number; lift_cm: number;
-    fade_out_start: number; night_emissive: number; surfaces: Record<string, DustSurface>;
+    min_kmh: number; full_kmh: number; slip_start_cms: number; slip_full_cms: number;
+    inherit: number; spread_cms: number; throw_cms: number; rise_cms: Range; drag: number; wind_cms: [number, number];
+    /** Seconds without dust after a wheel leaves the water. */
+    dry_s: number;
+    veil: { size0_cm: Range; size1_cm: Range; life_s: Range; opacity: number; inherit: number };
+    night_emissive: number; surfaces: Record<string, DustSurface>;
   };
   chips: { night_emissive: number; surfaces: Record<string, ChipSurface> };
   flecks: { min_kmh: number; full_kmh: number; surfaces: Record<string, ChipSurface> };
@@ -41,6 +46,7 @@ export interface FxJson {
     hold_s: number; fade_s: number; surfaces: Record<string, { color: string; opacity: number; always?: number; strength?: number }>;
   };
   exhaust: Record<string, number | number[] | string | string[]>;
+  smoke: { idle_rate: number; soot_rate: number; colors: [string, string]; opacity: [number, number]; size0_cm: Range; size1_cm: Range; life_s: Range };
   impact_sparks: { per_kmh: number; min: number; max: number; color: string; emissive: number; dust_color: string };
   cars: Record<string, { engine_pos_cm?: number[]; backfire_scale?: number; antilag?: boolean }>;
   crowd: {
@@ -109,16 +115,14 @@ export class Rng {
   }
 }
 
-/** Effect quality per look tier: emission scale (fewer particles), soft depth on the dust, chip shadows. */
+/** Effect quality per look tier: soft depth on the dust, chip shadows. */
 export interface FxQuality {
-  emission: number;
   softDepth: boolean;
   chipShadows: boolean;
-  stipple: boolean;
 }
 
 export const FX_QUALITY: Record<string, FxQuality> = {
-  high: { emission: 1, softDepth: true, chipShadows: true, stipple: true },
-  medium: { emission: 1, softDepth: true, chipShadows: false, stipple: true },
-  low: { emission: 1, softDepth: false, chipShadows: false, stipple: true },
+  high: { softDepth: true, chipShadows: true },
+  medium: { softDepth: true, chipShadows: false },
+  low: { softDepth: false, chipShadows: false },
 };
