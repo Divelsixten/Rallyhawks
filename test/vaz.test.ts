@@ -1,8 +1,9 @@
 // How the VAZ drives, on a flat gravel plane without the world.
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { Vector3 } from 'three';
+import { DataTexture, Vector3 } from 'three';
 import { createArcade } from '../src/sim/arcade';
+import { Fences } from '../src/world/fences';
 import { createWorld, initPhysics, PHYSICS_DT } from '../src/sim/physics';
 import { Simulation } from '../src/sim/simulation';
 import { loadCarTuning } from '../src/sim/tuning';
@@ -171,5 +172,34 @@ describe('VAZ-2108', () => {
     show('landing', { deep, again });
     expect(deep).toBeGreaterThan(.12);
     expect(again).toBeLessThan(.05);
+  });
+});
+
+describe('a fence in the way', () => {
+  const through = (kmh: number) => {
+    const world = createWorld(r), data = json('cars/vaz2108');
+    world.createCollider(r.ColliderDesc.cuboid(3000, 1, 3000).setTranslation(0, -1, 0));
+    const v = new Vehicle(r, world, loadCarTuning(json('cars_tuning'), data, 'vaz2108'), () => 'gravel', data.wheel_pos_cm), sim = new Simulation(world, v);
+    v.arcade = createArcade(v);
+    const fences = new Fences(new DataTexture(new Uint8Array(4), 1, 1), r, world);
+    for (let z = -6; z < 6; z += 2) fences.add('tall', [12, z], [12, z + 2], () => 0, [.5, .5, .5], () => .5);
+    fences.meshes();
+    world.step();
+    v.teleport(new Vector3(0, .02, 0), 0);
+    sim.snap();
+    const run = (s: number) => { for (let t = 0; t < s; t += PHYSICS_DT) sim.advance(PHYSICS_DT, { ...noInput(), digitalSteer: true }, (dt, input) => { fences.update(v, dt); return input; }); };
+    run(.4);
+    v.launch(kmh / 3.6);
+    run(1.6);
+    return { x: v.position.x, up: v.position.y, kmh: v.speedKmh, broken: fences.broken };
+  };
+  it('goes to pieces at speed and costs a little of it, but stops a crawling car', () => {
+    const fast = through(70), slow = through(14);
+    expect(fast.broken).toBeGreaterThan(0);
+    expect(fast.x).toBeGreaterThan(20);
+    expect(fast.kmh).toBeGreaterThan(45);
+    expect(fast.up).toBeLessThan(1);
+    expect(slow.broken).toBe(0);
+    expect(slow.x).toBeLessThan(12);
   });
 });

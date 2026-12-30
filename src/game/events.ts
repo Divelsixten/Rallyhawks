@@ -11,7 +11,7 @@
 //   backfire       an exhaust pop or anti-lag crackle (src/fx/exhaust.ts, the same rules as the original)
 //   splash         driving into or through a ford (stages that have one)
 //   crowdReaction  spectators react (src/world/crowd.ts): cheer, near miss, gasp, groan, applause
-//   breakable      the car drove through a bush or knocked over a post (src/world/breakables.ts)
+//   breakable      the car drove through a bush or knocked over a post (src/world/fences.ts)
 //   damage         a hit damaged the car (src/game/damage.ts): which part took most, how much, the new total
 //   countdown, go, finish, penalty   the stage flow (src/game/stageRun.ts)
 import type { Vector3 } from 'three';
@@ -31,7 +31,7 @@ export interface GameEvents {
   backfire: { pos: Vector3; intensity: number; antilag: boolean };
   /** Water: `entry` on driving in, then at most every 0.8 s while in it. */
   splash: { pos: Vector3; speed: number; entry: boolean };
-  /** The car broke a roadside breakable (src/world/breakables.ts): `reaction` burst (a bush: leaves scatter) or fly
+  /** The car broke a roadside breakable (src/world/fences.ts): `reaction` burst (a bush: leaves scatter) or fly
    * (a post knocked over); `sound`, `volume`, `pitch` = the original's choice for it (fx.json breakables). */
   breakable: { pos: Vector3; mesh: string; category: string; reaction: 'burst' | 'fly'; speed: number; sound: string; volume: number; pitch: number };
   /** A committed hit damaged the car (src/game/damage.ts). `part` = the part that took the largest share, `amount` =

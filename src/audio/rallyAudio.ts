@@ -1,6 +1,7 @@
 // Gear whine, stones on the floor and a rough edge on the engine, made in code (rallyModel.ts decides when and how loud).
+import { events } from '../game/events';
 import type { Vehicle } from '../sim/vehicle';
-import { gearWhine, rasp, stoneHit, stoneRate } from './rallyModel';
+import { gearWhine, rasp, stoneHit, stoneRate, woodBreak } from './rallyModel';
 import type { AudioSystem } from './system';
 
 const WHINE = .05, STONE = .34, HITS = 10, RUSH = .32;
@@ -13,6 +14,9 @@ export class RallyAudio {
   private readonly nodes: AudioNode[];
   private readonly hits: AudioBuffer[];
   private readonly rush: { src: AudioBufferSourceNode; tone: BiquadFilterNode; gain: GainNode };
+  private readonly boards: AudioBuffer[];
+  private readonly silence: () => void;
+  private broke = 0;
   private wet = 0;
   private plunge = 0;
   private due = 0;
@@ -61,10 +65,24 @@ export class RallyAudio {
     this.rush.src.connect(this.rush.tone).connect(this.rush.gain).connect(sys.groups.surface);
     this.rush.src.start();
     this.nodes = [this.rush.tone, this.rush.gain, input, clean, drive, shape, wet, tin, whine, soft];
-    this.hits = Array.from({ length: HITS }, () => {
-      const data = stoneHit(ctx.sampleRate, Math.random), buffer = ctx.createBuffer(1, data.length, ctx.sampleRate);
+    const recorded = (count: number, make: typeof stoneHit) => Array.from({ length: count }, () => {
+      const data = make(ctx.sampleRate, Math.random), buffer = ctx.createBuffer(1, data.length, ctx.sampleRate);
       buffer.copyToChannel(data, 0);
       return buffer;
+    });
+    this.hits = recorded(HITS, stoneHit);
+    this.boards = recorded(4, woodBreak);
+    this.silence = events.on('breakable', (e) => {
+      // a car takes several panels at once: one crash of wood, not five
+      if (ctx.currentTime - this.broke < .07) return;
+      this.broke = ctx.currentTime;
+      const src = ctx.createBufferSource(), g = ctx.createGain();
+      src.buffer = this.boards[Math.floor(Math.random() * this.boards.length)];
+      src.playbackRate.value = e.pitch * (.88 + Math.random() * .24);
+      g.gain.value = e.volume * .8;
+      src.connect(g).connect(sys.groups.surface);
+      src.onended = () => g.disconnect();
+      src.start();
     });
   }
 
@@ -105,6 +123,7 @@ export class RallyAudio {
   }
 
   dispose(): void {
+    this.silence();
     this.rush.src.stop();
     for (const { osc } of this.tones) osc.stop();
     for (const n of this.nodes) n.disconnect();

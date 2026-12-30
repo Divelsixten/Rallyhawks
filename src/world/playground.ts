@@ -14,7 +14,7 @@ import { buildLake } from './lake';
 import { buildShore } from './shore';
 import { terrainMaterial, terrainTone } from './meadow';
 import { buildPanorama } from './panorama';
-import { buildVillage } from './placeholders';
+import { Village } from './village';
 import { blend, buildDetailMap, ease, mulberry32, noise, sat } from './relief';
 import { BODY_SINK, Soil, Soils, insideAt, sinkAt } from './soil';
 import { SoilGround } from './soilGround';
@@ -185,6 +185,22 @@ function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks
   };
 }
 
+/** Bare earth and short grass where people walk: drawn into the mask before the plants read it. */
+function tread(maskTex: THREE.DataTexture, worn: Village['worn']): void {
+  const mask = maskTex.image.data as Uint8Array, n = HEIGHT_RES, cell = WORLD_SIZE / DEM_RES;
+  for (const w of worn) {
+    const i0 = Math.round((w.x + HALF_WORLD) / cell), j0 = Math.round((w.z + HALF_WORLD) / cell), reach = Math.ceil(w.r / cell);
+    for (let j = Math.max(0, j0 - reach); j <= Math.min(n - 1, j0 + reach); j++) for (let i = Math.max(0, i0 - reach); i <= Math.min(n - 1, i0 + reach); i++) {
+      const x = gridToWorld(i), z = gridToWorld(j), k = 4 * (i + j * n), q = w.k * ease(sat((w.r - Math.hypot(x - w.x, z - w.z)) / (w.r * .45))) * (.75 + .5 * noise(x / 4, z / 4));
+      const lateral = Math.abs(mask[k + 1] / 255 - .5) * 32, sign = mask[k + 1] < 128 ? -1 : 1;
+      if (lateral < EDGE && mask[k] > 200) continue; // the road itself
+      mask[k] = Math.max(mask[k], Math.round(255 * sat(q)));
+      mask[k + 1] = Math.round(sat(.5 + sign * Math.min(lateral, blend(12, 4, sat(q * 1.15))) / 32) * 255);
+      mask[k + 3] = Math.round(mask[k + 3] * (1 - sat(q * 1.6)));
+    }
+  }
+}
+
 /** Finish gate, corner chevrons, weathered outcrops, sagebrush and loose gravel on the verges. */
 function buildSteppeScenery(course: Course, soil: [number, number], baked: BakedField, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
   const group = new THREE.Group();
@@ -298,6 +314,7 @@ export interface Playground {
   soils: Soils;
   trees: Tree[];
   deadwood: Deadwood;
+  village: Village;
   lapLengthM: number;
   surfaceAt: SurfaceQuery;
   /** 0..1: under trees. */
@@ -366,7 +383,9 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const plain = terrainTone(baked.maskTex, slopeTex, detail, WORLD_SIZE) as THREE.Node<'vec3'>;
   const soilGrounds = soils.maps.map((map) => new SoilGround(map, heightAt, plain, detail, rapier, world));
   const deadwood = new Deadwood(heightAt, [main, forks], detail, rapier, world);
-  const trees = plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches });
+  const village = new Village(course, heightAt, [main, forks], detail, rapier, world);
+  tread(baked.maskTex, village.worn);
+  const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
   group.add(
     terrain.group,
     ...soilGrounds.map((g) => g.group),
@@ -376,7 +395,6 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     buildShore(heightAt, [main, forks], course.bridge, detail, rapier, world),
     buildLake(ground, reach * .75),
     buildSteppeScenery(course, forest, baked, rapier, world),
-    buildVillage(course, heightAt, [main, forks], mulberry32(911), rapier, world),
   );
 
   const surfaceAt: SurfaceQuery = (_c, _f, point): Surface => {
@@ -391,7 +409,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const spawnPos = new THREE.Vector3(start.x, heightAt(start.x, start.z) + .35, start.z);
   const spawnYawDeg = Math.atan2(start.tz, start.tx) * 180 / Math.PI;
   return {
-    group, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, deadwood, surfaceAt, heightAt,
+    group, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, deadwood, village, surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
