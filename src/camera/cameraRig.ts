@@ -348,7 +348,7 @@ export class CameraRig {
 
     // 1. Longitudinal accel / brake spring-damper arm lag
     const accelG = clamp(this.accelSmooth / 9.81, -1.6, 1.4);
-    const targetLag = (accelG * 0.95 + throttle * 0.28 - brake * 0.52) * effectScale;
+    const targetLag = (accelG * 1.9 + throttle * 0.35 - brake * 0.6) * effectScale;
     const armLagM = smoothDamp(this.lagSpring.value, targetLag, this.lagSpring, 0.24, dt, 18);
 
     // 2. Drift & slip-angle look-at offset toward velocity vector
@@ -360,9 +360,9 @@ export class CameraRig {
     const rawLatG = clamp((fwdSpeed * yawRateRad) / 9.81, -2.0, 2.0);
     this.latGSmooth = lerp(this.latGSmooth, rawLatG, clamp(dt * 9, 0, 1));
     // Tilt gently into turns (~±3.2° max in chase view)
-    const targetRoll = clamp(this.latGSmooth * 0.032, -0.056, 0.056) * effectScale;
+    const targetRoll = clamp(this.latGSmooth * 0.05, -0.075, 0.075) * effectScale;
     // Pitch down under heavy braking, gently up under hard throttle
-    const targetPitch = clamp(accelG * 0.022 - brake * 0.024 + throttle * 0.009, -0.048, 0.034) * effectScale;
+    const targetPitch = clamp(accelG * 0.034 - brake * 0.026 + throttle * 0.009, -0.062, 0.04) * effectScale;
     const rollG = smoothDamp(this.rollSpring.value, targetRoll, this.rollSpring, 0.16, dt, 2.0);
     const pitchG = smoothDamp(this.pitchSpring.value, targetPitch, this.pitchSpring, 0.18, dt, 2.0);
 

@@ -241,6 +241,7 @@ export class Arcade implements ArcadeLayer {
         if (A.power_countersteer_cancels > 0.5 && this.powerCountersteer) dir = 0;
         yaw += dir * A.power_yaw_accel * v.powerStrength;
       }
+      this.biteSlide(v, dt);
       yaw += v.smoothedSteer * A.lift_yaw_accel * this.lift;
       // the locked differential drags the nose into the bend under power
       if (A.pull_yaw_accel > 0 && v.gear > 0 && v.smoothedSteer * v.bodySlipDeg <= 0) {
@@ -250,7 +251,8 @@ export class Arcade implements ArcadeLayer {
         const rise = ramp(kmh, A.handbrake_min_kmh, A.handbrake_yaw_full_kmh);
         const fade = lerp(1, A.handbrake_yaw_high_speed_scale, ramp(kmh, A.handbrake_yaw_full_kmh, A.handbrake_yaw_fade_kmh));
         // signed by the gear, not the speed: past 90 deg of slip the car travels backwards
-        yaw += v.smoothedSteer * A.handbrake_yaw_accel * rise * fade * v.handbrakeEngage * (v.gear < 0 ? -1 : 1);
+        yaw += v.smoothedSteer * A.handbrake_yaw_accel * rise * fade * v.handbrakeEngage * (v.gear < 0 ? -1 : 1)
+          * (A.slide_bite > 0 ? (1 - ramp(Math.abs(v.bodySlipDeg), 30, 50)) * (1 - ramp(Math.abs(v.yawRateDeg), 70, 120)) : 1);
       }
       // stability assist: damp yaw that grows the slide, pull the nose back past the max slip angle
       const stab = this.stabilityAssist * this.hbStabilityScale * this.pwStabilityScale * lerp(1, A.lift_stability_scale, this.lift);
@@ -286,6 +288,8 @@ export class Arcade implements ArcadeLayer {
         const fade = 1 - this.handbrakeSinceRelease / Math.max(0.01, A.handbrake_catch_s);
         yaw += -A.handbrake_catch_damping * fade * v.yawRateDeg;
       }
+      // the nose never runs far ahead of the path
+      if (A.slide_bite > 0 && v.yawRateDeg * v.bodySlipDeg < 0) yaw -= v.yawRateDeg * 6 * ramp(Math.abs(v.bodySlipDeg), 35, 60);
       if (Math.abs(yaw) > 1e-6) v.addYawAccel(yaw, dt);
 
       // per-surface rolling drag (grass and water bog the car down)
@@ -319,6 +323,15 @@ export class Arcade implements ArcadeLayer {
       if (Math.abs(ctrl.rollAccel) > 1e-4) v.addAngularAccel(v.forward, ctrl.rollAccel, dt);
       if (Math.abs(ctrl.yawAccelDeg) > 1e-4) v.addYawAccel(ctrl.yawAccelDeg, dt);
     }
+  }
+
+  /** Tyres dig in sideways: the slide loses its sideways speed, the path bends to where the nose points, some of it drives on. */
+  private biteSlide(v: Vehicle, dt: number): void {
+    const A = v.a, side = v.velocity.dot(v.right), slip = Math.abs(v.bodySlipDeg);
+    if (A.slide_bite <= 0 || slip < 8 || v.speedKmh < 8) return;
+    const pull = Math.min(A.slide_bite * ramp(slip, 8, 30) * v.wheelsInContact / 4, Math.abs(side) / dt);
+    v.addAccel(v.right.clone().multiplyScalar(-Math.sign(side) * pull), dt);
+    if (v.forwardSpeed > 0) v.addAccel(v.forward.clone().multiplyScalar(pull * A.slide_carry * (.4 + .6 * v.input.throttle)), dt);
   }
 
   // ---------------------------------------------------------------- recover

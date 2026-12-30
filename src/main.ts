@@ -3,6 +3,7 @@
 import './style.css';
 import * as THREE from 'three/webgpu';
 import { load, loadCar, publicUrl, type CameraData } from './data';
+import { BodyLean } from './car/bodyLean';
 import { loadCarModel } from './car/carModel';
 import { ChaseCamera, type CarState } from './camera/chaseCamera';
 import { Controls } from './input/controls';
@@ -71,6 +72,7 @@ async function main() {
 
   const model = await loadCarModel(car);
   scene.add(model.root);
+  const lean = new BodyLean();
   const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, CAR_ID);
   const vehicle = new Vehicle(rapier, world, tuning, playground.surfaceAt, car.wheel_pos_cm);
   vehicle.soil = playground.soils;
@@ -199,6 +201,10 @@ async function main() {
     model.root.position.copy(sim.renderPos);
     model.root.quaternion.copy(sim.renderRot);
     model.pose(vehicle.wheelAngleDeg * (Math.PI / 180), vehicle.wheels, vehicle.torqueSteer);
+    // sideways the body feels the bend itself, speed times turning
+    const held = vehicle.wheelsInContact / 4, sideways = vehicle.forwardSpeed * vehicle.yawRateDeg * (Math.PI / 180) + vehicle.accelLat;
+    lean.step(dt, vehicle.accelFwd * held, sideways * held, vehicle.gear);
+    model.lean(lean.roll, lean.pitch);
 
     let maxSlip = 0;
     for (let i = 0; i < vehicle.wheels.length; i++) {

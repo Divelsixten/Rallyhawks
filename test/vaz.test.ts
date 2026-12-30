@@ -6,6 +6,8 @@ import { createArcade } from '../src/sim/arcade';
 import { createWorld, initPhysics, PHYSICS_DT } from '../src/sim/physics';
 import { Simulation } from '../src/sim/simulation';
 import { loadCarTuning } from '../src/sim/tuning';
+import { BodyLean } from '../src/car/bodyLean';
+import { EngineSound } from '../src/audio/engineModel';
 import { noInput, Vehicle, type DriverInput } from '../src/sim/vehicle';
 
 const json = (f: string) => JSON.parse(readFileSync(`public/data/${f}.json`, 'utf8'));
@@ -104,6 +106,41 @@ describe('VAZ-2108', () => {
     expect(turned).toBeLessThan(most);
     expect(v.forwardSpeedKmh).toBeGreaterThan(30);
     expect(Math.abs(v.bodySlipDeg)).toBeLessThan(25);
+  });
+
+  it('goes where its nose points after a handbrake turn, and changes up on the way out', () => {
+    const { v, run } = car(80), path = () => Math.atan2(v.velocity.z, v.velocity.x) * 180 / Math.PI;
+    run(.9, { steer: 1, handbrake: true, throttle: 1 });
+    run(.8, { throttle: 1 });
+    expect(path()).toBeGreaterThan(60);
+    expect(Math.abs(path() - v.yawDeg)).toBeLessThan(12);
+    const { gear } = v;
+    run(2, { throttle: 1 });
+    expect(v.gear).toBeGreaterThan(gear);
+    expect(v.forwardSpeedKmh).toBeGreaterThan(70);
+  });
+
+  it('sounds like the revs it has, not like the limiter, in a fast bend', () => {
+    const { v, run } = car(80), mix = JSON.parse(readFileSync('public/audio/mix.json', 'utf8'));
+    const e = new EngineSound(mix.engine, { car: v.t.id, idleRpm: v.t.idleRpm, maxRpm: v.t.maxRpm }, [{ ref: 1000, off: false }, { ref: 7000, off: false }], () => 1);
+    let limited = 0, apart = 0;
+    run(2.4, { steer: 1, throttle: 1 }, () => {
+      e.update(PHYSICS_DT, { throttle: 1, simRpm: v.rpm, gear: v.gear, forwardKmh: v.forwardSpeedKmh, airTime: v.airTime, wheels: v.wheels.map((w, i) => ({ ...w, driven: v.defs[i].driven })) });
+      if (e.limiter) limited++;
+      apart = Math.max(apart, e.rpm - v.rpm);
+    });
+    expect(limited).toBe(0);
+    expect(apart).toBeLessThan(900);
+  });
+
+  it('leans out of bends, dives on the brakes and settles again', () => {
+    const lean = new BodyLean(), run = (n: number, f: number, r: number) => { for (let i = 0; i < n; i++) lean.step(1 / 60, f, r, 3); };
+    run(60, 0, 8);
+    expect(lean.roll).toBeLessThan(-.04);
+    run(60, -8, 0);
+    expect(lean.pitch).toBeLessThan(-.03);
+    run(120, 0, 0);
+    expect(Math.abs(lean.roll) + Math.abs(lean.pitch)).toBeLessThan(.003);
   });
 
   it('keeps pulling with the left foot on the brake', () => {

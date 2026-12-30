@@ -20,6 +20,9 @@ Its values are the `vaz2108` block in `public/data/cars_tuning.json`: 880 kg, fr
 
 - Lifting off in a bend (`updateLift` in `src/sim/arcade.ts`) makes the tail light and turns the car in. Power, opposite lock or a slide of more than about 30° ends it, so it cannot spin the car by itself.
 - Power pulls the nose into the bend (`pull_yaw_accel`), like the locked differential does.
+- In a slide `biteSlide` sheds sideways speed beyond what the tyres do and keeps part of it as drive (`slide_bite`, `slide_carry`), so the path follows the nose out of a handbrake turn.
+- The box changes up at 87 % of the revs, earlier with a light foot (`shift_cruise_rpm_norm`).
+- `src/car/bodyLean.ts` rolls and pitches the visible body above the wheels. It does not touch the physics.
 - With both pedals down the front brakes hold back (`left_foot_share`), the gear stays in.
 - The engine tugs at the steering over uneven ground (`torque_steer`): under half a degree at the wheels, up to 60 km/h and fading out by 120, more visible at the steering wheel than felt.
 - `src/audio/rallyModel.ts` and `rallyAudio.ts` add gear whine, stones on the floor and a rougher engine, all made in code.

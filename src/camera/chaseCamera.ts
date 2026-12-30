@@ -184,8 +184,10 @@ export class ChaseCamera {
       // SmoothDamp critically damped spring-damper follow (lags subtly on launch, catches up cleanly)
       const smoothXZ = Math.max(0.05, 1.05 / Math.max(c.position_lag_speed, 1));
       const smoothY = Math.max(0.08, 0.52 / Math.max(c.height_damping, 0.5));
-      this.aim.x = smoothDamp(this.aim.x, ax, this.aimXS, smoothXZ, dt, 180);
-      this.aim.z = smoothDamp(this.aim.z, az, this.aimZS, smoothXZ, dt, 180);
+      // the spring trails by speed x smoothXZ; keep a little of that, or the car runs away from the camera at speed
+      const lead = smoothXZ * .8, lx = car.velocity.x * lead, lz = car.velocity.z * lead;
+      this.aim.x = smoothDamp(this.aim.x, ax + lx, this.aimXS, smoothXZ, dt, 180);
+      this.aim.z = smoothDamp(this.aim.z, az + lz, this.aimZS, smoothXZ, dt, 180);
       this.aim.y = smoothDamp(this.aim.y, ay, this.aimYS, smoothY, dt, 60);
     }
 

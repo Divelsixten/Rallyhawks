@@ -23,6 +23,8 @@ export interface CarModel {
   setGrime(amount: number, dirt: string): void;
   /** `tug`: how the engine pulls at the steering wheel, -1..1. Front-wheel angle (rad, + = right) and each wheel's spin angle (rad) and suspension compression (m). */
   pose(steer: number, wheels: { angle: number; compression: number }[], tug?: number): void;
+  /** Lean the body on its wheels (rad): roll + = to the right, pitch + = nose up. */
+  lean(roll: number, pitch: number): void;
 }
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -66,6 +68,15 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
   }
   const steeringWheel = gltf.scene.getObjectByName('steering_wheel'), lean = steeringWheel?.quaternion.clone(), roll = new THREE.Quaternion(), AXIS = new THREE.Vector3(1, 0, 0);
 
+  // everything but the wheels leans, about a point low in the middle of the car
+  const shell = new THREE.Group(), frame = hubs.fl.parent!, LOW = .3;
+  shell.position.y = LOW;
+  for (const o of [...frame.children]) if (!Object.values(hubs).includes(o)) {
+    shell.add(o);
+    o.position.y -= LOW;
+  }
+  frame.add(shell);
+
   let livery = car.liveries[0];
   let grime = 0;
   let dirtHex = '';
@@ -91,6 +102,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       dirtColor.set(dirt);
       model.setLivery(livery);
     },
+    lean(roll, pitch) { shell.rotation.set(roll, 0, pitch); },
     pose(steer, state, tug = 0) {
       WHEELS.forEach((k, i) => {
         const w = wheels[k], hub = hubs[k];

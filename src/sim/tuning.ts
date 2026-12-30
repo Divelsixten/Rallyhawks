@@ -59,6 +59,8 @@ export const ARCADE_DEFAULTS = {
   air_angular_damping: 2, air_level_strength: 6, ground_angular_damping: 0.2,
   // front drive (0 or 1 = off): lifting off turns the tail out, power pulls the nose in, left-foot braking spares the front
   lift_rear_grip: 1, lift_yaw_accel: 0, lift_stability_scale: 1, pull_yaw_accel: 0, left_foot_share: 0, torque_steer: 0,
+  // sideways speed (m/s²) that a slide sheds beyond the tyres, so the car goes where its nose points, and the share kept as drive
+  slide_bite: 0, slide_carry: 0,
   auto_recover_s: 3, stuck_speed_kmh: 2, recover_drop_cm: 60, reverse_delay_s: 0.4, reverse_hold_kmh: 3.6,
 };
 export type ArcadeTuning = typeof ARCADE_DEFAULTS;
@@ -87,6 +89,8 @@ export interface CarTuning {
   redlineTopSpeedKmh: number;
   shiftUpRpmNorm: number;
   shiftDownRpmNorm: number;
+  /** Upshift point with a light foot; equal to shiftUpRpmNorm where a car has none. */
+  shiftCruiseRpmNorm: number;
   shiftTime: number;
   efficiency: number;
   finalDrive: number;
@@ -177,6 +181,7 @@ export function loadCarTuning(tuningJson: Json, carJson: Json, id: string): CarT
     redlineTopSpeedKmh: gearbox.redline_top_speed_kmh as number,
     shiftUpRpmNorm: gearbox.shift_up_rpm_norm as number,
     shiftDownRpmNorm: gearbox.shift_down_rpm_norm as number,
+    shiftCruiseRpmNorm: (gearbox.shift_cruise_rpm_norm ?? gearbox.shift_up_rpm_norm) as number,
     shiftTime: gearbox.shift_time_s as number,
     efficiency: gearbox.efficiency as number,
     finalDrive: (gearbox.final_drive as number) ?? 0,
