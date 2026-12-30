@@ -213,6 +213,8 @@ export class Vehicle {
   rpm = 0;
   shiftTimer = 0;
   private sinceShift = 10;
+  /** The throttle of the last second or two: a short lift does not make the box change up. */
+  private foot = 0;
   turboBoost = 0;
   appliedMaxTorque: number;
   standstillBrakeTime = 0;
@@ -788,18 +790,20 @@ export class Vehicle {
     // shift on road speed, not on the driven wheels: wheelspin must not upshift out of a slide
     // (UE core-13), and a downshift must not land above the upshift point (no hunting)
     this.sinceShift += dt;
+    this.foot += (this.input.throttle - this.foot) * (1 - Math.exp(-dt / (this.input.throttle > this.foot ? .2 : 1.6)));
+    const up = lerp(t.shiftCruiseRpmNorm, t.shiftUpRpmNorm, this.foot);
     if (this.transmission !== 'auto') return;
     if (this.gear > 0 && this.shiftTimer === 0 && this.wheelsInContact >= 2) {
       const roadRpm = (g: number) => ((Math.abs(this.forwardSpeed) / t.wheelRadius) * 60 / (2 * Math.PI)) * t.gearRatios[g - 1] * t.finalDrive;
       const norm = roadRpm(this.gear) / t.maxRpm;
       const rpmNorm = this.rpm / t.maxRpm;
-      const wantsUp = norm > t.shiftUpRpmNorm || (rpmNorm > 0.96 && norm > 0.78);
+      const wantsUp = norm > up || (rpmNorm > 0.96 && norm > 0.78);
       if (wantsUp && brake < .2 && this.gear < t.gearRatios.length) {
         this.gear++;
         this.shiftTimer = t.shiftTime;
         this.sinceShift = 0;
       } else if (norm < t.shiftDownRpmNorm && this.gear > 1 && this.sinceShift > 0.5
-        && roadRpm(this.gear - 1) / t.maxRpm < t.shiftUpRpmNorm * 0.95) {
+        && roadRpm(this.gear - 1) / t.maxRpm < up * 0.95) {
         this.gear--;
         this.shiftTimer = t.shiftTime;
         this.sinceShift = 0;

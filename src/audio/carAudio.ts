@@ -57,7 +57,7 @@ export class CarAudio {
       .map(([name, e]) => ({ name, ref: e.ref_rpm ?? 1000, off: e.layer === 'off' }))
       .sort((a, b) => a.ref - b.ref);
     const t = vehicle.t;
-    this.engine = new EngineSound(sys.mix.engine, { car, idleRpm: t.idleRpm, maxRpm: t.maxRpm }, specs, mulberry(seed));
+    this.engine = new EngineSound(sys.mix.engine, { car: t.id, idleRpm: t.idleRpm, maxRpm: t.maxRpm }, specs, mulberry(seed));
     // EngineSound sorts its layers the same way (ascending ref, stable), so indices line up
     this.layers = specs.map((s) => sys.loop(s.name, 'engine', { out: this.bus, detune: this.detune }));
     if (t.turbo.enabled) this.turbo = sys.loop('A_Turbo_Whistle', 'engine', { out: this.bus });
