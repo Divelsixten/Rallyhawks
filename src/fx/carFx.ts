@@ -82,7 +82,7 @@ export class CarFx {
         const speed01 = ramp(kmh, S.min_kmh ?? D.min_kmh, D.full_kmh);
         const slipOnly = S.slip_only ?? 0;
         const intensity = lerp(speed01, speed01 * slip01, slipOnly) * (1 + D.slip_boost * slip01);
-        this.dustAcc[i] += S.rate * D.rate_scale * intensity * scale * dt * (w.soilDrag > 0 ? 0.4 : 1);
+        this.dustAcc[i] += S.rate * D.rate_scale * intensity * scale * dt * (w.soilEarth < 0 ? 1 : lerp(1.6, 0.4, w.soilEarth));
         const cols = this.cols(`dust:${surface}`, S.color);
         while (this.dustAcc[i] >= 1) {
           this.dustAcc[i] -= 1;
@@ -97,7 +97,7 @@ export class CarFx {
             vx: V.x * D.inherit + sx * D.spread_cms * CM,
             vy: V.y * D.inherit + rise,
             vz: V.z * D.inherit + sz * D.spread_cms * CM,
-            life: rng.pick(S.life_s, 1.4, 2.6) * lerp(0.7, 1, intensity),
+            life: rng.pick(S.life_s, 1.4, 2.6) * (w.soilEarth < 0.5 ? 1.5 : 1) * lerp(0.7, 1, intensity),
             size0: rng.pick(S.size0_cm, 60, 110) * D.size_scale * CM,
             size1: rng.pick(S.size1_cm, 240, 420) * lerp(0.6, 1, intensity) * D.size_scale * CM,
             r: col.r * this.tint.r, g: col.g * this.tint.g, b: col.b * this.tint.b,
@@ -117,12 +117,12 @@ export class CarFx {
       const fleckS = chipS ? undefined : flecks.surfaces[surface];
       const src = chipS ?? fleckS;
       let rate = 0;
-      const soft = w.soilDrag > 0;
+      const soft = w.soilEarth >= 0, wet = w.soilEarth > 0.5;
       if (chipS) rate = soft ? chipS.rate * (2.6 * slip01 + 0.25 * ramp(kmh, 25, 90)) : chipS.rate * slip01 * ramp(kmh, 8, 40);
       else if (fleckS) rate = fleckS.rate * ramp(kmh, flecks.min_kmh, flecks.full_kmh) * (1 + slip01);
       this.chipAcc[i] += rate * scale * dt;
       if (src && this.chipAcc[i] >= 1) {
-        const cols = soft ? this.cols('clods', CLODS) : this.cols(`chip:${surface}`, src.colors);
+        const cols = wet ? this.cols('clods', CLODS) : this.cols(`chip:${surface}`, src.colors);
         // flung back along the slide: against the contact-patch slip, plus the wheel's backward spray
         const side = -Math.sign(w.latSlipCms) * Math.min(1, Math.abs(w.latSlipCms) / 400);
         const sd = this.dir.set(R.x * side - F.x, R.y * side - F.y, R.z * side - F.z).normalize();
@@ -162,7 +162,7 @@ export class CarFx {
       const w = veh.wheels[i];
       const S = K.surfaces[w.surface];
       let mark = 0;
-      if (w.inContact && S && kmh > K.min_kmh && !w.soilDrag) { // soft soil keeps real tracks
+      if (w.inContact && S && kmh > K.min_kmh && w.soilEarth < 0) { // soft soil keeps real tracks
         mark = Math.max(ramp(Math.abs(w.latSlipCms), K.lat_start_cms, K.lat_full_cms), ramp(Math.abs(w.longSlipCms), K.long_start_cms, K.long_full_cms));
         if (handbrake && i >= 2) mark = Math.max(mark, K.handbrake_mark);
         mark = Math.max(mark, S.always ?? 0);

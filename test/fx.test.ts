@@ -17,7 +17,7 @@ const mat = new THREE.MeshBasicNodeMaterial();
 function fakeVehicle(): Vehicle {
   const wheel = (x: number, z: number) => ({
     inContact: true, surface: 'gravel', contactPoint: new THREE.Vector3(x, 0, z), normal: new THREE.Vector3(0, 1, 0),
-    compression: 0, load: 0, omega: 0, angle: 0, latSlipCms: 0, longSlipCms: 0, slipAngleDeg: 0, groundSpeedCms: 0, arcadeGrip: 1,
+    compression: 0, load: 0, omega: 0, angle: 0, latSlipCms: 0, longSlipCms: 0, slipAngleDeg: 0, groundSpeedCms: 0, soilGrip: 1, soilDrag: 0, soilEarth: -1, arcadeGrip: 1,
   });
   const v = {
     position: new THREE.Vector3(), velocity: new THREE.Vector3(), forward: new THREE.Vector3(1, 0, 0), right: new THREE.Vector3(0, 0, 1),

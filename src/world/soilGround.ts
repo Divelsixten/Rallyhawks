@@ -1,40 +1,63 @@
-// The visible soil: a ribbon of chunks over the height map, fine near the camera.
+// The visible soil. Near the camera a ribbon of tiles over the height map, fine where it is close; everywhere else a
+// plain ribbon in the same colours.
 import * as THREE from 'three/webgpu';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { plantReach } from './meadow';
-import { CELL, COLUMN, HALF, type Soil } from './soil';
-import { soilMaterial } from './soilLook';
-import { ForestFloor } from './forestFloor';
+import type { Soil } from './soil';
+import type { Tile } from './soilMaker';
+import { CELL, HALF, NL, ROWS, type Track } from './soilTrack';
+import { farMaterial, shownU, soilMaterial, type Shown } from './soilLook';
+import { RoadFloor } from './roadFloor';
 
-const CHUNK = 125; // cells along the road: 5 m
 const LEVELS = [2, 5, 25]; // cells per quad along; across as fine as that allows
 const RANGES = [16, 42]; // m from the camera
 const AHEAD = 14, FORGET = 100; // m: when a finer level is built before it is needed, and when it is dropped
+const BEHIND = 18; // tiles of the ring kept behind the camera; the rest lies ahead
+const NEAR = 260; // m: a road further away needs no height map
+const GROUP = 16; // tiles per plain mesh
 
-interface Chunk { first: number; x: number; y: number; z: number; levels: (THREE.Mesh | null)[] }
+interface Chunk { x: number; y: number; z: number; levels: (THREE.Mesh | null)[] }
+type Height = (x: number, z: number) => number;
 
 export class SoilGround {
   readonly group = new THREE.Group();
-  private readonly chunks: Chunk[] = [];
-  private readonly floor: ForestFloor;
+  private readonly chunks = new Map<number, Chunk>();
+  private readonly floor: RoadFloor;
   private readonly material: THREE.Material;
   private readonly index: THREE.BufferAttribute[] = [];
+  private readonly shown: Shown = shownU();
 
-  constructor(private readonly soil: Soil, private readonly base: (x: number, z: number) => number, plain: THREE.Node<'vec3'>, detail: THREE.DataTexture,
-    rapier: typeof RAPIER, world: RAPIER.World, roadside: [number, number]) {
+  constructor(private readonly soil: Soil, private readonly base: Height, plain: THREE.Node<'vec3'>, detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
     this.group.name = 'living-soil';
     this.material = soilMaterial(soil, detail, plain);
-    for (let first = 0; first + CHUNK <= soil.ns; first += CHUNK) {
-      const [x, z] = soil.world((first + CHUNK / 2) * CELL, 0), chunk: Chunk = { first, x, y: base(x, z), z, levels: LEVELS.map(() => null) };
-      this.build(chunk, LEVELS.length - 1);
-      this.chunks.push(chunk);
+    const far = farMaterial(soil, detail, plain, this.shown), { track } = soil;
+    for (let t = 0; t < track.tiles; t += GROUP) {
+      const parts = Array.from({ length: Math.min(GROUP, track.tiles - t) }, (_, i) => ribbon(track, base, t + i, 25, 20));
+      const mesh = new THREE.Mesh(mergeGeometries(parts), far);
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
     }
-    this.floor = new ForestFloor(soil, base, rapier, world, roadside);
+    this.floor = new RoadFloor(soil, base, rapier, world);
     this.group.add(this.floor.group);
+    soil.onTile.push((tile, replaced) => this.swap(tile, replaced));
   }
 
-  private build(c: Chunk, level: number): THREE.Mesh {
-    const geo = ribbon(this.soil, this.base, c.first, LEVELS[level], this.index[level]);
+  private swap(tile: Tile, replaced: number): void {
+    for (const mesh of this.chunks.get(replaced)?.levels ?? []) if (mesh) this.drop(mesh);
+    this.chunks.delete(replaced);
+    const { track } = this.soil, [x, z] = track.world((tile.tile + .5) * ROWS * track.step, 0);
+    this.chunks.set(tile.tile, { x, y: this.base(x, z), z, levels: LEVELS.map(() => null) });
+  }
+
+  private drop(mesh: THREE.Mesh): void {
+    mesh.geometry.setIndex(null); // shared with the other tiles
+    mesh.geometry.dispose();
+    this.group.remove(mesh);
+  }
+
+  private build(tile: number, c: Chunk, level: number): THREE.Mesh {
+    const step = LEVELS[level], geo = ribbon(this.soil.track, this.base, tile, step, Math.min(step, 10), this.index[level]);
     this.index[level] ??= geo.index!;
     const mesh = c.levels[level] = new THREE.Mesh(geo, this.material);
     mesh.receiveShadow = true;
@@ -42,56 +65,70 @@ export class SoilGround {
     return mesh;
   }
 
-  /** The far level always exists. Finer ones are built as the camera comes near, at most one per frame ahead of time. */
+  /** Bring in the tiles around the camera and choose their levels, building at most one finer level per frame ahead of time. */
   update(eye: THREE.Vector3): void {
+    const { soil } = this, { track } = soil, { tile: here, dist } = track.closest(eye.x, eye.z);
+    let from = here, to = here; // the unbroken run of tiles around the camera
+    if (dist < NEAR) {
+      const first = track.closed ? here - BEHIND : 0, last = first + track.ring - 1;
+      // many at first, then no more than the frame can bear
+      soil.follow(first, last, here + 4, this.chunks.size < track.ring ? 5 : 1);
+      if (soil.has(here)) {
+        while (from > first && soil.has(track.tile(from - 1))) from--;
+        to = here + 1;
+        while (to <= last && soil.has(track.tile(to))) to++;
+      }
+    }
+    const long = ROWS * track.step;
+    this.shown.middle.value = (from + to) / 2 * long;
+    this.shown.half.value = (to - from) / 2 * long;
     let spare = 1;
-    for (const c of this.chunks) {
+    for (const [tile, c] of this.chunks) {
+      const visible = (track.closed ? ((tile - from) % track.tiles + track.tiles) % track.tiles : tile - from) < to - from && tile - from >= (track.closed ? -Infinity : 0);
       const d = Math.hypot(c.x - eye.x, c.y - eye.y, c.z - eye.z), level = d < RANGES[0] ? 0 : d < RANGES[1] ? 1 : 2;
-      if (!c.levels[level]) this.build(c, level);
+      if (visible && !c.levels[level]) this.build(tile, c, level);
       for (const [i, range] of RANGES.entries()) {
         const mesh = c.levels[i];
-        if (!mesh && spare && d < range + AHEAD) {
-          this.build(c, i);
+        if (!mesh && spare && visible && d < range + AHEAD) {
+          this.build(tile, c, i);
           spare--;
         } else if (mesh && d > FORGET) {
-          mesh.geometry.setIndex(null); // shared with the other chunks
-          mesh.geometry.dispose();
-          this.group.remove(mesh);
+          this.drop(mesh);
           c.levels[i] = null;
         }
       }
-      c.levels.forEach((m, i) => { if (m) m.visible = i === level; });
+      c.levels.forEach((m, i) => { if (m) m.visible = visible && i === level; });
     }
     this.floor.update(eye, plantReach.value as number);
   }
 }
 
-/** One chunk of plain road surface; the vertex shader adds the soil. Skirts close the seams. */
-function ribbon(soil: Soil, base: (x: number, z: number) => number, first: number, step: number, index?: THREE.BufferAttribute): THREE.BufferGeometry {
-  const wide = Math.min(step, 10), nl = Math.round(soil.nl / wide), ns = CHUNK / step | 0, rows = ns + (CHUNK % step ? 2 : 1);
-  const n = nl + 1, count = n * (rows + 2), column = Math.floor(first / COLUMN);
-  const position = new Float32Array(3 * count), up = new Float32Array(3 * count), along = new Float32Array(3 * count), spot = new Float32Array(3 * count), uv = new Float32Array(2 * count);
+/** One tile of plain road surface; the vertex shader adds the soil. Skirts close the seams between levels. */
+function ribbon(track: Track, base: Height, tile: number, step: number, wide: number, index?: THREE.BufferAttribute): THREE.BufferGeometry {
+  const nl = Math.round(NL / wide), ns = ROWS / step | 0, rows = ns + (ROWS % step ? 2 : 1);
+  const n = nl + 1, count = n * (rows + 2), first = tile * ROWS, slot = tile % track.ring * ROWS, all = track.ring * ROWS;
+  const position = new Float32Array(3 * count), up = new Float32Array(3 * count), along = new Float32Array(3 * count), spot = new Float32Array(4 * count), way = new Float32Array(3 * count), uv = new Float32Array(2 * count);
   // the slope of the plain road changes slowly: every half metre is enough
   const SLOPE = .5, lots = Math.round(2 * HALF / SLOPE) + 1, slopes = new Float32Array(2 * lots);
   let k = 0;
   const add = (j: number, low: number, rim: number) => {
-    const s = (first + Math.min(j * step, CHUNK)) * CELL, f = soil.frame(s), e = .5;
+    const row = Math.min(j * step, ROWS), s = (first + row) * track.step, f = track.frame(s), e = .5, earth = track.earth(s);
     for (let q = 0; q < lots; q++) {
       const l = q * SLOPE - HALF, x = f.x - f.tz * l, z = f.z + f.tx * l;
       slopes[2 * q] = (base(x + e, z) - base(x - e, z)) / (2 * e);
       slopes[2 * q + 1] = (base(x, z + e) - base(x, z - e)) / (2 * e);
     }
     for (let i = 0; i <= nl; i++, k++) {
-      const l = i * wide * CELL - HALF, x = f.x - f.tz * l, z = f.z + f.tx * l;
+      const l = i * wide * CELL - HALF, x = f.x - f.tz * l, z = f.z + f.tx * l, edge = track.edge(s, l);
       position.set([x, base(x, z), z], 3 * k);
-      uv.set(soil.texel(s, l, column), 2 * k);
+      uv.set([(l + HALF) / (2 * HALF), (slot + row) / all], 2 * k);
       const q = Math.min((l + HALF) / SLOPE, lots - 1.001), a = Math.floor(q), t = q - a;
       const dx = slopes[2 * a] * (1 - t) + slopes[2 * a + 2] * t, dz = slopes[2 * a + 1] * (1 - t) + slopes[2 * a + 3] * t, m = Math.hypot(dx, 1, dz);
       up.set([-dx / m, 1 / m, -dz / m], 3 * k);
       along.set([f.tx, 0, f.tz], 3 * k);
       // where a fork goes on into its own map the soil keeps its look up to the rim
-      const side = Math.min(Math.abs(l), 5.5 + 2 * Math.max(0, soil.edge(s, l)));
-      spot.set([i === 0 || i === nl ? rim : low, side, soil.margin(s, l)], 3 * k);
+      spot.set([i === 0 || i === nl ? rim : low, Math.min(Math.abs(l), 5.5 + 2 * Math.max(0, edge)), track.margin(s, l), earth], 4 * k);
+      way.set([s, l, edge], 3 * k);
     }
   };
   // the rim dives under the terrain
@@ -103,7 +140,8 @@ function ribbon(soil: Soil, base: (x: number, z: number) => number, first: numbe
   geo.setAttribute('normal', new THREE.BufferAttribute(up, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setAttribute('aAlong', new THREE.BufferAttribute(along, 3));
-  geo.setAttribute('aSpot', new THREE.BufferAttribute(spot, 3));
+  geo.setAttribute('aSpot', new THREE.BufferAttribute(spot, 4));
+  geo.setAttribute('aWay', new THREE.BufferAttribute(way, 3));
   if (!index) {
     const list: number[] = [];
     for (let j = 0; j < rows - 1; j++) for (let i = 0; i < nl; i++) {

@@ -4,7 +4,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { attribute, float, fract, mix, normalWorld, positionLocal, positionWorld, sin, smoothstep, texture, vec2, vec3 } from 'three/tsl';
 import type { PlantQuality } from '../look/quality';
 import type { PathIndex } from './course';
-import { stone } from './forestFloor';
+import { stone } from './roadFloor';
 import { forestAt } from './forest';
 import { mulberry32, noise } from './relief';
 import { HALF_WORLD } from './terrain';

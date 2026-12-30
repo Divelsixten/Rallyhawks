@@ -104,13 +104,13 @@ export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataText
   const worn = rut(tyre,.53).mul(.12).add(rut(tyre,.18).mul(.068))
     .add(rut(tyre.add(1.50).abs().sub(3.28),.67).mul(.094))
     .add(rut(dist.sub(3.96),.5).mul(.073));
-  const dust = mix(vec3(.221,.133,.073),vec3(.395,.267,.154),dirt.r.mul(.54).add(stone.r.mul(.21)).add(.12));
+  const dust = mix(vec3(.215,.165,.115),vec3(.40,.325,.235),dirt.r.mul(.54).add(stone.r.mul(.21)).add(.12));
   const grit = stone.b.sub(.5).mul(.13).add(stone.a.sub(.5).mul(.19)).add(dirt.b.sub(.5).mul(.13));
   const chips = smoothstep(.685,.836,stone.b.add(stone.a.sub(.5).mul(.115)));
   const wear = worn.mul(dirt.g.mul(1.35).add(.52)).mul(2);
   const gravel = dust.mul(float(1).sub(wear).add(grit).sub(chips.mul(.25)))
     .add(vec3(.084,.065,.044).mul(smoothstep(.76,.925,stone.a)));
-  const shoulder = mix(vec3(.157,.093,.045),gravel,stone.g.mul(.8)).mul(float(1).sub(chips.mul(.31)));
+  const shoulder = mix(vec3(.17,.125,.072),gravel,stone.g.mul(.8)).mul(float(1).sub(chips.mul(.31)));
 
   // Under the grass lies shaded litter. Where the plants thin out with distance, the ground
   // takes over the colour of their canopy, with the same drifts and the same gusts.
