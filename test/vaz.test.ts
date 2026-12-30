@@ -54,6 +54,15 @@ describe('VAZ-2108', () => {
     expect(kw(5500) / 5500).toBeGreaterThan(kw(3500) / 3500 * 1.3);
   });
 
+  it('shoots away from rest and flattens out in the middle', () => {
+    const { v, run } = car(), at: Record<number, number> = {};
+    let time = 0;
+    run(20, { throttle: 1 }, () => { time += PHYSICS_DT; for (const k of [60, 100, 130]) if (!at[k] && v.speedKmh >= k) at[k] = time; });
+    show('pull', at);
+    expect(at[60]).toBeLessThan(2.9);
+    expect(at[130] - at[100]).toBeGreaterThan(at[60] * 1.3);
+  });
+
   it('pulls to 100 km/h briskly and straight', () => {
     const { v, run } = car();
     let time = 0, t100 = 0, top = 0;

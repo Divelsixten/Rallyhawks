@@ -8,11 +8,11 @@ import * as THREE from 'three/webgpu';
 import type { Vehicle } from '../sim/vehicle';
 import { events } from '../game/events';
 import { FX_QUALITY, Rng, type FxJson, type FxQuality } from './config';
-import { Pool, chipGeometry, icosphere, sparkGeometry } from './pool';
+import { Pool, chipGeometry, icosphere, quadGeometry, sparkGeometry } from './pool';
 import { SkidMarks } from './skids';
 import { CarFx } from './carFx';
 import { Exhaust } from './exhaust';
-import { dustMaterial, fxU, glowMaterial, skidMaterial, solidMaterial } from './materials';
+import { dustMaterial, flameMaterial, fxU, glowMaterial, skidMaterial, solidMaterial } from './materials';
 
 export interface FxCar {
   id: string;
@@ -36,9 +36,6 @@ export class Fx {
   readonly exhaust: Exhaust;
   enabled = true;
   quality: FxQuality = FX_QUALITY.high;
-  /** Dust light = (sun × sunK + sky × skyK) / π: the original lit its dust without direction (see materials.ts);
-   * the factors are fitted to its afternoon screenshots (dust over the sunlit gravel road). */
-  readonly light = { sunK: 0.25, skyK: 0.5 };
   /** Game time (s): the skid marks' clock. */
   time = 0;
   private qualityName = '';
@@ -46,23 +43,22 @@ export class Fx {
   private veh: Vehicle | null = null;
   private pose: { pos: THREE.Vector3; rot: THREE.Quaternion } | null = null;
 
-  constructor(scene: THREE.Scene, readonly cfg: FxJson, car: FxCar, opts: { enabled?: boolean } = {}) {
+  constructor(scene: THREE.Scene, readonly cfg: FxJson, car: FxCar, private noise: THREE.Texture, opts: { enabled?: boolean; dampAt?: (x: number, z: number) => number } = {}) {
     this.group.name = 'fx';
     this.enabled = opts.enabled ?? true;
     const rng = new Rng(98765);
     const size = (k: keyof FxJson['pools'], d: number) => Math.min(Math.max(cfg.pools?.[k]?.size ?? d, 16), 8192);
     const solid = solidMaterial(false);
     const glow = glowMaterial();
-    const dust = dustMaterial({ softDepth: true, stipple: true });
+    const dust = dustMaterial(noise, true);
     this.pools = {
-      dust: new Pool('dust', size('dust', 3072), icosphere(1, 0.05, rng, true), dust, rng),
+      dust: new Pool('dust', size('dust', 3072), quadGeometry(), dust, rng),
       // the puff pool keeps the rain splashes (slice 8); built now so the budget is measured with it
       puff: new Pool('puff', size('puff', 512), icosphere(1, 0.12, rng, false), solid, rng),
       chip: new Pool('chip', size('chip', 1536), chipGeometry(), solid, rng),
       spark: new Pool('spark', size('spark', 384), sparkGeometry(), glow, rng),
-      // flames in the blended queue after the dust (their own copy of the glow material): damage smoke rises over
-      // the engine, and drawn first the flames were hidden under it from the top-down camera
-      flame: new Pool('flame', size('flame', 256), icosphere(0, 0.18, rng, false), glowMaterial(true), rng),
+      // flames after the dust, so that they shine through their own smoke
+      flame: new Pool('flame', size('flame', 256), quadGeometry(), flameMaterial(noise), rng),
     };
     this.pools.chip.mesh.castShadow = !!cfg.pools?.chip?.shadow;
     // after the scene's opaque and before its other blended things (the marks go first, at -1)
@@ -76,7 +72,9 @@ export class Fx {
     this.group.visible = this.enabled;
 
     this.car = new CarFx(cfg, { dust: this.pools.dust, chip: this.pools.chip, spark: this.pools.spark }, this.skids, rng, car.wheel_width_cm / 100);
-    this.exhaust = new Exhaust(cfg, car.id, car.exhaust_pos_cm, car.length_cm / 100, this.pools.flame, this.pools.spark, rng);
+    if (opts.dampAt) this.car.dampAt = opts.dampAt;
+    this.pools.dust.wind.set(cfg.dust.wind_cms[0] / 100, 0, cfg.dust.wind_cms[1] / 100);
+    this.exhaust = new Exhaust(cfg, car.id, car.exhaust_pos_cm, car.length_cm / 100, this.pools.flame, this.pools.spark, this.pools.dust, rng);
     this.exhaust.visible = this.enabled;
     this.offs.push(
       events.on('landing', (e) => {
@@ -100,13 +98,12 @@ export class Fx {
     if (name === this.qualityName) return;
     this.qualityName = name;
     const q = (this.quality = FX_QUALITY[name] ?? FX_QUALITY.high);
-    this.car.scale = q.emission;
     const cheap = name === 'low';
     const old = new Set([this.pools.chip.mesh.material, this.pools.dust.mesh.material, this.skids.mesh.material]);
     const solid = solidMaterial(cheap);
     this.pools.chip.mesh.material = this.pools.puff.mesh.material = solid;
     this.pools.chip.mesh.castShadow = q.chipShadows && !!this.cfg.pools?.chip?.shadow;
-    this.pools.dust.mesh.material = dustMaterial({ softDepth: q.softDepth, stipple: q.stipple });
+    this.pools.dust.mesh.material = dustMaterial(this.noise, q.softDepth);
     this.skids.mesh.material = skidMaterial(cheap);
     for (const m of old) m.dispose();
   }
@@ -120,10 +117,8 @@ export class Fx {
     const tint = this.cfg.condition_tint?.[look.cond.name] ?? [1, 1, 1];
     this.car.tint.setRGB(tint[0], tint[1], tint[2]);
     this.car.night = 0;
-    const L = fxU.light.value as THREE.Color;
-    L.copy(look.sun.color).multiplyScalar(look.sun.intensity * this.light.sunK)
-      .add(new THREE.Color().copy(look.sky.color).add(look.sky.groundColor).multiplyScalar(0.5 * look.sky.intensity * this.light.skyK))
-      .multiplyScalar(1 / Math.PI);
+    (fxU.sun.value as THREE.Color).copy(look.sun.color).multiplyScalar(look.sun.intensity / Math.PI);
+    (fxU.sky.value as THREE.Color).copy(look.sky.color).lerp(look.sky.groundColor, 0.35).multiplyScalar(look.sky.intensity / Math.PI);
     this.exhaust.update(veh, dt, pos, rot);
     if (!this.enabled) return;
     this.car.update(veh, dt, this.time, veh.input.handbrake);

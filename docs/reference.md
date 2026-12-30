@@ -24,6 +24,7 @@ Its values are the `vaz2108` block in `public/data/cars_tuning.json`: 880 kg, fr
 - The box changes up at 87 % of the revs, earlier with a light foot (`shift_cruise_rpm_norm`).
 - `src/car/bodyLean.ts` rolls and pitches the visible body above the wheels. It does not touch the physics.
 - With both pedals down the front brakes hold back (`left_foot_share`), the gear stays in.
+- It shoots away from rest and flattens out in the middle: the driven tyres bite harder up to 80 km/h (`launch_grip`), and the engine gives less from 50 to 105 km/h (`pull_high_speed_scale`). 0–60 km/h takes about 2.5 s.
 - The engine tugs at the steering over uneven ground (`torque_steer`): under half a degree at the wheels, up to 60 km/h and fading out by 120, more visible at the steering wheel than felt.
 - `src/audio/rallyModel.ts` and `rallyAudio.ts` add gear whine, stones on the floor and a rougher engine, all made in code.
 
@@ -878,7 +879,7 @@ The effects are in `src/fx/` and `src/world/crowd.ts`. The values are in
 
 | Pool | Size | Notes |
 |---|---|---|
-| Dust | 3072 | |
+| Dust | 3072 | Also exhaust smoke and spray |
 | Puffs | 512 | Kept for rain splashes |
 | Chips | 1536 | |
 | Sparks | 384 | |
@@ -890,23 +891,25 @@ a pool is full, its oldest particle starts again.
 
 ### Dust
 
-- Dust comes from each wheel on loose ground from 12 km/h. It is at full rate at
-  110 km/h, and there is more when the car slides.
-- Each surface has its own colour, rate, size and life. On tarmac, dust comes only
-  while the car slides. Each time of day adds a tint.
-- The puffs are soft, translucent spheres. They fade toward their silhouette.
-- Seen from the game camera, the puffs break into fine dots at the edge from 16 to 26 m
-  away.
-- They fade where they meet the ground (0.6 m, from the depth buffer). This fade is off
-  on the low tier.
-- The sun and the sky light them without direction, and a little glow makes them
-  visible at night.
+- On dry ground every wheel raises a thin veil, and the rear wheels leave a plume that hangs
+  behind the car for 4 to 8 s and drifts with the wind. Driving straight raises little, sliding
+  and wheelspin raise much, thrown to the side the tyre scrapes.
+- Moist ground raises none: the forest floor (`soilEarth`) and everything under trees
+  (`woodsAt`). There, dark earth, needles and leaves fly.
+- After the ford the wheels are wet: no dust at first, all of it again after 5 s.
+- Each surface has its own colour, rate, size and life (`fx.json`, `dust.surfaces`).
+- The puffs say how much dust there is. The billows are one field of noise in the world that all
+  puffs share, so they grow together into one cloud: cream where the sun hits it, ochre in its
+  shade, a thin haze when it ages. It shines golden when you look towards the sun.
+- Dust closer than 9 m to the camera is thinner, so that it does not hide the car.
+- It fades where it meets the ground (0.6 m, from the depth buffer). This fade is off on the
+  low tier.
 
-### Chips and flecks
+### Stones, earth and spray
 
-- Gravel chips fly back from a wheel that slides or spins.
-- Grass and earth flecks come off the road at speed. They bounce, then lie flat.
-- A landing after 0.3 s or more in the air makes a ring of dust.
+- Stones fly back from a wheel that slides or spins, blades of grass come off the meadow, and
+  drops off the ford. Stones bounce once, then lie flat.
+- A landing after 0.3 s or more in the air makes a ring of dust on dry ground.
 - A crash makes sparks and a puff of dust.
 
 ### Skid marks
@@ -933,8 +936,11 @@ a pool is full, its oldest particle starts again.
 
 ### Exhaust
 
-The exhaust pops on a quick lift at high revs, on hard upshifts and on downshifts. The
-turbo cars also have an anti-lag crackle. The flames are bright enough for bloom.
+- A thin blue-grey haze while the engine idles, and a dark puff when the throttle opens at low
+  revs or after a shift. Above 25 km/h the wind tears it apart.
+- The exhaust pops on a quick lift at high revs, on hard upshifts and on downshifts. The turbo
+  cars also have an anti-lag crackle. Each pop is a tongue of flame, blue at the pipe, yellow
+  inside and orange at its torn end, with a glow, two sparks and a little smoke.
 
 ### Spectators
 

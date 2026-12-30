@@ -300,6 +300,8 @@ export interface Playground {
   deadwood: Deadwood;
   lapLengthM: number;
   surfaceAt: SurfaceQuery;
+  /** 0..1: under trees. */
+  woodsAt(x: number, z: number): number;
   /** Height of the lake's surface where a car at `p` wades in it, else null. */
   waterAt(p: THREE.Vector3): number | null;
   heightAt(x: number, z: number): number;
@@ -389,7 +391,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const spawnPos = new THREE.Vector3(start.x, heightAt(start.x, start.z) + .35, start.z);
   const spawnYawDeg = Math.atan2(start.tz, start.tx) * 180 / Math.PI;
   return {
-    group, ...ground, course, soil, soils, trees, deadwood, surfaceAt, heightAt,
+    group, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, deadwood, surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,

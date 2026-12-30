@@ -6,9 +6,9 @@
 //   fx_a = (x, y, z, size)          size in metres (the meshes have radius 0.5: size = diameter)
 //   fx_q = rotation quaternion
 //   fx_c = (r, g, b, opacity)       linear colour; opacity already faded in and out
-//   fx_e = (emissive, stretch, 0, 0) stretch scales local x (sparks and flames stretch along their velocity)
+//   fx_e = (emissive, stretch, age 0..1, seed 0..1) stretch scales local x (sparks and flames stretch along their velocity)
 import * as THREE from 'three/webgpu';
-import type { Rng } from './config';
+import { Rng } from './config';
 
 /** One particle to spawn (the original's FRallyParticleSpawn, in metres). */
 export interface Spawn {
@@ -18,6 +18,8 @@ export interface Spawn {
   size0: number;
   size1: number;
   stretch?: number;
+  /** Fixed direction of local +x (flames); without it a stretched particle points along its velocity. */
+  along?: { x: number; y: number; z: number };
   r: number; g: number; b: number;
   opacity?: number;
   emissive?: number;
@@ -35,7 +37,9 @@ export interface Spawn {
 // CPU state, one stride per particle
 const PX = 0, PY = 1, PZ = 2, VX = 3, VY = 4, VZ = 5, QX = 6, QY = 7, QZ = 8, QW = 9, AX = 10, AY = 11, AZ = 12,
   SPIN = 13, AGE = 14, LIFE = 15, S0 = 16, S1 = 17, STRETCH = 18, R = 19, G = 20, B = 21, OP = 22, EM = 23, EMD = 24,
-  DRAG = 25, GRAV = 26, FLOOR = 27, FIN = 28, FOUT = 29, STRIDE = 30;
+  DRAG = 25, GRAV = 26, FLOOR = 27, FIN = 28, FOUT = 29, SEED = 30, FIXED = 31, STRIDE = 32;
+
+const X_AXIS = new THREE.Vector3(1, 0, 0);
 
 export class Pool {
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.Material>;
@@ -43,6 +47,8 @@ export class Pool {
   alive = 0;
   /** Particles spawned since the pool was made (for checks). */
   spawned = 0;
+  /** Air the particles drift with (m/s): drag pulls them to this speed instead of to rest. */
+  readonly wind = new THREE.Vector3();
   private st: Float32Array;
   private live: Uint8Array;
   private landed: Uint8Array;
@@ -52,6 +58,7 @@ export class Pool {
   private c: THREE.InstancedBufferAttribute;
   private e: THREE.InstancedBufferAttribute;
   private tmp = { x: 0, y: 0, z: 0 };
+  private dir = new THREE.Vector3();
 
   constructor(readonly name: string, capacity: number, geometry: THREE.BufferGeometry, material: THREE.Material, private rng: Rng) {
     this.capacity = capacity;
@@ -92,6 +99,12 @@ export class Pool {
     st[o + QX] = r1 * Math.sin(u2); st[o + QY] = r1 * Math.cos(u2); st[o + QZ] = r2 * Math.sin(u3); st[o + QW] = r2 * Math.cos(u3);
     const ax = rng.unit(this.tmp);
     st[o + AX] = ax.x; st[o + AY] = ax.y; st[o + AZ] = ax.z;
+    st[o + SEED] = u1;
+    st[o + FIXED] = s.along ? 1 : 0;
+    if (s.along) {
+      const h = new THREE.Quaternion().setFromUnitVectors(X_AXIS, this.dir.set(s.along.x, s.along.y, s.along.z).normalize());
+      st[o + QX] = h.x; st[o + QY] = h.y; st[o + QZ] = h.z; st[o + QW] = h.w;
+    }
     st[o + SPIN] = ((s.spin ?? 0) * Math.PI) / 180;
     st[o + AGE] = 0;
     st[o + LIFE] = Math.max(0.02, s.life);
@@ -128,6 +141,7 @@ export class Pool {
   update(dt: number): void {
     const st = this.st, live = this.live, landed = this.landed;
     const A = this.a.array as Float32Array, Q = this.q.array as Float32Array, C = this.c.array as Float32Array, E = this.e.array as Float32Array;
+    const W = this.wind;
     let k = 0;
     for (let i = 0; i < this.capacity; i++) {
       if (!live[i]) continue;
@@ -139,7 +153,7 @@ export class Pool {
       }
       if (!landed[i]) {
         const damp = Math.max(0, 1 - st[o + DRAG] * dt);
-        st[o + VX] *= damp; st[o + VY] *= damp; st[o + VZ] *= damp;
+        st[o + VX] = W.x + (st[o + VX] - W.x) * damp; st[o + VY] = W.y + (st[o + VY] - W.y) * damp; st[o + VZ] = W.z + (st[o + VZ] - W.z) * damp;
         st[o + VY] -= st[o + GRAV] * dt;
         st[o + PX] += st[o + VX] * dt; st[o + PY] += st[o + VY] * dt; st[o + PZ] += st[o + VZ] * dt;
         const w = st[o + SPIN] * dt;
@@ -167,11 +181,11 @@ export class Pool {
       const size = st[o + S0] + (st[o + S1] - st[o + S0]) * (1 - (1 - a) * (1 - a));
       const fadeIn = Math.min(a / st[o + FIN], 1);
       const fadeOut = 1 - Math.min(Math.max((a - st[o + FOUT]) / (1 - st[o + FOUT]), 0), 1);
-      let stretch = 1;
+      let stretch = st[o + FIXED] ? st[o + STRETCH] : 1;
       const k4 = k * 4;
       const vx = st[o + VX], vy = st[o + VY], vz = st[o + VZ];
       const v2 = vx * vx + vy * vy + vz * vz;
-      if (st[o + STRETCH] > 1.001 && !landed[i] && v2 > 1e-4) {
+      if (st[o + STRETCH] > 1.001 && !st[o + FIXED] && !landed[i] && v2 > 1e-4) {
         // local +x along the velocity (shortest arc from (1, 0, 0))
         stretch = st[o + STRETCH];
         const l = Math.sqrt(v2), dx = vx / l, dy = vy / l, dz = vz / l;
@@ -186,7 +200,7 @@ export class Pool {
       }
       A[k4] = st[o + PX]; A[k4 + 1] = st[o + PY]; A[k4 + 2] = st[o + PZ]; A[k4 + 3] = size;
       C[k4] = st[o + R]; C[k4 + 1] = st[o + G]; C[k4 + 2] = st[o + B]; C[k4 + 3] = st[o + OP] * fadeIn * fadeOut;
-      E[k4] = st[o + EM]; E[k4 + 1] = stretch; E[k4 + 2] = 0; E[k4 + 3] = 0;
+      E[k4] = st[o + EM]; E[k4 + 1] = stretch; E[k4 + 2] = a; E[k4 + 3] = st[o + SEED];
       k++;
     }
     this.alive = k;
@@ -277,10 +291,14 @@ function fixWinding(g: THREE.BufferGeometry): THREE.BufferGeometry {
   return g;
 }
 
-/** The chip: one flat triangle (lies in the horizontal plane at rest). */
-export function chipGeometry(): THREE.BufferGeometry {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0.6, 0, 0, -0.3, 0, -0.52, -0.3, 0, 0.52]), 3));
+/** The chip: a rounded, uneven stone. The shader flattens and stretches each one differently. */
+export const chipGeometry = (): THREE.BufferGeometry => icosphere(1, 0.13, new Rng(77), false);
+
+/** A unit square the shader turns to the camera (dust, smoke, flames). */
+export function quadGeometry(): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(1, 1);
+  g.deleteAttribute('uv');
+  g.deleteAttribute('normal');
   return g;
 }
 

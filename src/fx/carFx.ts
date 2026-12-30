@@ -1,16 +1,17 @@
-// The car's ground effects, ported from the original's URallyCarFxComponent (TickDust, TickSkids,
-// TickLanding, ImpactSparks) with fx.json's values: dust per wheel by speed and slip, gravel chips
-// while sliding, grass flecks off the road, skid marks, the dust ring of a landing and the sparks of
+// The car's ground effects, from fx.json's values: a dust plume behind the car on dry ground, earth and needles
+// in the woods, stones while sliding, spray in the ford, skid marks, the ring of a landing and the sparks of
 // a crash. It only reads the vehicle; nothing here reaches the simulation.
 import * as THREE from 'three/webgpu';
 import type { Color } from 'three';
 import type { Vehicle } from '../sim/vehicle';
 import type { Surface } from '../sim/tuning';
-import { hexLinear, hexList, lerp, ramp, type FxJson, type Rng } from './config';
+import { hexLinear, hexList, lerp, ramp, type DustSurface, type FxJson, type Rng } from './config';
 import type { Pool } from './pool';
 import type { SkidMarks } from './skids';
 
 const CM = 0.01;
+/** Needles and birch leaves of the forest floor. */
+const LITTER = ['#8a5a2c', '#6e4524', '#a5803a', '#4f5a2a'];
 /** Clods torn out of living soil (world/soil.ts), damp humus to dry crust. */
 const CLODS = ['#2b1a11', '#38241a', '#4a3021', '#63442d'];
 
@@ -21,15 +22,19 @@ export interface CarFxPools {
 }
 
 export class CarFx {
-  /** Emission multiplier (quality tier). */
-  scale = 1;
+  /** 0..1: how moist the ground is here (under the trees). */
+  dampAt: (x: number, z: number) => number = () => 0;
   /** Condition colour multiplier (fx.json condition_tint) and night (0/1). */
   tint = new THREE.Color(1, 1, 1);
   night = 0;
   private dustAcc = [0, 0, 0, 0];
+  private veilAcc = [0, 0, 0, 0];
   private chipAcc = [0, 0, 0, 0];
+  /** 1 = the wheel comes straight out of the water. */
+  private wet = [0, 0, 0, 0];
   private skidActive = [false, false, false, false];
   private skidLast = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  private dt = 0;
   private lastPos = new THREE.Vector3(1e9, 0, 0);
   private colours = new Map<string, Color[]>();
   private c = new THREE.Color();
@@ -48,12 +53,15 @@ export class CarFx {
   /** After a teleport (reset, recover, restart): no mark or trail across the jump. */
   resetTrails(): void {
     this.dustAcc.fill(0);
+    this.veilAcc.fill(0);
     this.chipAcc.fill(0);
+    this.wet.fill(0);
     this.skidActive.fill(false);
   }
 
   update(veh: Vehicle, dt: number, now: number, handbrake: boolean): void {
     if (dt <= 0) return;
+    this.dt = dt;
     const p = veh.position;
     const jump = Math.max(8, veh.velocity.length() * dt * 4);
     if (p.distanceToSquared(this.lastPos) > jump * jump) this.resetTrails();
@@ -67,7 +75,6 @@ export class CarFx {
     const D = this.cfg.dust, chips = this.cfg.chips, flecks = this.cfg.flecks, rng = this.rng;
     const kmh = veh.speedKmh;
     const V = veh.velocity, F = veh.forward, R = veh.right;
-    const scale = this.scale;
     for (let i = 0; i < 4 && i < veh.wheels.length; i++) {
       const w = veh.wheels[i];
       if (!w.inContact) continue;
@@ -76,39 +83,27 @@ export class CarFx {
       const slip01 = ramp(slip, D.slip_start_cms, D.slip_full_cms);
       const cp = w.contactPoint;
 
-      // ---- dust puffs
+      // ---- dust: a thin veil at every wheel, and the plume the rear wheels leave hanging behind the car
       const S = D.surfaces[surface];
+      this.wet[i] = surface === 'water' ? 1 : Math.max(0, this.wet[i] - dt / D.dry_s);
+      const damp = Math.max(w.soilEarth, this.dampAt(cp.x, cp.z));
       if (S) {
-        const speed01 = ramp(kmh, S.min_kmh ?? D.min_kmh, D.full_kmh);
-        const slipOnly = S.slip_only ?? 0;
-        const intensity = lerp(speed01, speed01 * slip01, slipOnly) * (1 + D.slip_boost * slip01);
-        this.dustAcc[i] += S.rate * D.rate_scale * intensity * scale * dt * (w.soilEarth < 0 ? 1 : lerp(1.6, 0.4, w.soilEarth));
+        // under the trees the ground is moist: earth flies there, dust doesn't
+        const dry = surface === 'water' ? 1 : (1 - this.wet[i]) * (1 - ramp(damp, 0.1, 0.65));
+        const speed01 = ramp(kmh, S.min_kmh ?? D.min_kmh, D.full_kmh), level = S.slip_only ? speed01 * slip01 : Math.min(1, 0.45 * speed01 + slip01);
         const cols = this.cols(`dust:${surface}`, S.color);
+        // thrown the way the tyre scrapes
+        const side = -Math.sign(w.latSlipCms) * ramp(Math.abs(w.latSlipCms), 80, 600), spin = ramp(w.longSlipCms, 100, 800);
+        const tx = (R.x * side - F.x * spin) * D.throw_cms * CM, tz = (R.z * side - F.z * spin) * D.throw_cms * CM;
+        this.veilAcc[i] += S.veil * dry * level * dt;
+        while (this.veilAcc[i] >= 1) {
+          this.veilAcc[i] -= 1;
+          this.puff(cp, S.opacity * D.veil.opacity / 0.62 * lerp(0.6, 1, slip01), cols, D.veil, D.veil.inherit, V, tx, tz, 25, 0.15);
+        }
+        if (i >= 2) this.dustAcc[i] += S.rate * dry * level * dt;
         while (this.dustAcc[i] >= 1) {
           this.dustAcc[i] -= 1;
-          const back = rng.range(10, 60) * CM;
-          const col = cols[rng.int(0, cols.length - 1)];
-          const rise = rng.pick(D.rise_cms, 40, 110) * CM;
-          const sx = rng.range(-1, 1), sz = rng.range(-1, 1);
-          this.pools.dust.emit({
-            x: cp.x - F.x * back + rng.range(-25, 25) * CM,
-            y: cp.y - F.y * back + D.lift_cm * CM,
-            z: cp.z - F.z * back + rng.range(-25, 25) * CM,
-            vx: V.x * D.inherit + sx * D.spread_cms * CM,
-            vy: V.y * D.inherit + rise,
-            vz: V.z * D.inherit + sz * D.spread_cms * CM,
-            life: rng.pick(S.life_s, 1.4, 2.6) * (w.soilEarth < 0.5 ? 1.5 : 1) * lerp(0.7, 1, intensity),
-            size0: rng.pick(S.size0_cm, 60, 110) * D.size_scale * CM,
-            size1: rng.pick(S.size1_cm, 240, 420) * lerp(0.6, 1, intensity) * D.size_scale * CM,
-            r: col.r * this.tint.r, g: col.g * this.tint.g, b: col.b * this.tint.b,
-            opacity: S.opacity,
-            emissive: D.night_emissive * this.night,
-            drag: D.drag,
-            gravity: 0,
-            spin: rng.range(-40, 40),
-            fadeIn: 0.06,
-            fadeOutStart: D.fade_out_start,
-          });
+          this.puff(cp, S.opacity * lerp(0.5, 1, level) * lerp(0.6, 1, dry), cols, S, D.inherit, V, tx, tz, 45, 0.09, lerp(0.65, 1, level));
         }
       }
 
@@ -117,10 +112,10 @@ export class CarFx {
       const fleckS = chipS ? undefined : flecks.surfaces[surface];
       const src = chipS ?? fleckS;
       let rate = 0;
-      const soft = w.soilEarth >= 0, wet = w.soilEarth > 0.5;
+      const soft = w.soilEarth >= 0, wet = damp > 0.5;
       if (chipS) rate = soft ? chipS.rate * (2.6 * slip01 + 0.25 * ramp(kmh, 25, 90)) : chipS.rate * slip01 * ramp(kmh, 8, 40);
       else if (fleckS) rate = fleckS.rate * ramp(kmh, flecks.min_kmh, flecks.full_kmh) * (1 + slip01);
-      this.chipAcc[i] += rate * scale * dt;
+      this.chipAcc[i] += rate * dt;
       if (src && this.chipAcc[i] >= 1) {
         const cols = wet ? this.cols('clods', CLODS) : this.cols(`chip:${surface}`, src.colors);
         // flung back along the slide: against the contact-patch slip, plus the wheel's backward spray
@@ -130,14 +125,15 @@ export class CarFx {
           this.chipAcc[i] -= 1;
           const u = rng.unit(this.v2);
           const spread = this.v.set(sd.x + u.x * 0.45, sd.y + u.y * 0.45, sd.z + u.z * 0.45).normalize().multiplyScalar(rng.pick(src.speed_cms, 350, 900) * CM);
-          const col = cols[rng.int(0, cols.length - 1)];
-          const size = rng.pick(src.size_cm, 7, 14) * CM * (soft ? 0.35 + 1.1 * rng.next() ** 3 : 1);
+          const litter = wet && rng.next() < 0.35, pick = litter ? this.cols('litter', LITTER) : cols;
+          const col = pick[rng.int(0, pick.length - 1)];
+          const size = litter ? rng.range(1.5, 3) * CM : rng.pick(src.size_cm, 4, 11) * CM * (soft ? 0.35 + 1.3 * rng.next() ** 3 : 1);
           this.pools.chip.emit({
             x: cp.x + rng.range(-15, 15) * CM, y: cp.y + 8 * CM, z: cp.z + rng.range(-15, 15) * CM,
             // horizontal spread (three y is up), plus the upward flick
             vx: V.x * 0.45 + spread.x, vy: V.y * 0.45 + rng.pick(src.up_cms, 200, 550) * CM, vz: V.z * 0.45 + spread.z,
             life: rng.pick(src.life_s, 0.9, 1.6),
-            size0: size, size1: size,
+            size0: size, size1: size, stretch: litter ? 4 : fleckS ? 3 : surface === 'water' ? 2.4 : 1,
             r: col.r * this.tint.r, g: col.g * this.tint.g, b: col.b * this.tint.b,
             emissive: chips.night_emissive * this.night,
             drag: 0.6,
@@ -150,6 +146,18 @@ export class CarFx {
         }
       }
     }
+  }
+
+  private puff(at: THREE.Vector3, opacity: number, cols: Color[], shape: Pick<DustSurface, 'size0_cm' | 'size1_cm' | 'life_s'>, inherit: number, V: THREE.Vector3, tx: number, tz: number, jitter: number, fadeIn: number, big = 1): void {
+    const D = this.cfg.dust, rng = this.rng, col = cols[rng.int(0, cols.length - 1)], some = () => rng.range(-1, 1);
+    const size0 = rng.pick(shape.size0_cm, 60, 110) * CM, ago = rng.next() * this.dt; // spread along the way since the last frame
+    this.pools.dust.emit({
+      x: at.x - V.x * ago + some() * jitter * CM, y: at.y - V.y * ago, z: at.z - V.z * ago + some() * jitter * CM,
+      vx: V.x * inherit + tx + some() * D.spread_cms * CM, vy: Math.max(0, V.y) * inherit + rng.pick(D.rise_cms, 30, 90) * CM, vz: V.z * inherit + tz + some() * D.spread_cms * CM,
+      life: rng.pick(shape.life_s, 1, 2), size0, size1: rng.pick(shape.size1_cm, 200, 400) * big * CM,
+      r: col.r * this.tint.r, g: col.g * this.tint.g, b: col.b * this.tint.b,
+      opacity, emissive: D.night_emissive * this.night, drag: D.drag, fadeIn, fadeOutStart: 0.25,
+    });
   }
 
   // ------------------------------------------------------------------ skid marks
@@ -191,7 +199,8 @@ export class CarFx {
   landing(veh: Vehicle, strength: number, surface: Surface): void {
     const L = this.cfg.landing, D = this.cfg.dust, rng = this.rng;
     const S = D.surfaces[surface];
-    const count = Math.round(L.count * D.rate_scale * strength * ((S?.slip_only ?? 0) > 0.5 ? 0.4 : 1) * this.scale);
+    const dry = surface === 'water' ? 1 : 1 - ramp(Math.max(this.dampAt(veh.position.x, veh.position.z), ...veh.wheels.map((w) => w.soilEarth)), 0.1, 0.65);
+    const count = Math.round(L.count * strength * ((S?.slip_only ?? 0) > 0.5 ? 0.4 : 1) * dry);
     const cols = this.cols(`dust:${surface}`, S?.color ?? '#8C8073');
     const C = veh.position, V = veh.velocity;
     for (let k = 0; k < count; k++) {
@@ -204,10 +213,10 @@ export class CarFx {
         x: C.x + dx * L.ring_cm * CM, y: C.y - 25 * CM, z: C.z + dz * L.ring_cm * CM,
         vx: dx * sp + V.x * 0.3, vy: V.y * 0.3 + 60 * CM, vz: dz * sp + V.z * 0.3,
         life: rng.pick(L.life_s, 1.2, 2.2),
-        size0: rng.pick(L.size0_cm, 80, 130) * D.size_scale * CM,
-        size1: rng.pick(L.size1_cm, 260, 380) * D.size_scale * CM,
+        size0: rng.pick(L.size0_cm, 80, 130) * CM,
+        size1: rng.pick(L.size1_cm, 260, 380) * CM,
         r: col.r * this.tint.r, g: col.g * this.tint.g, b: col.b * this.tint.b,
-        opacity: S?.opacity ?? 0.8,
+        opacity: S?.opacity ?? 0.5,
         emissive: D.night_emissive * this.night,
         drag: 2,
         fadeIn: 0.05,
@@ -242,7 +251,7 @@ export class CarFx {
         x: pos.x + u.x * 0.4, y: pos.y + u.y * 0.4, z: pos.z + u.z * 0.4,
         vx: normal.x * s, vy: normal.y * s + 0.8, vz: normal.z * s,
         life: rng.range(1, 1.8), size0: 0.6, size1: rng.range(1.8, 2.8),
-        r: dc.r, g: dc.g, b: dc.b, opacity: 0.8, drag: 2, fadeOutStart: 0.35,
+        r: dc.r, g: dc.g, b: dc.b, opacity: 0.35, drag: 2, fadeOutStart: 0.35,
       });
     }
   }

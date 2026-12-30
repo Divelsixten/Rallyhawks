@@ -5,7 +5,7 @@
 import * as THREE from 'three/webgpu';
 import type { Vehicle } from '../sim/vehicle';
 import { events } from '../game/events';
-import { hexList, type FxJson, type Rng } from './config';
+import { hexList, lerp, ramp, type FxJson, type Rng } from './config';
 import type { Pool } from './pool';
 
 const CM = 0.01;
@@ -21,7 +21,11 @@ export class Exhaust {
   private extraPops: number;
   private antilag: boolean;
   private pipes: THREE.Vector3[];
-  private flameCols;
+  private smokeCfg: FxJson['smoke'];
+  private smokeCols;
+  private smokeAcc = 0;
+  /** 0..1: the engine runs rich, just after the throttle opened at low revs or a hard shift. */
+  private soot = 0;
   private sparkCol;
   private popCooldown = 0;
   private sequenceCooldown = 0;
@@ -38,7 +42,7 @@ export class Exhaust {
   private u = new THREE.Vector3();
 
   constructor(cfg: FxJson, carId: string, exhaustPosCm: number[][] | undefined, lengthM: number,
-    private flames: Pool, private sparks: Pool, private rng: Rng) {
+    private flames: Pool, private sparks: Pool, private smoke: Pool, private rng: Rng) {
     this.ex = cfg.exhaust;
     const car = cfg.cars[carId] ?? {};
     this.popScale = car.backfire_scale ?? 1;
@@ -47,7 +51,8 @@ export class Exhaust {
     // car-local UE cm (X forward, Y right, Z up) -> three metres (x forward, y up, z right)
     const pipes = exhaustPosCm?.length ? exhaustPosCm : [[(-lengthM * 100) / 2, 40, 25]];
     this.pipes = pipes.map((p) => new THREE.Vector3(p[0] * CM, p[2] * CM, p[1] * CM));
-    this.flameCols = hexList(this.ex.flame_colors as string[]);
+    this.smokeCfg = cfg.smoke;
+    this.smokeCols = hexList(cfg.smoke.colors);
     this.sparkCol = hexList(this.ex.spark_color as string)[0];
   }
 
@@ -85,6 +90,7 @@ export class Exhaust {
     } else if (this.liftTimer >= 0) {
       this.liftTimer += dt;
     }
+    this.fumes(veh, dt, throttle, rpm01, gear > this.prevGear && this.prevGear >= 1, pos, rot);
     if (gear > this.prevGear && this.prevGear >= 1 && this.sequenceCooldown <= 0 && rpm01 > this.n('upshift_rpm_norm', 0.8)
       && rng.next() < this.n('upshift_chance', 0.4) * this.popScale) {
       // hard upshift
@@ -120,6 +126,32 @@ export class Exhaust {
     }
   }
 
+  /** Thin blue-grey haze while it idles, a dark puff when the old carburettor gets a boot of throttle. */
+  private fumes(veh: Vehicle, dt: number, throttle: number, rpm01: number, shifted: boolean, pos: THREE.Vector3, rot: THREE.Quaternion): void {
+    const S = this.smokeCfg, opened = Math.max(0, throttle - this.prevThrottle);
+    this.soot = Math.min(1, Math.max(0, this.soot - dt * 1.7) + opened * (1.15 - rpm01) + (shifted ? 0.45 : 0));
+    if (!this.visible) return;
+    this.smokeAcc += (S.idle_rate + S.soot_rate * this.soot) * dt;
+    if (this.smokeAcc < 1) return;
+    const back = this.back.set(-1, 0, 0).applyQuaternion(rot), at = this.at;
+    while (this.smokeAcc >= 1) {
+      this.smokeAcc -= 1;
+      for (const pipe of this.pipes) this.puff(at.copy(pipe).applyQuaternion(rot).add(pos), back, veh.velocity, this.soot, 0.8 + 2.4 * throttle);
+    }
+  }
+
+  private puff(at: THREE.Vector3, back: THREE.Vector3, V: THREE.Vector3, soot: number, push: number): void {
+    const S = this.smokeCfg, rng = this.rng, [thin, dark] = this.smokeCols, some = () => rng.range(-0.25, 0.25);
+    const gone = 1 - 0.75 * ramp(V.length() * 3.6, 25, 110); // the wind tears it apart
+    this.smoke.emit({
+      x: at.x, y: at.y, z: at.z,
+      vx: V.x * 0.75 + back.x * push + some(), vy: V.y * 0.75 + 0.25 + some(), vz: V.z * 0.75 + back.z * push + some(),
+      life: rng.pick(S.life_s, 0.7, 1.6) * gone, size0: rng.pick(S.size0_cm, 7, 14) * CM, size1: rng.pick(S.size1_cm, 55, 130) * CM,
+      r: lerp(thin.r, dark.r, soot), g: lerp(thin.g, dark.g, soot), b: lerp(thin.b, dark.b, soot),
+      opacity: lerp(S.opacity[0], S.opacity[1], soot) * gone, drag: 2.2, fadeIn: 0.06, fadeOutStart: 0.15,
+    });
+  }
+
   private backfire(veh: Vehicle, intensity: number, antilag: boolean, pos: THREE.Vector3, rot: THREE.Quaternion): void {
     if (antilag) this.antilagPops++;
     else this.pops++;
@@ -149,21 +181,19 @@ export class Exhaust {
     const rng = this.rng, V = veh.velocity, back = this.back;
     for (const pipe of this.pipes) {
       const at = this.at.copy(pipe).applyQuaternion(rot).add(pos).addScaledVector(back, 0.15);
-      const flames = Math.round(this.n(antilag ? 'antilag_flames' : 'flames', antilag ? 4 : 3) * intensity);
-      for (let k = 0; k < Math.max(1, flames); k++) {
-        const u = rng.unit(this.u);
-        const s = rng.range(3, 7);
-        const size = this.r('flame_size_cm', 18, 30) * intensity * CM;
-        const c = this.flameCols[rng.int(0, this.flameCols.length - 1)];
-        const e = this.n('flame_emissive', 30);
+      // one long tongue, a shorter lick beside it now and then, and the glow they throw
+      const life = this.r('flame_life_s', 0.09, 0.17) * (antilag ? 0.8 : 1), long = this.r('flame_length_cm', 55, 95) * intensity * CM;
+      const flame = (length: number, wide: number, bright: number, bend: number) => {
+        const u = rng.unit(this.u), along = { x: back.x + u.x * bend, y: back.y + u.y * bend + 0.06, z: back.z + u.z * bend };
         this.flames.emit({
-          x: at.x + back.x * k * 0.12, y: at.y + back.y * k * 0.12, z: at.z + back.z * k * 0.12,
-          vx: V.x + back.x * s + u.x * 0.6, vy: V.y + back.y * s + u.y * 0.6, vz: V.z + back.z * s + u.z * 0.6,
-          life: this.r('flame_life_s', 0.08, 0.16) * (antilag ? 1.4 : 1),
-          size0: size, size1: size * 0.4, stretch: 1.8,
-          r: c.r, g: c.g, b: c.b, emissive: e, emissiveDecay: e * 4, drag: 6, fadeIn: 0.01, fadeOutStart: 0.4,
+          x: at.x, y: at.y, z: at.z, vx: V.x, vy: V.y, vz: V.z, life, size0: wide * 0.7, size1: wide, stretch: length / wide, along,
+          r: 1, g: 1, b: 1, emissive: bright, fadeIn: 0.12, fadeOutStart: 0.35,
         });
-      }
+      };
+      flame(long, long * 0.42, 1, 0.08);
+      if (rng.next() < 0.6) flame(long * rng.range(0.4, 0.7), long * 0.26, 0.9, 0.3);
+      flame(long * 1.9, long * 1.9, 0.55, 0);
+      this.puff(at, back, V, 0.7, 2.5);
       const sparks = Math.round(this.n('sparks', 6) * intensity);
       for (let k = 0; k < sparks; k++) {
         const u = rng.unit(this.u);
