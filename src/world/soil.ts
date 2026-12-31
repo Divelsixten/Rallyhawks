@@ -180,7 +180,7 @@ export class Soil implements SoilContact, Layers {
   // ---------------------------------------------------------------- the wheels
 
   private readonly f = {} as Frame;
-  private readonly hit: SoilHit = { distance: 0, normal: new THREE.Vector3(), grip: 1, drag: 0, earth: 0 };
+  private readonly hit: SoilHit = { distance: 0, normal: new THREE.Vector3(), grip: 1, drag: 0, earth: 0, rut: 0, rutX: 0, rutZ: 0 };
 
   contact(top: THREE.Vector3, down: THREE.Vector3, reach: number): SoilHit | null | undefined {
     if (down.y > -.3) return undefined;
@@ -202,6 +202,9 @@ export class Soil implements SoilContact, Layers {
     this.hit.grip = blend(1, blend(packed, slippery, loose), inside);
     this.hit.drag = loose * blend(EARTH.dragGravel, EARTH.drag, earth) * inside;
     this.hit.earth = earth;
+    this.hit.rut = side * inside;
+    this.hit.rutX = f.tz;
+    this.hit.rutZ = -f.tx;
     return this.hit;
   }
 

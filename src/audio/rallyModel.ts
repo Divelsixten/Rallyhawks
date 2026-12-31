@@ -24,11 +24,11 @@ export function stoneRate(wheels: readonly { inContact: boolean; surface: string
   let loose = 0, slip = 0;
   for (const w of wheels) {
     if (!w.inContact || (w.surface !== 'gravel' && w.surface !== 'dirt')) continue;
-    loose += .25 * (1 - .8 * clamp(w.soilEarth, 0, 1));
+    loose += .25 * (1 - .94 * clamp(w.soilEarth, 0, 1));
     slip += .25 * ramp(Math.hypot(w.latSlipCms, w.longSlipCms), 150, 900);
   }
   const speed = ramp(kmh, 18, 120);
-  return { rate: loose * (22 * speed + 16 * slip * ramp(kmh, 5, 40)), force: clamp(.25 + .6 * speed + .3 * slip, 0, 1) };
+  return { rate: loose * (28 * speed + 20 * slip * ramp(kmh, 5, 40)), force: clamp(.25 + .6 * speed + .3 * slip, 0, 1) };
 }
 
 /** One stone on sheet metal: a short click and a few badly damped modes of the panel. `r` returns 0..1. */

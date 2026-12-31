@@ -34,6 +34,8 @@ export interface CarState {
   rpmNorm?: number;
   slip?: number;
   roughness?: number;
+  /** Movement of the ground under the wheels (game/groundFeel.ts). */
+  ground?: { up: number; pitch: number; roll: number };
   surface?: Surface;
   wheelsInContact?: number;
   throttle?: number;

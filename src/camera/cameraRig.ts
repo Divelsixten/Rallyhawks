@@ -31,6 +31,8 @@ export interface RigTelemetry {
   slip?: number;
   /** Current dominant surface roughness (0..1). */
   roughness?: number;
+  /** Movement of the ground under the wheels (game/groundFeel.ts): up (m), pitch and roll (rad). */
+  ground?: { up: number; pitch: number; roll: number };
   /** Dominant surface under the wheels. */
   surface?: Surface;
   /** Number of wheels in contact with the ground (0..4). */
@@ -416,10 +418,10 @@ export class CameraRig {
       aimOffsetY: 0,
       aimOffsetZ,
       armLagM,
-      rigOffsetY: (this.joltY + swayY) * effectScale,
-      pitchRad: pitchG + this.joltPitch * effectScale + shake.pitch,
+      rigOffsetY: (this.joltY + swayY + (t.ground?.up ?? 0)) * effectScale,
+      pitchRad: pitchG + this.joltPitch * effectScale + shake.pitch + (t.ground?.pitch ?? 0) * effectScale,
       yawRad: shake.yaw,
-      rollRad: rollG + shake.roll,
+      rollRad: rollG + shake.roll + (t.ground?.roll ?? 0) * effectScale,
       motionBlur: this.motionBlur,
       chroma: this.chroma,
       lensDirt: this.dirtLevel,

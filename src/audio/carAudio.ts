@@ -23,6 +23,8 @@ export class CarAudio {
   private turbo: Loop | null = null;
   private readonly blowoff = new Blowoff();
   private readonly roll: { gravel: Loop; tarmac: Loop; skidGravel: Loop; skidTarmac: Loop };
+  /** Forest floor swallows the bright part of the gravel loops. */
+  private readonly muffle: BiquadFilterNode;
   private limiterOrigin = -1;
   private scheduledUntil = 0;
   private popsSeen = 0;
@@ -61,11 +63,15 @@ export class CarAudio {
     // EngineSound sorts its layers the same way (ascending ref, stable), so indices line up
     this.layers = specs.map((s) => sys.loop(s.name, 'engine', { out: this.bus, detune: this.detune }));
     if (t.turbo.enabled) this.turbo = sys.loop('A_Turbo_Whistle', 'engine', { out: this.bus });
+    this.muffle = ctx.createBiquadFilter();
+    this.muffle.type = 'lowpass';
+    this.muffle.frequency.value = 18000;
+    this.muffle.connect(sys.groups.surface);
     const m = sys.mix;
     this.roll = {
-      gravel: sys.loop(m.surfaces.gravel_loop, 'surface'),
+      gravel: sys.loop(m.surfaces.gravel_loop, 'surface', { out: this.muffle }),
       tarmac: sys.loop(m.surfaces.tarmac_loop, 'surface'),
-      skidGravel: sys.loop(m.skid.gravel_loop, 'surface'),
+      skidGravel: sys.loop(m.skid.gravel_loop, 'surface', { out: this.muffle }),
       skidTarmac: sys.loop(m.skid.tarmac_loop, 'surface'),
     };
   }
@@ -106,6 +112,7 @@ export class CarAudio {
 
     // tyres
     const s = surfaceMix(sys.mix, v.wheels, v.speedKmh);
+    this.muffle.frequency.setTargetAtTime(18000 * (650 / 18000) ** s.soft, sys.ctx.currentTime, 0.08);
     this.roll.gravel.set(s.rollGravel * this.dryScale, s.pitchGravel, dt);
     this.roll.tarmac.set(s.rollTarmac * this.dryScale, s.pitchTarmac, dt);
     this.roll.skidGravel.set(s.skidGravel, s.skidPitchGravel, dt);

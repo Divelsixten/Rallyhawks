@@ -18,8 +18,8 @@ export const EARTH = {
   /** Steepest slope loose earth holds (rise per metre). */
   repose: .95,
   /** Grip on packed and on loose ground, and the extra rolling resistance on loose ground: forest, then gravel. */
-  gripPacked: 1.05, gripLoose: .88, drag: 1.6,
-  gripPackedGravel: 1.03, gripLooseGravel: .87, dragGravel: .7,
+  gripPacked: 1.05, gripLoose: .89, drag: 2.1,
+  gripPackedGravel: 1.03, gripLooseGravel: .84, dragGravel: .6,
 };
 /** Contact patch, and how far beside and behind it earth is thrown (m). */
 export const TYRE_HALF = .1, PATCH = .1, SPREAD = .24, REACH = .34;

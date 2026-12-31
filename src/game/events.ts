@@ -13,6 +13,7 @@
 //   crowdReaction  spectators react (src/world/crowd.ts): cheer, near miss, gasp, groan, applause
 //   breakable      the car drove through a bush or knocked over a post (src/world/fences.ts)
 //   damage         a hit damaged the car (src/game/damage.ts): which part took most, how much, the new total
+//   thump          roots and ruts under a wheel, or a change of ground (src/game/groundFeel.ts)
 //   countdown, go, finish, penalty   the stage flow (src/game/stageRun.ts)
 import type { Vector3 } from 'three';
 import type { Surface } from '../sim/tuning';
@@ -38,6 +39,8 @@ export interface GameEvents {
    * overall damage added (0..1), `total` = the new overall value, `parts` = every part (front, rear, left, right, engine,
    * suspension), `kmh` = the hit's velocity change, `stage` 0 clean .. 3 fire, 4 terminal. */
   damage: { part: string; amount: number; total: number; parts: number[]; kmh: number; terminal: boolean; stage: number };
+  /** The ground knocks against the car; `strength` 0..1. */
+  thump: { strength: number };
   // stage flow (src/game/stageRun.ts)
   /** A countdown digit appears (3, 2, 1). */
   countdown: { n: number };

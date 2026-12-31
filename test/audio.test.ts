@@ -320,6 +320,14 @@ describe('rally car sounds', () => {
     expect(at(0).whine).toBe(0);
   });
 
+  it('rolls lower and softer on forest floor than on gravel', () => {
+    const on = (soilEarth: number) => surfaceMix(mix, Array.from({ length: 4 }, () => ({ inContact: true, surface: 'gravel', latSlipCms: 0, longSlipCms: 0, soilEarth })), 90);
+    expect(on(0).soft).toBe(0);
+    expect(on(1).soft).toBe(1);
+    expect(on(1).pitchGravel).toBeLessThan(on(0).pitchGravel * .8);
+    expect(on(-1).pitchGravel).toBe(on(0).pitchGravel);
+  });
+
   it('throws stones at the floor on gravel, few in the forest, none in the air', () => {
     const on = (o = {}) => Array.from({ length: 4 }, () => ({ inContact: true, surface: 'gravel', soilEarth: 0, latSlipCms: 0, longSlipCms: 0, ...o }));
     expect(stoneRate(on(), 100).rate).toBeGreaterThan(8);

@@ -4,7 +4,7 @@ import type { Vehicle } from '../sim/vehicle';
 import { gearWhine, rasp, stoneHit, stoneRate, woodBreak, stoneThud } from './rallyModel';
 import type { AudioSystem } from './system';
 
-const WHINE = .05, STONE = .34, HITS = 10, RUSH = .32;
+const WHINE = .05, STONE = .34, HITS = 10, RUSH = .32, RUMBLE = .7, MUD = .3;
 
 export class RallyAudio {
   /** Put the engine through this. */
@@ -16,6 +16,9 @@ export class RallyAudio {
   private readonly rush: { src: AudioBufferSourceNode; tone: BiquadFilterNode; gain: GainNode };
   private readonly boards: AudioBuffer[];
   private readonly thuds: AudioBuffer[];
+  /** Soft ground: a rumble under the floor, and mud that smears when the car slides. */
+  private readonly rumble: { tone: BiquadFilterNode; gain: GainNode };
+  private readonly mud: { tone: BiquadFilterNode; gain: GainNode };
   private readonly silence: () => void;
   private broke = 0;
   private wet = 0;
@@ -65,7 +68,18 @@ export class RallyAudio {
     this.rush.gain.gain.value = 0;
     this.rush.src.connect(this.rush.tone).connect(this.rush.gain).connect(sys.groups.surface);
     this.rush.src.start();
-    this.nodes = [this.rush.tone, this.rush.gain, input, clean, drive, shape, wet, tin, whine, soft];
+    const from = (type: BiquadFilterType, hz: number, q: number) => {
+      const tone = ctx.createBiquadFilter(), gain = ctx.createGain();
+      tone.type = type;
+      tone.frequency.value = hz;
+      tone.Q.value = q;
+      gain.gain.value = 0;
+      this.rush.src.connect(tone).connect(gain).connect(sys.groups.surface);
+      return { tone, gain };
+    };
+    this.rumble = from('lowpass', 90, .8);
+    this.mud = from('bandpass', 420, .7);
+    this.nodes = [this.rumble.tone, this.rumble.gain, this.mud.tone, this.mud.gain, this.rush.tone, this.rush.gain, input, clean, drive, shape, wet, tin, whine, soft];
     const recorded = (count: number, make: typeof stoneHit) => Array.from({ length: count }, () => {
       const data = make(ctx.sampleRate, Math.random), buffer = ctx.createBuffer(1, data.length, ctx.sampleRate);
       buffer.copyToChannel(data, 0);
@@ -74,19 +88,22 @@ export class RallyAudio {
     this.hits = recorded(HITS, stoneHit);
     this.boards = recorded(4, woodBreak);
     this.thuds = recorded(3, stoneThud);
-    this.silence = events.on('breakable', (e) => {
-      // a car takes several panels at once: one crash of wood, not five
-      if (ctx.currentTime - this.broke < .07) return;
-      this.broke = ctx.currentTime;
+    const knock = (kind: AudioBuffer[], level: number, pitch: number) => {
       const src = ctx.createBufferSource(), g = ctx.createGain();
-      const kind = e.sound === 'stone' ? this.thuds : this.boards;
       src.buffer = kind[Math.floor(Math.random() * kind.length)];
-      src.playbackRate.value = e.pitch * (.88 + Math.random() * .24);
-      g.gain.value = e.volume * .8;
+      src.playbackRate.value = pitch * (.88 + Math.random() * .24);
+      g.gain.value = level;
       src.connect(g).connect(sys.groups.surface);
       src.onended = () => g.disconnect();
       src.start();
-    });
+    };
+    const off = [events.on('breakable', (e) => {
+      // a car takes several panels at once: one crash of wood, not five
+      if (ctx.currentTime - this.broke < .07) return;
+      this.broke = ctx.currentTime;
+      knock(e.sound === 'stone' ? this.thuds : this.boards, e.volume * .8, e.pitch);
+    }), events.on('thump', (e) => knock(this.thuds, .2 + .5 * e.strength, .62))];
+    this.silence = () => off.forEach((f) => f());
   }
 
   update(dt: number): void {
@@ -101,6 +118,15 @@ export class RallyAudio {
     this.plunge *= Math.exp(-dt * 3.5);
     this.rush.gain.gain.setTargetAtTime(RUSH * (wet * fast + this.plunge), now, .04);
     this.rush.tone.frequency.setTargetAtTime(500 + 2600 * fast + 1800 * this.plunge, now, .05);
+
+    let soft = 0, smear = 0;
+    for (const w of v.wheels) if (w.inContact && w.soilEarth > 0) {
+      soft += w.soilEarth / 4;
+      smear += w.soilEarth / 4 * Math.min(1, Math.hypot(w.latSlipCms, w.longSlipCms) / 700);
+    }
+    this.rumble.gain.gain.setTargetAtTime(RUMBLE * soft * fast, now, .06);
+    this.rumble.tone.frequency.setTargetAtTime(60 + 70 * fast, now, .1);
+    this.mud.gain.gain.setTargetAtTime(MUD * smear * Math.min(1, fast * 2), now, .05);
 
     const { rate, force } = stoneRate(v.wheels, v.speedKmh);
     this.due += rate * dt;
