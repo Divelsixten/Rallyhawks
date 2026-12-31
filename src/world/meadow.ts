@@ -159,7 +159,7 @@ export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataText
 
 /** `slopeTex` a: woods, b: metres inside the living soil, which replaces the terrain there. */
 export function terrainMaterial(maskTex: THREE.DataTexture, slopeTex: THREE.DataTexture, detail: THREE.DataTexture, size: number) {
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0 });
+  const mat = new THREE.MeshLambertNodeMaterial();
   mat.colorNode = terrainTone(maskTex,slopeTex,detail,size).mul(float(1).sub(carShade(vec2(positionWorld.x,positionWorld.z))));
   const at = positionWorld.xz.div(size).add(.5).mul(slopeTex.image.width - 1).add(.5).div(slopeTex.image.width);
   mat.maskNode = texture(slopeTex, at).b.lessThan(1.1 / 8);

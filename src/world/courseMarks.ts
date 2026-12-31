@@ -148,7 +148,7 @@ export function courseMarks({ loop, crests, village, bridge }: Course, ground: G
       box(0,1.135,0,.114,.094,.114,linen);
     }
   }
-  const fixtures = new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardNodeMaterial({roughness:.94}),posts.length);
+  const fixtures = new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshLambertNodeMaterial(),posts.length);
   posts.forEach((m,i)=>{ fixtures.setMatrixAt(i,m); fixtures.setColorAt(i,colours[i]); });
   fixtures.castShadow = fixtures.receiveShadow = true;
   group.add(fixtures);

@@ -37,6 +37,8 @@ Its values are the `vaz2108` block in `public/data/cars_tuning.json`: 880 kg, fr
 - The co-driver (`src/car/passenger.ts`) sets himself down on the seat by his real outline, wobbles with the car, glances at the driver, blinks, and holds a tablet with the lap and the car on it (`src/car/tablet.ts`).
 - **Engine voices** (`src/audio/rallyAudio.ts`): outside the exhaust; inside the block, the cabin's hum, the intake (chopped at the firing beat) and the gears. Stones (`stoneKnock`) are dull and deeper with size; `smoothGrains` takes the clicks out of the gravel recordings when they are loaded.
 - **Slides** (`slideSound`, `digLoop`, `sprayLoop` in `src/audio/rallyModel.ts`): earth shoved along plus two sprays of dull pebbles, by slip and speed; soft forest soil digs more and sprays less.
+- **Sun shadows** (`src/look/shadows.ts`): one or two maps of fixed size for the world, moved in whole texels only, and one that rides with the car and sees nothing but the car (`CAR_LAYER`). The size must never follow the lens: the field of view opens with speed, and every edge would crawl. Tree shadows leave out the rustling of the twigs.
+- **No sheen on plants and dry ground**: they are Lambert materials. A standard material keeps a grey highlight even at roughness 1, and against the low sun it covers grass and road as a flat pale veil. Only damp earth shines (`Earth` in `src/world/soilLook.ts`).
 - **Cabin close up**: `src/car/cabin.ts` lays grain, weave, stains and dust over the car's own textures (pictures by `tools/convert/cabin.py`; the pattern is fixed in metres to each rigid part). `src/car/instruments.ts` draws the four dials and the red display (gear, lap time); speed and revs are the car's, water and oil are played by `Engine`.
 - **Scratched glass** (`src/car/windscreen.ts`): scratches store their direction, and only those across the light flash up, so they form rings around the sun; the wipers add arcs around their axles. Seen from inside only.
 - **Looking round** (`src/input/mouseLook.ts`): V hands the camera to the mouse in both views, V again or Esc hands it back and the view swings home. Look at the co-driver and he looks back.
@@ -786,9 +788,9 @@ The quality tiers are in `src/look/quality.ts`:
 
 | Quality | Shadows | AO | DOF | Bloom | Anti-aliasing | Fog | Vegetation |
 |---|---|---|---|---|---|---|---|
-| high | 3 cascades, 2048 | half resolution, 16 samples | 16 taps | on | MSAA 4× (WebGPU: FXAA) | for each vertex | full detail to 110 m |
-| medium | 2 cascades (1 at night), 2048 | half resolution, 8 samples | 12 taps | on | FXAA | for each vertex | full detail to 70 m |
-| low | 1 cascade to 130 m, 1536 | off | 8 taps | off | FXAA | for each pixel, in the post chain | full detail to 50 m, diffuse-only foliage, ground cover to 0.75× the draw distance |
+| high | 2 maps and the car's own, 2048 | half resolution, 16 samples | 16 taps | on | MSAA 4× (WebGPU: FXAA) | for each vertex | full detail to 110 m |
+| medium | 2 maps and the car's own, 2048 | half resolution, 8 samples | 12 taps | on | FXAA | for each vertex | full detail to 70 m |
+| low | 1 map and the car's own, 1024 | off | 8 taps | off | FXAA | for each pixel, in the post chain | full detail to 50 m, diffuse-only foliage, ground cover to 0.75× the draw distance |
 
 ### Vegetation detail
 

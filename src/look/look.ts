@@ -1,16 +1,15 @@
 // Daytime-only Look for the Rallyhawks Playground, preserving 6a081df's dynamic lens FX telemetry.
 import * as THREE from 'three/webgpu';
-import { CSMShadowNode } from 'three/examples/jsm/csm/CSMShadowNode.js';
 import { resolveCondition, whiteBalance, type Condition, type ConditionsJson } from './conditions';
 import { fogU, heightFog } from './fog';
 import { Post, postU, SEAM_TEST, type DofConfig } from './post';
+import { CAR_LAYER, SunShadows } from './shadows';
 import { QUALITY, type Quality } from './quality';
 import { U, TINTED } from './uniforms';
 import { interpTo, type LensTelemetry } from '../camera/chaseCamera';
 
 const EXPOSURE_SCALE = 0.94;
 const SKY_SCALE = 1.35;
-const CASCADES = [48, 95, 170];
 
 export interface LookOptions {
   quality: string;
@@ -32,10 +31,8 @@ export class Look {
   readonly uniforms = { U, postU, fogU };
   readonly calib = { exposure: EXPOSURE_SCALE, sky: SKY_SCALE };
   cond!: Condition;
-  private csm!: CSMShadowNode;
+  private shadows!: SunShadows;
   private fogHeight: number | null = null;
-  private lastFov = 0;
-  private lastAspect = 0;
   private tmp = new THREE.Vector3();
   private fogOff = false;
   private basePixelRatio = 1;
@@ -44,6 +41,7 @@ export class Look {
   constructor(private renderer: THREE.WebGPURenderer, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera,
     private json: ConditionsJson, private opts: LookOptions) {
     scene.add(this.sky);
+    camera.layers.enable(CAR_LAYER);
     this.fogOff = !!new URLSearchParams(location.search).get('lookoff')?.includes('fog');
     this.basePixelRatio = renderer.getPixelRatio();
     this.setQuality(opts.quality, opts.scale ?? 1);
@@ -71,27 +69,14 @@ export class Look {
     const old = this.sun;
     if (old) {
       this.scene.remove(old, old.target);
-      for (const n of (this.csm as unknown as { _shadowNodes?: { dispose(): void }[] })._shadowNodes ?? []) n.dispose();
-      this.csm.dispose();
+      this.shadows.dispose();
       old.dispose();
     }
     const sun = (this.sun = new THREE.DirectionalLight());
-    const cascades = q.cascades;
-    sun.castShadow = cascades > 0;
-    const far = q.shadowFar;
-    const splits = CASCADES.slice(CASCADES.length - Math.max(1, Math.min(cascades, 3))).map((d) => (d * far) / CASCADES[CASCADES.length - 1]);
-    sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.04;
-    this.csm = new CSMShadowNode(sun, {
-      cascades: splits.length, maxFar: far, mode: 'custom', lightMargin: 80,
-      customSplitsCallback: (_n: number, _near: number, f: number, out: number[]) => {
-        for (const d of splits) out.push(Math.min(d / f, 1));
-      },
-    });
-    sun.shadow.shadowNode = this.csm;
+    sun.castShadow = q.cascades > 0;
+    this.shadows = new SunShadows(sun, q.cascades, q.shadowMap, q.shadowFar);
+    sun.shadow.shadowNode = this.shadows;
     this.scene.add(sun, sun.target);
-    this.lastFov = 0;
     const postOn = this.post?.enabled ?? true;
     this.post?.dispose();
     const fsr = this.opts.upscale === 'fsr';
@@ -114,7 +99,6 @@ export class Look {
     const c = (this.cond = resolveCondition(this.json, name));
     this.sun.color.copy(c.sun.color);
     this.sun.intensity = c.sun.intensity;
-    this.sun.shadow.radius = Math.min(Math.max(1, c.sun.sourceAngle / 2), 6);
     const sc = c.fog.inscatter, lum = 0.2126 * sc.r + 0.7152 * sc.g + 0.0722 * sc.b;
     this.sky.color.copy(c.sky.color).multiply(sc.clone().multiplyScalar(1 / Math.max(lum, 1e-4)));
     this.sky.groundColor.copy(c.sky.lower).multiply(c.sky.color);
@@ -166,11 +150,7 @@ export class Look {
     fogU.height.value = this.fogHeight;
     this.sun.target.position.copy(carPos);
     this.sun.position.copy(carPos).addScaledVector(this.cond.sun.dir, -200);
-    if (Math.abs(cam.fov - this.lastFov) > 0.05 || cam.aspect !== this.lastAspect) {
-      this.lastFov = cam.fov;
-      this.lastAspect = cam.aspect;
-      if (this.csm.camera) this.csm.updateFrustums();
-    }
+    this.shadows.place(cam, carPos, this.cond.sun.dir);
     // the sun on the screen; its shafts fade out as it leaves the view
     const ahead = this.tmp.copy(this.cond.sun.dir).negate().dot(cam.getWorldDirection(new THREE.Vector3()));
     const sunAt = this.tmp.copy(this.cond.sun.dir).multiplyScalar(-1000).add(cam.position).project(cam);

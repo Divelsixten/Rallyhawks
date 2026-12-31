@@ -5,6 +5,7 @@
 // hub (hub_fl/...) that steers and rises with it, and there is a steering_wheel.
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { CAR_LAYER } from '../look/shadows';
 import type { CarData, Livery } from '../data';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { loadGlb } from '../data';
@@ -58,6 +59,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     const slot = old.name;
     if ((old as THREE.MeshStandardMaterial).map) {
       mesh.castShadow = CASTS.test(slot);
+      if (mesh.castShadow) mesh.layers.set(CAR_LAYER);
       mesh.receiveShadow = !old.transparent;
       return;
     }
@@ -65,6 +67,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     mesh.material = mats.get(slot)!;
     old.dispose();
     mesh.castShadow = true;
+    mesh.layers.set(CAR_LAYER);
     mesh.receiveShadow = true;
   });
 

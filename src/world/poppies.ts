@@ -71,8 +71,8 @@ function patchGeometry(cells: number, close: boolean): THREE.BufferGeometry {
   return geo;
 }
 
-function poppyMaterial(g: Ground, spacing: number, from: [number, number] | null, to: [number, number], widen: number): THREE.MeshStandardNodeMaterial {
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
+function poppyMaterial(g: Ground, spacing: number, from: [number, number] | null, to: [number, number], widen: number): THREE.MeshLambertNodeMaterial {
+  const mat = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide }); // no sheen: against the low sun it lies over the blades as one flat veil
   const flower = attribute('aFlower', 'vec4') as unknown as V4;
   const own = attribute('aOwn', 'vec3') as unknown as V3;
   const local = positionGeometry as unknown as V3; // positionLocal turns into the placed vertex before the colour is computed

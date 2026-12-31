@@ -91,8 +91,8 @@ interface Range {
   merge: number;
 }
 
-function grassMaterial(g: Ground, atlas: THREE.DataTexture, o: Range): THREE.MeshStandardNodeMaterial {
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
+function grassMaterial(g: Ground, atlas: THREE.DataTexture, o: Range): THREE.MeshLambertNodeMaterial {
+  const mat = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide }); // no sheen: against the low sun it lies over the blades as one flat veil
   const stem = attribute('aStem', 'vec4') as unknown as V4, look = attribute('aLook', 'vec3') as unknown as V3;
   const local = positionGeometry as unknown as V3; // positionLocal turns into the placed vertex before the colour is computed
   const t = local.y as unknown as N, tuft = step(0, look.x) as unknown as N;

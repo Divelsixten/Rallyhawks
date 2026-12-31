@@ -35,7 +35,7 @@ export interface PostQuality {
   bloom: boolean;
   /** MSAA samples of the scene pass. */
   msaa: number;
-  /** Sun shadow cascades (1-3). */
+  /** Sun shadow cascades (1-2), besides the car's own. */
   cascades: number;
   /** Sun (moon) cascades when the look is built for a night condition: its shadows are faint. */
   nightCascades: number;
