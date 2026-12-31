@@ -1,16 +1,20 @@
 // Gear whine, stones on the floor and a rough edge on the engine, made in code (rallyModel.ts decides when and how loud).
 import { events } from '../game/events';
 import type { Vehicle } from '../sim/vehicle';
-import { gearWhine, rasp, stoneHit, stoneRate, woodBreak, stoneThud } from './rallyModel';
+import { enginePush, gearWhine, rasp, stoneHit, stoneRate, woodBreak, stoneThud } from './rallyModel';
 import type { AudioSystem } from './system';
 
-const WHINE = .05, STONE = .34, STONE_INSIDE = .8, HITS = 10, RUSH = .32, RUMBLE = .7, MUD = .3;
+const WHINE = .05, STONE = .15, STONE_INSIDE = .2, BOOM = .16, BOOM_INSIDE = .42, HITS = 10, RUSH = .32, RUMBLE = .7, MUD = .3;
 
 export class RallyAudio {
   /** Put the engine through this. */
   readonly input: AudioNode;
   private readonly tones: { osc: OscillatorNode; pick: (s: ReturnType<typeof gearWhine>) => number }[];
   private readonly whine: GainNode;
+  /** The engine under load: louder on the power, with a deep push at the beat of its firing. */
+  private readonly press: GainNode;
+  private readonly boom: { gain: GainNode; beats: { osc: OscillatorNode; order: number }[] };
+  private load = 0;
   private readonly nodes: AudioNode[];
   private readonly hits: AudioBuffer[];
   private readonly rush: { src: AudioBufferSourceNode; tone: BiquadFilterNode; gain: GainNode };
@@ -41,7 +45,18 @@ export class RallyAudio {
     tin.gain.value = 4.5;
     input.connect(clean).connect(tin);
     input.connect(drive).connect(shape).connect(wet).connect(tin);
-    tin.connect(engine);
+    const press = this.press = ctx.createGain(), deep = ctx.createGain();
+    tin.connect(press).connect(engine);
+    deep.gain.value = 0;
+    deep.connect(engine);
+    this.boom = { gain: deep, beats: ([[2, 1], [1, .55], [4, .3]] as const).map(([order, level]) => {
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.frequency.value = 30 * order;
+      g.gain.value = level;
+      osc.connect(g).connect(deep);
+      osc.start();
+      return { osc, order };
+    }) };
     this.input = input;
 
     const whine = this.whine = ctx.createGain(), soft = ctx.createBiquadFilter();
@@ -79,7 +94,7 @@ export class RallyAudio {
     };
     this.rumble = from('lowpass', 90, .8);
     this.mud = from('bandpass', 420, .7);
-    this.nodes = [this.rumble.tone, this.rumble.gain, this.mud.tone, this.mud.gain, this.rush.tone, this.rush.gain, input, clean, drive, shape, wet, tin, whine, soft];
+    this.nodes = [press, deep, this.rumble.tone, this.rumble.gain, this.mud.tone, this.mud.gain, this.rush.tone, this.rush.gain, input, clean, drive, shape, wet, tin, whine, soft];
     const recorded = (count: number, make: typeof stoneHit) => Array.from({ length: count }, () => {
       const data = make(ctx.sampleRate, Math.random), buffer = ctx.createBuffer(1, data.length, ctx.sampleRate);
       buffer.copyToChannel(data, 0);
@@ -116,6 +131,12 @@ export class RallyAudio {
     const s = gearWhine({ wheelRadS: v.forwardSpeed / v.t.wheelRadius, gear: v.gear, finalDrive: v.t.finalDrive, load: v.throttleInput, shifting: v.shiftTimer > 0 });
     this.whine.gain.setTargetAtTime(s.whine * WHINE, now, .03);
     for (const { osc, pick } of this.tones) osc.frequency.setTargetAtTime(Math.min(6000, Math.max(20, pick(s))), now, .02);
+
+    this.load += ((v.shiftTimer > 0 ? 0 : v.input.throttle) - this.load) * (1 - Math.exp(-dt * (v.input.throttle > this.load ? 14 : 7)));
+    const p = enginePush(v.rpm, this.load);
+    this.press.gain.setTargetAtTime(p.volume, now, .02);
+    this.boom.gain.gain.setTargetAtTime(p.boom * (this.sys.inside ? BOOM_INSIDE : BOOM), now, .03);
+    for (const { osc, order } of this.boom.beats) osc.frequency.setTargetAtTime(Math.max(12, v.rpm / 60 * order), now, .02);
 
     const wet = v.wheels.filter((w) => w.inContact && w.surface === 'water').length / 4, fast = Math.min(v.speedKmh / 80, 1);
     if (wet > 0 && this.wet === 0) this.plunge = fast;
@@ -159,7 +180,7 @@ export class RallyAudio {
   dispose(): void {
     this.silence();
     this.rush.src.stop();
-    for (const { osc } of this.tones) osc.stop();
+    for (const { osc } of [...this.tones, ...this.boom.beats]) osc.stop();
     for (const n of this.nodes) n.disconnect();
   }
 }

@@ -166,8 +166,7 @@ export class ChaseCamera {
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
-    // Dial back shake/roll/jolt on high overhead diorama presets so they stay calm and legible
-    const effectScale = isChase || this.inside ? 1 : p.name === 'near' ? 0.55 : 0.28;
+    const effectScale = 1;
 
     const vel = this.tmp.set(car.velocity.x, 0, car.velocity.z);
     const speed = vel.length();

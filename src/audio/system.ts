@@ -85,6 +85,8 @@ export function sealLoop(d: Float32Array, a: number, b: number, k = 256): void {
 const SMOOTH = 0.015; // s: time constant of per-frame gain and rate changes (no zipper noise)
 
 const OPEN_HZ = 20000;
+/** Louder than the original's mix, [outside, inside]: the ground was drowned by the engine, and in the cabin you sit right behind it. */
+const PRESENCE: Partial<Record<Group, [number, number]>> = { engine: [1, 1.35], surface: [2.8, 4.6] };
 
 export class AudioSystem {
   readonly ctx: AudioContext;
@@ -148,8 +150,9 @@ export class AudioSystem {
     if (on === this.inside) return;
     this.inside = on;
     const now = this.ctx.currentTime;
-    this.walls.frequency.setTargetAtTime(on ? 2300 : OPEN_HZ, now, .04);
-    this.hum.gain.setTargetAtTime(on ? 6 : 0, now, .04);
+    this.walls.frequency.setTargetAtTime(on ? 7000 : OPEN_HZ, now, .04);
+    this.hum.gain.setTargetAtTime(on ? 4 : 0, now, .04);
+    this.applyVolumes();
   }
 
   get running(): boolean {
@@ -216,7 +219,7 @@ export class AudioSystem {
     const t = this.ctx.currentTime;
     const set = (p: AudioParam, v: number) => (instant ? p.setValueAtTime(v, t) : p.setTargetAtTime(v, t, 0.03));
     // paused: only the interface and the music keep sounding (UE SetPause; the UI sounds play while paused)
-    for (const g of GROUPS) set(this.groups[g].gain, this.paused && g !== 'ui' && g !== 'music' ? 0 : this.groupGain(g));
+    for (const g of GROUPS) set(this.groups[g].gain, this.paused && g !== 'ui' && g !== 'music' ? 0 : this.groupGain(g) * (PRESENCE[g]?.[this.inside ? 1 : 0] ?? 1));
     set(this.master.gain, this.volumes.muted ? 0 : this.volumes.master * (this.mix.master ?? 1));
     if (save) saveVolumes(this.volumes);
   }
