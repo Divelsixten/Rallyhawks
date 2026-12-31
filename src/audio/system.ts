@@ -86,7 +86,7 @@ const SMOOTH = 0.015; // s: time constant of per-frame gain and rate changes (no
 
 const OPEN_HZ = 20000;
 /** Louder than the original's mix, [outside, inside]: the ground was drowned by the engine, and in the cabin you sit right behind it. */
-const PRESENCE: Partial<Record<Group, [number, number]>> = { engine: [1, 1.35], surface: [2.8, 4.6] };
+const PRESENCE: Partial<Record<Group, [number, number]>> = { engine: [1, 1.2], surface: [2.4, 2.8] };
 
 export class AudioSystem {
   readonly ctx: AudioContext;
@@ -150,7 +150,7 @@ export class AudioSystem {
     if (on === this.inside) return;
     this.inside = on;
     const now = this.ctx.currentTime;
-    this.walls.frequency.setTargetAtTime(on ? 7000 : OPEN_HZ, now, .04);
+    this.walls.frequency.setTargetAtTime(on ? 5500 : OPEN_HZ, now, .04);
     this.hum.gain.setTargetAtTime(on ? 4 : 0, now, .04);
     this.applyVolumes();
   }

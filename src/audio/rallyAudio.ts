@@ -1,10 +1,10 @@
 // Gear whine, stones on the floor and a rough edge on the engine, made in code (rallyModel.ts decides when and how loud).
 import { events } from '../game/events';
 import type { Vehicle } from '../sim/vehicle';
-import { enginePush, gearWhine, rasp, stoneHit, stoneRate, woodBreak, stoneThud } from './rallyModel';
+import { enginePush, gearWhine, stoneKnock, rasp, stoneHit, stoneRate, woodBreak, stoneThud } from './rallyModel';
 import type { AudioSystem } from './system';
 
-const WHINE = .05, STONE = .15, STONE_INSIDE = .2, BOOM = .16, BOOM_INSIDE = .42, HITS = 10, RUSH = .32, RUMBLE = .7, MUD = .3;
+const WHINE = .05, WHINE_INSIDE = .13, INTAKE = .06, INTAKE_INSIDE = .55, OPEN = 18000, STONE = .5, BOOM = .16, BOOM_INSIDE = .42, HITS = 10, RUSH = .32, RUMBLE = .7, MUD = .3;
 
 export class RallyAudio {
   /** Put the engine through this. */
@@ -13,8 +13,15 @@ export class RallyAudio {
   private readonly whine: GainNode;
   /** The engine under load: louder on the power, with a deep push at the beat of its firing. */
   private readonly press: GainNode;
+  /** Stones pass through here: thuds against the floor, no clicks in the ear. */
+  private readonly floor: BiquadFilterNode;
   private readonly boom: { gain: GainNode; beats: { osc: OscillatorNode; order: number }[] };
   private load = 0;
+  /** The same engine twice: from outside its exhaust, from the seat the block through the bulkhead, humming in the tin. */
+  private readonly exhaust: { tone: BiquadFilterNode; gain: GainNode };
+  private readonly block: GainNode;
+  /** Air drawn in under the bonnet, chopped by the pistons. */
+  private readonly intake: { tone: BiquadFilterNode; gain: GainNode; beat: OscillatorNode };
   private readonly nodes: AudioNode[];
   private readonly hits: AudioBuffer[];
   private readonly rush: { src: AudioBufferSourceNode; tone: BiquadFilterNode; gain: GainNode };
@@ -46,9 +53,41 @@ export class RallyAudio {
     input.connect(clean).connect(tin);
     input.connect(drive).connect(shape).connect(wet).connect(tin);
     const press = this.press = ctx.createGain(), deep = ctx.createGain();
-    tin.connect(press).connect(engine);
+    // even out its peaks and lift the rest: that is what makes an engine loud, not higher peaks
+    const dense = ctx.createDynamicsCompressor(), lift = ctx.createGain(), body = ctx.createBiquadFilter();
+    dense.threshold.value = -26;
+    dense.knee.value = 12;
+    dense.ratio.value = 5;
+    dense.attack.value = .004;
+    dense.release.value = .12;
+    body.type = 'peaking';
+    body.frequency.value = 750;
+    body.Q.value = .7;
+    body.gain.value = 4;
+    lift.gain.value = 1.25;
+    const exhaust = this.exhaust = { tone: ctx.createBiquadFilter(), gain: ctx.createGain() }, block = this.block = ctx.createGain(), wall = ctx.createBiquadFilter();
+    exhaust.tone.type = wall.type = 'lowpass';
+    exhaust.tone.frequency.value = OPEN;
+    wall.frequency.value = 2600;
+    block.gain.value = 0;
+    const cabin = ([[105, 8, 2.2], [235, 7, 2.5], [520, 6, 1.6]] as const).map(([hz, db, q]) => {
+      const mode = ctx.createBiquadFilter();
+      mode.type = 'peaking';
+      mode.frequency.value = hz;
+      mode.gain.value = db;
+      mode.Q.value = q;
+      return mode;
+    });
+    tin.connect(exhaust.tone).connect(exhaust.gain).connect(body);
+    cabin.reduce<AudioNode>((from, mode) => from.connect(mode), input).connect(wall).connect(block).connect(body);
+    body.connect(dense).connect(press).connect(lift).connect(engine);
     deep.gain.value = 0;
     deep.connect(engine);
+    const floor = this.floor = ctx.createBiquadFilter();
+    floor.type = 'lowpass';
+    floor.frequency.value = 1100;
+    floor.Q.value = .5;
+    floor.connect(sys.groups.surface);
     this.boom = { gain: deep, beats: ([[2, 1], [1, .55], [4, .3]] as const).map(([order, level]) => {
       const osc = ctx.createOscillator(), g = ctx.createGain();
       osc.frequency.value = 30 * order;
@@ -92,9 +131,19 @@ export class RallyAudio {
       this.rush.src.connect(tone).connect(gain).connect(sys.groups.surface);
       return { tone, gain };
     };
+    const chop = ctx.createGain(), depth = ctx.createGain();
+    this.intake = { tone: ctx.createBiquadFilter(), gain: ctx.createGain(), beat: ctx.createOscillator() };
+    this.intake.tone.type = 'bandpass';
+    this.intake.tone.Q.value = 1.1;
+    this.intake.gain.gain.value = 0;
+    this.intake.beat.type = 'triangle';
+    chop.gain.value = depth.gain.value = .5;
+    this.intake.beat.connect(depth).connect(chop.gain);
+    this.rush.src.connect(this.intake.tone).connect(chop).connect(this.intake.gain).connect(engine);
+    this.intake.beat.start();
     this.rumble = from('lowpass', 90, .8);
     this.mud = from('bandpass', 420, .7);
-    this.nodes = [press, deep, this.rumble.tone, this.rumble.gain, this.mud.tone, this.mud.gain, this.rush.tone, this.rush.gain, input, clean, drive, shape, wet, tin, whine, soft];
+    this.nodes = [...cabin, wall, block, exhaust.tone, exhaust.gain, this.intake.tone, this.intake.gain, chop, depth, dense, lift, body, floor, press, deep, this.rumble.tone, this.rumble.gain, this.mud.tone, this.mud.gain, this.rush.tone, this.rush.gain, input, clean, drive, shape, wet, tin, whine, soft];
     const recorded = (count: number, make: typeof stoneHit) => Array.from({ length: count }, () => {
       const data = make(ctx.sampleRate, Math.random), buffer = ctx.createBuffer(1, data.length, ctx.sampleRate);
       buffer.copyToChannel(data, 0);
@@ -121,7 +170,7 @@ export class RallyAudio {
     // loose things in the cabin rattle on after a hard landing
     off.push(events.on('landing', (e) => {
       if (!sys.inside) return;
-      for (let i = 0; i < 6; i++) setTimeout(() => knock(this.hits, .5 * e.strength * .72 ** i, 1.5 + Math.random()), 30 + i * 55 + Math.random() * 25);
+      for (let i = 0; i < 6; i++) setTimeout(() => knock(this.thuds, .12 * e.strength * .72 ** i, 1.8 + Math.random()), 30 + i * 55 + Math.random() * 25);
     }));
     this.silence = () => off.forEach((f) => f());
   }
@@ -129,11 +178,18 @@ export class RallyAudio {
   update(dt: number): void {
     const v = this.vehicle, now = this.sys.ctx.currentTime;
     const s = gearWhine({ wheelRadS: v.forwardSpeed / v.t.wheelRadius, gear: v.gear, finalDrive: v.t.finalDrive, load: v.throttleInput, shifting: v.shiftTimer > 0 });
-    this.whine.gain.setTargetAtTime(s.whine * WHINE, now, .03);
+    this.whine.gain.setTargetAtTime(s.whine * (this.sys.inside ? WHINE_INSIDE : WHINE), now, .03);
     for (const { osc, pick } of this.tones) osc.frequency.setTargetAtTime(Math.min(6000, Math.max(20, pick(s))), now, .02);
 
     this.load += ((v.shiftTimer > 0 ? 0 : v.input.throttle) - this.load) * (1 - Math.exp(-dt * (v.input.throttle > this.load ? 14 : 7)));
     const p = enginePush(v.rpm, this.load);
+    const { inside } = this.sys, fire = Math.max(24, v.rpm / 30);
+    this.exhaust.tone.frequency.setTargetAtTime(inside ? 1100 : OPEN, now, .05);
+    this.exhaust.gain.gain.setTargetAtTime(inside ? .45 : 1, now, .05);
+    this.block.gain.setTargetAtTime(inside ? .8 : 0, now, .05);
+    this.intake.beat.frequency.setTargetAtTime(fire, now, .02);
+    this.intake.tone.frequency.setTargetAtTime(Math.min(1300, 180 + fire * 3.2), now, .03);
+    this.intake.gain.gain.setTargetAtTime((inside ? INTAKE_INSIDE : INTAKE) * this.load ** 1.5 * Math.min(1, v.rpm / 4500), now, .03);
     this.press.gain.setTargetAtTime(p.volume, now, .02);
     this.boom.gain.gain.setTargetAtTime(p.boom * (this.sys.inside ? BOOM_INSIDE : BOOM), now, .03);
     for (const { osc, order } of this.boom.beats) osc.frequency.setTargetAtTime(Math.max(12, v.rpm / 60 * order), now, .02);
@@ -162,13 +218,18 @@ export class RallyAudio {
     }
   }
 
+  /** One stone under the floor: the bigger, the rarer, the deeper and the harder. */
   private hit(when: number, force: number): void {
-    const { ctx, groups } = this.sys, src = ctx.createBufferSource(), g = ctx.createGain(), pan = ctx.createStereoPanner();
-    src.buffer = this.hits[Math.floor(Math.random() * HITS)];
-    src.playbackRate.value = .7 + Math.random() * .8;
-    g.gain.value = (this.sys.inside ? STONE_INSIDE : STONE) * force * (.12 + Math.random() ** 3);
-    pan.pan.value = (Math.random() - .5) * .9;
-    src.connect(g).connect(pan).connect(groups.surface);
+    const { ctx } = this.sys, k = stoneKnock(Math.random() ** 2.2), kind = k.heavy ? this.thuds : this.hits;
+    const src = ctx.createBufferSource(), tone = ctx.createBiquadFilter(), g = ctx.createGain(), pan = ctx.createStereoPanner();
+    src.buffer = kind[Math.floor(Math.random() * kind.length)];
+    src.playbackRate.value = k.pitch * (.9 + Math.random() * .2);
+    tone.type = 'lowpass';
+    tone.frequency.value = k.tone;
+    tone.Q.value = .5;
+    g.gain.value = STONE * force * k.level;
+    pan.pan.value = (Math.random() - .5) * .8;
+    src.connect(tone).connect(g).connect(pan).connect(this.floor);
     this.playing++;
     src.onended = () => {
       this.playing--;
@@ -181,6 +242,7 @@ export class RallyAudio {
     this.silence();
     this.rush.src.stop();
     for (const { osc } of [...this.tones, ...this.boom.beats]) osc.stop();
+    this.intake.beat.stop();
     for (const n of this.nodes) n.disconnect();
   }
 }

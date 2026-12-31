@@ -40,7 +40,7 @@ export function stoneHit(sampleRate: number, r: () => number): Float32Array<Arra
     dull += ((r() * 2 - 1) - dull) * .55;
     let v = dull * Math.exp(-i / (sampleRate * .0022)) * 1.3;
     for (const m of modes) v += m.a * Math.sin(m.w * i) * Math.exp(-m.d * i);
-    out[i] = v * Math.min(1, i / 12) * Math.min(1, (n - i) / 200);
+    out[i] = v * Math.min(1, i / (sampleRate * .0015)) * Math.min(1, (n - i) / 200);
     peak = Math.max(peak, Math.abs(out[i]));
   }
   for (let i = 0; i < n; i++) out[i] /= peak;
@@ -94,4 +94,17 @@ export function woodBreak(sampleRate: number, r: () => number): Float32Array<Arr
 export function enginePush(rpm: number, load: number): { volume: number; boom: number } {
   const hum = Math.exp(-(((rpm - 3700) / 1500) ** 2));
   return { volume: .72 + .5 * load, boom: (.12 + .88 * load) * (.45 + .55 * hum) * Math.min(1, rpm / 1500) };
+}
+
+/** How a stone of `size` 0 (gravel) .. 1 (a fist) sounds against the floor: always dull, big ones deep and hard. */
+export function stoneKnock(size: number): { heavy: boolean; pitch: number; tone: number; level: number } {
+  const heavy = size > .45;
+  return { heavy, pitch: heavy ? 1.5 - .75 * size : .85 - .5 * size, tone: 850 - 520 * size, level: .22 + .78 * size };
+}
+
+/** Transfer curve that leaves quiet sound alone and never lets anything past `ceiling`. */
+export function softClip(ceiling: number, points = 2049): Float32Array<ArrayBuffer> {
+  const out = new Float32Array(points);
+  for (let i = 0; i < points; i++) out[i] = ceiling * Math.tanh((i / (points - 1) * 2 - 1) / ceiling);
+  return out;
 }

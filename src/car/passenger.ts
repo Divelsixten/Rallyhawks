@@ -47,7 +47,9 @@ export class Habits {
   private blink = 9;
   constructor(private readonly random: () => number = Math.random) {}
 
-  step(dt: number): void {
+  /** `met`: the driver looks at him, so he looks back. */
+  step(dt: number, met = false): void {
+    if (met) this.stare = Math.max(this.stare, .5);
     if ((this.nextLook -= dt) <= 0) {
       this.stare = 1 + this.random() * 1.4;
       this.nextLook = this.stare + 5 + this.random() * 8;
@@ -138,9 +140,9 @@ export class Passenger {
   }
 
   /** Acceleration of the car (m/s²): ahead and to the right. */
-  update(dt: number, ahead: number, right: number): void {
+  update(dt: number, ahead: number, right: number, met = false): void {
     const nod = this.nod.step(dt, -ahead * 3.4, .42), sway = this.sway.step(dt, -right * 3, .36);
-    this.habits.step(dt);
+    this.habits.step(dt, met);
     for (const { bone, axis, size } of this.eyes) bone.scale[axis] = size * Math.max(.06, this.habits.open);
     for (const { bone, rest, toHim, share } of this.bones) {
       // the same turn seen from the bone

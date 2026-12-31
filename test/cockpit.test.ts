@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Object3D, PerspectiveCamera, Quaternion, Vector3 } from 'three';
+import { MouseLook } from '../src/input/mouseLook';
 import { Habits } from '../src/car/passenger';
 import { Cockpit, Head, type HeadInput } from '../src/camera/cockpit';
 
@@ -55,5 +56,22 @@ describe('the co-driver', () => {
     expect(across / 3600).toBeLessThan(.35);
     expect(shut).toBeGreaterThan(20);
     expect(shut / 3600).toBeLessThan(.08);
+  });
+});
+
+describe('looking round with the mouse', () => {
+  it('turns the head at once and stays while parked, but returns to the road on the move', () => {
+    const mouse = new MouseLook();
+    for (let i = 0; i < 40; i++) mouse.move(10, 0);
+    expect(mouse.yaw).toBeGreaterThan(.8);
+    expect(after(1 / 60, { free: mouse }).yaw).toBeGreaterThan(.8);
+    const wait = (kmh: number) => { for (let i = 0; i < 240; i++) mouse.update(1 / 60, kmh); };
+    wait(0);
+    expect(mouse.yaw).toBeGreaterThan(.8);
+    wait(80);
+    expect(mouse.yaw).toBeLessThan(.02);
+    for (let i = 0; i < 999; i++) mouse.move(50, 50);
+    expect(mouse.yaw).toBeLessThan(2.7);
+    expect(mouse.pitch).toBeGreaterThan(-.9);
   });
 });
