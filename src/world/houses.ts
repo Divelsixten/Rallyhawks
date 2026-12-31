@@ -47,17 +47,19 @@ function lace(length: number, top: number, tooth: number): [number, number][] {
   return out;
 }
 
-function casement(m: Mesher, q: Opening, s: HouseSpec): void {
+/** Faces that share a plane flicker, so parts either meet inside one another or stand at least a few millimetres apart. `bulge`: how far round logs reach into the opening from below and above. */
+function casement(m: Mesher, q: Opening, s: HouseSpec, bulge: [number, number] = [0, 0]): void {
   const { w, h } = q, t = s.trim, z = s.wall === 'log' ? .15 : .06, r = m.r;
   m.at(q.x, q.y + h / 2, 0, 0, () => {
     const curtain = r() < .88 ? .3 + r() * .32 : 0;
     m.quad([-w / 2, -h / 2, -.1], [w / 2, -h / 2, -.1], [w / 2, h / 2, -.1], [-w / 2, h / 2, -.1], [[-1, -1], [1, -1], [1, 1], [-1, 1]], GLASS, [curtain, r(), r()]);
     // sash bars: one upright, one crossbar above the middle
-    for (const [x, y, a, b] of [[0, 0, .05, h], [0, h * .17, w, .045], [-w / 2 + .03, 0, .06, h], [w / 2 - .03, 0, .06, h], [0, h / 2 - .03, w, .06], [0, -h / 2 + .03, w, .06]] as [number, number, number, number][]) m.box(x, y, -.075, a, b, .05, PAINT, WHITE, a > b ? 'x' : 'y', 'n');
+    for (const [x, y, a, b] of [[0, 0, .05, h], [0, h * .17, w, .045], [-w / 2 + .03, 0, .06, h], [w / 2 - .03, 0, .06, h], [0, h / 2 - .03, w, .06], [0, -h / 2 + .03, w, .06]] as [number, number, number, number][]) m.box(x, y, a > b ? -.078 : -.075, a, b, .05, PAINT, WHITE, a > b ? 'x' : 'y', 'n');
     // reveal
     for (const side of [-1, 1]) {
       m.box(side * (w / 2 + .02), 0, (z - .12) / 2, .04, h + .08, z + .12, PAINT, WHITE, 'y', 'n');
-      m.box(0, side * (h / 2 + .02), (z - .12) / 2, w, .04, z + .12, PAINT, WHITE, 'x', 'n');
+      const thick = .04 + bulge[side < 0 ? 0 : 1];
+      m.box(0, side * (h / 2 + .04 - thick / 2), (z - .12) / 2, w, thick, z + .12, PAINT, WHITE, 'x', 'n');
       m.box(side * (w / 2 + .08), 0, z + .015, .14, h + .1, .04, PAINT, t, 'y', 'n');
     }
     m.box(0, -h / 2 - .08, z + .06, w + .42, .06, .16, PAINT, t);
@@ -65,7 +67,7 @@ function casement(m: Mesher, q: Opening, s: HouseSpec): void {
     if (!s.fine) { plain(); return; }
     m.either(() => {
     // the carved crown and apron of a nalichnik
-    m.box(0, h / 2 + .1, z + .015, w + .3, .15, .04, PAINT, t);
+    m.box(0, h / 2 + .1, z + .02, w + .3, .15, .04, PAINT, t);
     m.box(0, h / 2 + .19, z + .05, w + .5, .05, .13, PAINT, WHITE);
     const a = w / 2 + .2, k = .2 + r() * .1, crown: [number, number][] = r() < .5
       ? [[-a, 0], [a, 0], [a, .05], [a * .62, .07], [a * .45, k * .7], [a * .2, k * .8], [0, k * 1.25], [-a * .2, k * .8], [-a * .45, k * .7], [-a * .62, .07], [-a, .05]]
@@ -102,14 +104,23 @@ function door(m: Mesher, q: Opening, tint: Rgb): void {
   });
 }
 
+const COURSE = .27, LOG = .152;
+const firstLog = (odd: boolean) => odd ? .02 : .155;
+/** Logs are cut for an opening where they reach into it by more than a little; the last ones below and above still bulge in. */
+export function bulges(q: { y: number; h: number }, odd: boolean): [number, number] {
+  const from = firstLog(odd), below = from + Math.floor((q.y + .02 - .1 - from) / COURSE + 1e-6) * COURSE, above = from + Math.ceil((q.y + q.h - .02 + .1 - from) / COURSE - 1e-6) * COURSE;
+  return [Math.max(0, below + LOG - q.y), Math.max(0, q.y + q.h - above + LOG)].map((v) => v && v + .006) as [number, number];
+}
+
 /** One wall of `long` metres, looking at +z. `odd` walls lay their logs half a course higher, so that corners interlock. */
 function wall(m: Mesher, long: number, s: HouseSpec, holes: Opening[], odd: boolean): void {
   const { h } = s, r = m.r, a = -long / 2, b = long / 2;
   if (s.wall === 'log') {
     m.either(() => logs(s.fine ? 8 : 6), () => logs(4));
     function logs(sides: number): void {
-    const step = .27, tone = shade(s.tint, 1);
-    for (let y = odd ? .02 : .155, i = 0; y < h + .1; y += step, i++) for (const [x0, x1] of between(a - .24, b + .24, y - .1, y + .1, holes)) m.log(x0 - (x0 < a ? r() * .1 : 0), x1 + (x1 > b ? r() * .1 : 0), y, -.02, .152, WOOD, shade(tone, .82 + r() * .3), sides);
+    // a window's logs end inside its reveal, not flush with it
+    const tone = shade(s.tint, 1), cut = holes.map((q) => q.door ? q : { ...q, w: q.w + .04 });
+    for (let y = firstLog(odd); y < h + .1; y += COURSE) for (const [x0, x1] of between(a - .24, b + .24, y - .1, y + .1, cut)) m.log(x0 - (x0 < a ? r() * .1 : 0), x1 + (x1 > b ? r() * .1 : 0), y, -.02, LOG, WOOD, shade(tone, .82 + r() * .3), sides);
     }
   } else if (s.wall === 'board') {
     const courses = (step: number) => {
@@ -126,7 +137,7 @@ function wall(m: Mesher, long: number, s: HouseSpec, holes: Opening[], odd: bool
     const seed = r() * 40;
     for (let i = 1; i < rows.length; i++) for (const [x0, x1] of between(a, b, rows[i - 1], rows[i], holes)) m.quad([x0, rows[i - 1], 0], [x1, rows[i - 1], 0], [x1, rows[i], 0], [x0, rows[i], 0], [[x0, rows[i - 1]], [x1, rows[i - 1]], [x1, rows[i]], [x0, rows[i]]], PLASTER, s.tint, seed);
   }
-  for (const q of holes) (q.door ? door(m, q, s.trim) : casement(m, q, s));
+  for (const q of holes) (q.door ? door(m, q, s.trim) : casement(m, q, s, s.wall === 'log' ? bulges(q, odd) : undefined));
 }
 
 /** One slope: x along the eaves, z from the ridge (0) down to `run`. */

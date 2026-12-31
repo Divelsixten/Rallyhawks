@@ -1,5 +1,7 @@
-// Kazakh steppe grass in three nested layers around the camera:
-//   near  crossed tufts, each a photographed bundle of some hundred blades (tools/convert/grass.py), and single curved blades between them
+// Kazakh steppe grass in nested layers around the camera:
+//   under short dense grass that closes the ground between the others
+//   blades  tufts of single curved blades, where the flat picture of a tuft would show
+//   near  crossed tufts, each a photographed bundle of some hundred blades (tools/convert/grass.py)
 //   mid   sparser tufts, turned to the camera
 //   far   wide ones that keep the hills shaggy until the terrain's own canopy colour takes over
 // What grows where (meadow.ts, `covers`) decides for every clump: tussock, feather grass, meadow or reed. All layers
@@ -14,8 +16,8 @@ import type { PlantQuality } from '../look/quality';
 import { TUFTS, grassAtlas, pictureTexture } from './foliage';
 import { canopyTone, coverTone, covers, featherCover, grassPatches, grassTint, perCover, plantReach, plumeTone } from './meadow';
 import {
-  Field, GroundIndex, TileLayer, acrossView, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean,
-  rangeFade, slopeLight, upNormal, woodAt, worldCell, type Ground, type N, type V2, type V3, type V4,
+  Field, GroundIndex, TileLayer, acrossView, bent, carContact, cellRandom, groundNormal, growth, groundHeight, gustAt, litLikeGround, maskAt, plantLean,
+  rangeFade, woodAt, worldCell, type Ground, type N, type V2, type V3, type V4,
 } from './vegetation';
 
 type Rng = () => number;
@@ -35,9 +37,13 @@ interface Stem {
   tone: number;
 }
 
-const blade = (r: Rng, height: number, wide: number, knees: number[], spread: number): Stem => ({
-  tuft: false, at: [0, ...knees, 1], wide, height: height * (.62 + r() * .5), lean: .14 + r() * .46,
-  out: spread * Math.sqrt(r()), angle: r() * Math.PI * 2, tone: .8 + r() * .38,
+/** `n` blades that rise from one foot and arch outwards, the outer ones lower and flatter. */
+const blades = (r: Rng, n: number, spread: number): Stem[] => Array.from({ length: n }, (_, i) => {
+  const outer = Math.sqrt((i + r()) / n);
+  return {
+    tuft: false, at: [0, .36, .74, 1], wide: .0068 + r() * .0055, height: (1.12 - outer * .5) * (.72 + r() * .5), lean: .1 + outer * (.45 + r() * .65),
+    out: spread * outer, angle: i * 2.39996 + r() * .9, tone: .72 + r() * .5,
+  };
 });
 
 /** `n` tufts that cross each other. */
@@ -63,7 +69,7 @@ function patchGeometry(cells: number, clump: (r: Rng) => Stem[], seed: number): 
       const k = position.length / 3;
       for (const side of [-1, 1]) {
         position.push(x, t, z);
-        stem.push(s.angle, s.out, s.height, side * s.wide * (s.tuft ? 1 : t < 1 ? 1 - t * .55 : 0));
+        stem.push(s.angle, s.out, s.height, side * s.wide * (s.tuft ? 1 : t < 1 ? 1 - t * t * .6 : 0));
         look.push(s.tuft ? .5 + side * flip * .5 : -1, s.tone, s.lean);
       }
       if (i) index.push(k - 2, k - 1, k, k - 1, k + 1, k);
@@ -87,6 +93,8 @@ interface Range {
   facing: number;
   /** Width factor: sparser plants are broader, so the cover stays closed. */
   broad: number;
+  /** Undergrowth: ankle-high whatever stands above it. */
+  low?: boolean;
   /** How much of the far canopy colour the plants take. */
   merge: number;
 }
@@ -115,47 +123,57 @@ function grassMaterial(g: Ground, atlas: THREE.DataTexture, o: Range): THREE.Mes
   const wood = woodAt(g, centre).toVar() as unknown as N;
 
   // short ragged tufts creep onto the shoulder, full height comes a couple of metres further out
-  const edge = growth(centre, mask, 5.35, 8.4, rnd.z.sub(.5).mul(.9) as unknown as N).toVar() as unknown as N;
+  const edge = growth(centre, mask, 5.35, 7.4, rnd.z.sub(.5).mul(.9) as unknown as N).toVar() as unknown as N;
   let size = smoothstep(0, .16, edge).mul(edge.mul(.72).add(.28)).mul(rangeFade(distance, o.to[0], o.to[1], seed));
   if (o.from) size = size.mul(float(1).sub(rangeFade(distance, o.from[0], o.from[1], seed)));
-  // under the trees only thin tufts find light, on the knolls soil shows between the tussocks
-  size = size.mul(float(1).sub(smoothstep(0, .12, wood.mul(.86).sub(rnd.x)))).mul(float(1).sub(kinds.x.mul(step(.62, fract(rnd.y.mul(5.7).add(rnd.x))))));
+  // under the trees only thin tufts find light, on the knolls every third tussock stays small
+  size = size.mul(float(1).sub(smoothstep(0, .12, wood.mul(.86).sub(rnd.x)))).mul(float(1).sub(kinds.x.mul(step(.62, fract(rnd.y.mul(5.7).add(rnd.x)))).mul(o.low ? 0 : .5)));
   // never a blade across the lens
   size = size.mul(smoothstep(.9, 2.6, distance)).toVar() as unknown as typeof size;
   // Low beside the road, so that the next bend stays in sight. The packed distance jumps halfway between two roads: a look three metres on tells such a jump from a road.
   const lateral = (dx: number, dz: number) => maskAt(g, centre.add(vec2(dx, dz)) as unknown as V2).g.sub(.5).mul(32).abs().sub(Math.abs(dx + dz));
   const open = smoothstep(8, 14, mask.g.sub(.5).mul(32).abs().max(lateral(3, 0)).max(lateral(0, 3))) as unknown as N;
-  const tall = mix(perCover(kinds, .36, .62, .5, .8), perCover(kinds, .44, .98, .82, 2.1), open)
+  const tall = mix(perCover(kinds, .44, .62, .52, .8), perCover(kinds, .44, .98, .82, 2.1), open)
     .mul(rnd.x.mul(.36).add(.83)).mul(patches.x.mul(-.25).add(patches.z.mul(.14)).add(1)).mul(mask.a.mul(-.2).add(1)).mul(wood.mul(-.35).add(1));
-  const height = stem.z.mul(size).mul(tall).toVar() as unknown as N;
+  // seen from the road a bank stands upright, so what grows there has to reach further up to cover it
+  const n = groundNormal(g, centre).toVar() as unknown as V3;
+  const height = stem.z.mul(float(1).div(n.y).min(1.8)).mul(size).mul(o.low ? mix(float(.15), float(.24), rnd.x).mul(open.mul(.4).add(.8)) : tall).toVar() as unknown as N;
 
   const turn = stem.x.add(rnd.z.mul(Math.PI * 2)), dir = vec2(cos(turn), sin(turn)).toVar() as unknown as V2;
   const view = acrossView(eye).toVar() as unknown as V2, own = vec2(dir.y.negate(), dir.x);
   const flank = normalize(mix(own.mul(sign(dot(own, view)).add(.001)), view, o.facing));
-  const half = stem.w.mul(mix(float(o.broad), perCover(kinds, .3, .4, .42, .62).mul(rnd.y.mul(.3).add(.85)), tuft)).mul(smoothstep(0, .3, size)).mul(mix(float(1), size.mul(.5).add(.5), tuft));
+  // A tuft's foot lies along the slope and it stands between upright and square to it: with every corner on the ground
+  // and the tips straight above, a bank would drag it out into a slanted rag. Up the slope tufts are narrow for the same reason.
+  const along = (v: V2): V3 => vec3(v.x, dot(n.xz, v).div(n.y).negate(), v.y) as V3;
+  const side = normalize(along(flank as unknown as V2)).toVar() as unknown as V3, grow = normalize(n.mul(.5).add(vec3(0, 1, 0)));
+  const up = normalize(grow.sub(side.mul(dot(grow, side)))) as unknown as V3;
+  // a blade further away is drawn broader, about a pixel, or it would flicker
+  const half = stem.w.mul(mix(distance.mul(.13).max(1), float(1).sub(side.y.abs().mul(.65)), tuft)).mul(mix(float(o.broad), perCover(kinds, .3, .4, .42, .62).mul(rnd.y.mul(.3).add(.85)), tuft)).mul(smoothstep(0, .3, size)).mul(mix(float(1), size.mul(.5).add(.5), tuft));
   // a tussock's tufts share one foot, the others stand apart; every corner stands on the ground itself
-  const foot = centre.add(dir.mul(stem.y).mul(kinds.x.mul(-.8).add(1))).add(flank.mul(half)).toVar() as unknown as V2;
+  const foot = centre.add(dir.mul(stem.y).mul(o.low ? 1 : kinds.x.mul(-.8).add(1))).add(side.xz.mul(half)).toVar() as unknown as V2;
   const ground = groundHeight(g, foot).toVar() as unknown as N;
 
   const gust = gustAt(foot, rnd.y.mul(2.2) as unknown as N).toVar() as unknown as N;
   const contact = carContact(foot, ground).toVar() as unknown as V3;
   const lean = dir.mul(look.z).add(plantLean(gust, contact, perCover(kinds, .5, .78, .75, .55))).toVar() as unknown as V2;
-  mat.positionNode = vec3(foot.x, ground.sub(.04), foot.y).add(bent(lean, t, height, contact.y as unknown as N));
-  mat.normalNode = upNormal;
+  const bow = bent(lean, t, height, contact.y as unknown as N).toVar() as unknown as V3;
+  mat.positionNode = vec3(foot.x, ground.sub(.04), foot.y).add(up.mul(bow.y)).add(along(bow.xz as unknown as V2));
+  mat.normalNode = litLikeGround(n, lean.mul(t).mul(.16).add(mix(dir.mul(look.z).mul(.55), side.xz.mul(look.x.sub(.5)).mul(.9), tuft)) as unknown as V2);
 
   const kind = dot(kinds, vec4(0, 1, 2, 3)), picture = texture(atlas, varying(vec2(kind.add(look.x.clamp(.012, .988)).div(TUFTS), float(1).sub(t).mul(.994).add(.003)))).bias(float(-.9)) as unknown as V4; // sharper than the distance asks for: soft levels melt into lumps
   const drawn = varying(tuft);
   mat.maskNode = picture.a.greaterThan(.5).or(drawn.lessThan(.5));
 
   // Light only reaches down so far between the stems. Looking into the sun, tips and plumes glow.
-  const light = slopeLight(g, centre, lean.mul(t).mul(.16).add(dir.mul(.05)) as unknown as V2);
   const depth = mix(smoothstep(-.12, .8, t).mul(.62).add(.38), float(1), edge.oneMinus().mul(.45).max(o.merge * .5));
   const into = pow(saturate(dot(normalize(vec3(foot.x, ground, foot.y).sub(cameraPosition)), fogU.toSun)), 3).mul(t.sub(.2).max(0));
-  const lit = depth.mul(look.y).mul(light).mul(rnd.z.mul(.28).add(.86)).mul(vec3(.5, .42, .1).mul(into).add(1));
+  const lit = depth.mul(look.y).mul(rnd.z.mul(.28).add(.86)).mul(vec3(.5, .42, .1).mul(into).add(1));
   const tint = grassTint(patches), far = canopyTone(kinds, featherCover(kinds, mask.a as unknown as N) as unknown as N, gust).mul(tint).mul(1.12);
   const green = varying(mix(coverTone(kinds).mul(tint).mul(gust.mul(t).mul(.5).add(.82)), far, o.merge).mul(lit));
   const ripe = varying(mix(plumeTone(kinds).mul(gust.mul(.5).add(.72)), far, o.merge * .7).mul(lit));
-  mat.colorNode = mix(green, mix(green, ripe, picture.g).mul(picture.r.mul(2)), drawn);
+  // the blades nearby are as ripe and as shaded as the pictures that follow them, or a line would show where these take over
+  const straw = varying(smoothstep(-.25, .25, mix(perCover(kinds, .42, .66, .17, .3), perCover(kinds, .73, .95, .4, .9), t.mul(t)).sub(fract(look.y.mul(41).add(rnd.x)))).mul(t.mul(.35).add(.75))) as unknown as N;
+  mat.colorNode = mix(mix(green, ripe, straw), mix(green, ripe, picture.g).mul(picture.r.mul(2.6)), drawn);
   return mat;
 }
 
@@ -180,10 +198,10 @@ export class GrassField extends Field {
     plantReach.value = far;
     const at = (a: number, b: number): [number, number] => [a * far, b * far];
     return [
-      layer('grass-near', 10, { spacing: .42 * s, from: null, to: at(18, 38), facing: .3, broad: s, merge: 0 }, (r) => [
-        ...tufts(r, 2, 3, 1, .13), blade(r, .8, .005, [.4, .75], .2), blade(r, .7, .0055, [.5], .24), blade(r, .62, .006, [.5], .26), blade(r, .5, .006, [.5], .28),
-      ], 7),
-      layer('grass-mid', 15, { spacing: .5 * s, from: null, to: at(58, 112), facing: .8, broad: s, merge: .3 }, (r) => tufts(r, 1, 2, 1.2, .12), 11),
+      layer('grass-under', 14, { spacing: .29 * Math.sqrt(s), from: null, to: at(16, 32), facing: .2, broad: s, merge: .35, low: true }, (r) => tufts(r, 4, 1, .6, .2), 5),
+      layer('grass-blades', 12, { spacing: .3 * Math.sqrt(s), from: null, to: at(12, 23), facing: .35, broad: s, merge: 0 }, (r) => blades(r, 11, .15), 7),
+      layer('grass-near', 10, { spacing: .42 * s, from: at(9, 19), to: at(24, 42), facing: .3, broad: s, merge: 0 }, (r) => tufts(r, 3, 3, .95, .17), 9),
+      layer('grass-mid', 15, { spacing: .5 * s, from: at(9, 19), to: at(58, 112), facing: .6, broad: s, merge: .3 }, (r) => tufts(r, 2, 2, 1.05, .2), 11),
       layer('grass-far', 14, { spacing: 1.2 * s, from: at(48, 96), to: at(180, 320), facing: 1, broad: s, merge: .8 }, (r) => tufts(r, 1, 1, 2.4, .3), 13),
     ];
   }

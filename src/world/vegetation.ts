@@ -7,8 +7,8 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, attribute, cameraPosition, cameraViewMatrix, clamp, cos, cross, dot, float, floor, fract, length, max, mix, normalize, sin,
   smoothstep, texture, vec2, vec3, vec4,
+ varying,
 } from 'three/tsl';
-import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { U } from '../look/uniforms';
 import { breeze, carAxis } from './meadow';
@@ -59,14 +59,15 @@ export function groundHeight(g: Ground, xz: V2): N {
 /** Every plant is lit as the surface it covers. The slope and the lean are painted in by `slopeLight`. */
 export const upNormal = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz as unknown as V3;
 
-/** Direct light on the slope under a plant, tipped by `lean`, relative to flat ground. */
-export function slopeLight(g: Ground, xz: V2, lean: V2): N {
+/** Where the ground faces, in the world. */
+export function groundNormal(g: Ground, xz: V2): V3 {
   const uv = clamp(xz.div(WORLD_SIZE).add(.5), 0, 1).mul(DEM_RES / HEIGHT_RES).add(.5 / HEIGHT_RES);
   const n = (texture(g.slopeTex, uv).level(float(0)) as unknown as V4).xy.sub(.5).mul(2);
-  const up = float(1).sub(dot(n, n)).max(.05).sqrt();
-  const lit = dot(normalize(vec3(n.x.add(lean.x), up, n.y.add(lean.y))), fogU.toSun).div(max(fogU.toSun.y, .1));
-  return clamp(lit, .35, 1.6) as N;
+  return vec3(n.x, float(1).sub(dot(n, n)).max(.05).sqrt(), n.y) as V3;
 }
+
+/** Plants are lit like the ground they stand on, a little tipped by `lean`: any other light would draw them as spots on a slope. */
+export const litLikeGround = (n: V3, lean: V2): V3 => varying(cameraViewMatrix.mul(vec4(normalize(n.add(vec3(lean.x, 0, lean.y))), 0)).xyz) as unknown as V3;
 
 /** Three stable randoms per world cell (Hoskins' hash without sine: the same on every GPU). */
 export const cellRandom = Fn(([cell]: [V2]) => {

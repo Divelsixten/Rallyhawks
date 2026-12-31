@@ -10,7 +10,7 @@ import type { PlantQuality } from '../look/quality';
 import { poppyCover } from './meadow';
 import {
   Field, GroundIndex, TileLayer, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean, rangeFade,
-  rotated, slopeLight, upNormal, worldCell, type Ground, type N, type V2, type V3, type V4,
+  groundNormal, litLikeGround, rotated, worldCell, type Ground, type N, type V2, type V3, type V4,
 } from './vegetation';
 
 const STEM = 0, HEART = .45, PETAL = 1;
@@ -104,8 +104,7 @@ function poppyMaterial(g: Ground, spacing: number, from: [number, number] | null
   const spine = bent(lean, t, flower.z.mul(size) as unknown as N, contact.y as unknown as N);
   mat.positionNode = vec3(root.x, ground.sub(.03), root.y).add(spine).add(vec3(turned.x, local.y, turned.y).mul(grown));
 
-  mat.normalNode = upNormal;
-  const light = slopeLight(g, centre, turned.mul(3).add(lean.mul(.2)) as unknown as V2);
+  mat.normalNode = litLikeGround(groundNormal(g, centre), turned.mul(3).add(lean.mul(.2)) as unknown as V2);
 
   // Brick to carmine petals, darker toward the heart, translucent against the sun.
   const petal = mix(vec3(.27, .016, .02), vec3(.43, .042, .026), rnd.x);
@@ -113,7 +112,7 @@ function poppyMaterial(g: Ground, spacing: number, from: [number, number] | null
   const eye = vec3(root.x, ground, root.y);
   const into = pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 3).mul(smoothstep(.5, 1, part));
   mat.colorNode = mix(vec3(.12, .14, .055).mul(t.mul(.7).add(.3)), head, smoothstep(.15, .35, part))
-    .mul(into.mul(vec3(.7, .4, .3)).add(1)).mul(gust.mul(.2).add(.9)).mul(light).toVarying('v_poppyCol');
+    .mul(into.mul(vec3(.7, .4, .3)).add(1)).mul(gust.mul(.2).add(.9)).toVarying('v_poppyCol');
   return mat;
 }
 

@@ -10,7 +10,7 @@ import { TILE, foliageAtlas, pictureTexture, tileUV } from './foliage';
 import { mulberry32 } from './relief';
 import {
   Field, GroundIndex, TileLayer, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean, rangeFade,
-  rotated, slopeLight, upNormal, woodAt, worldCell, type Ground, type N, type V2, type V3, type V4,
+  groundNormal, litLikeGround, rotated, woodAt, worldCell, type Ground, type N, type V2, type V3, type V4,
 } from './vegetation';
 
 type Rng = () => number;
@@ -172,10 +172,10 @@ function herbMaterial(g: Ground, atlas: THREE.DataTexture, spacing: number, from
   const at = uv(), drawn = varying(step(0, at.x));
   const picture = texture(atlas, at);
   mat.maskNode = picture.a.greaterThan(.5).or(drawn.lessThan(.5));
-  mat.normalNode = upNormal;
+  mat.normalNode = litLikeGround(groundNormal(g, centre), turned.mul(.3).add(lean.mul(.2)) as unknown as V2);
   const into = pow(saturate(dot(normalize(vec3(centre.x, ground, centre.y).sub(cameraPosition)), fogU.toSun)), 3).mul(t);
   const shade = smoothstep(-.1, .3, local.y).mul(.6).add(.4);
-  const lit = tint.mul(rnd.x.mul(.4).add(.8)).mul(shade).mul(into.mul(.7).add(1)).mul(slopeLight(g, centre, turned.mul(.3).add(lean.mul(.2)) as unknown as V2)).mul(gust.mul(.2).add(.9));
+  const lit = tint.mul(rnd.x.mul(.4).add(.8)).mul(shade).mul(into.mul(.7).add(1)).mul(gust.mul(.2).add(.9));
   mat.colorNode = varying(lit).mul(mix(float(1), picture.r.mul(1.5).add(.45), drawn));
   return mat;
 }
