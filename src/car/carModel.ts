@@ -40,10 +40,10 @@ export interface CarModel {
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 /** Turns of the steering wheel per turn of the front wheels. */
 const STEERING_RATIO = 9;
-/** What the driver has around him, and how much light the roof lets through to it. */
-const CABIN = /^(salon_\d|carcass_inner|tubes|stickers)$/, SHADE = .85, SEATS = /^(salon_\d|things)$/, DRESSED = /^(salon_\d|things)$/;
+/** What the driver has around him (cabin.ts), and what else is shaded by the roof. */
+const SHADED = /^stickers$/, SHADE = .85, SEATS = /^(salon_\d|things)$/, CABIN = /^(salon_\d|things|tubes|carcass_inner)$/;
 /** Parts of a textured car that close its outline in the shadow maps; the rest would only cost triangles. */
-const CASTS = /^(carcass_2108R|carcass_2|outer|wheels)$/;
+const CASTS = /^(carcass_2108R|carcass_2|outer|wheels|salon_[23]|tubes)$/;
 
 export async function loadCarModel(car: CarData): Promise<CarModel> {
   const gltf = await loadGlb(loader, `assets/cars/${car.id}.glb`);
@@ -97,6 +97,15 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
   const seats: { geometry: THREE.BufferGeometry; whole: THREE.BufferAttribute; cut: THREE.BufferAttribute }[] = [];
   if (seat) {
     root.updateMatrixWorld(true);
+    // the car's own coordinates hold only until the shell is moved, so everything measured in them comes first
+    const inside: THREE.Mesh[] = [];
+    let glass: THREE.Mesh | null = null;
+    gltf.scene.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh && CABIN.test(((o as THREE.Mesh).material as THREE.Material).name)) inside.push(o as THREE.Mesh);
+      if ((o as THREE.Mesh).isMesh && ((o as THREE.Mesh).material as THREE.Material).name === 'glass') glass = o as THREE.Mesh;
+    });
+    const detail = await loadCabinDetail().catch((e) => (console.warn('cabin detail', e), null));
+    if (detail) dressCabin(inside, (m) => { let f: THREE.Object3D = m; while (f.parent && f !== steeringWheel && f !== root) f = f.parent; return f; }, detail, shell);
     const p = new THREE.Vector3(), hides = (g: THREE.BufferGeometry, i: number, m: THREE.Matrix4) => {
       p.fromBufferAttribute(g.attributes.position, i).applyMatrix4(m);
       return Math.abs(p.z - eye![1] / 100) < .3 && p.x > -.6 && p.x < -.05 && p.y > .5 && p.y < 1.21;
@@ -111,15 +120,6 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       }
       seats.push({ geometry: mesh.geometry, whole, cut: new THREE.Uint32BufferAttribute(keep, 1) });
     });
-    // the car's own coordinates hold only until the shell is moved, so everything measured in them comes first
-    const inside: THREE.Mesh[] = [];
-    let glass: THREE.Mesh | null = null;
-    gltf.scene.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh && DRESSED.test(((o as THREE.Mesh).material as THREE.Material).name)) inside.push(o as THREE.Mesh);
-      if ((o as THREE.Mesh).isMesh && ((o as THREE.Mesh).material as THREE.Material).name === 'glass') glass = o as THREE.Mesh;
-    });
-    const detail = await loadCabinDetail().catch((e) => (console.warn('cabin detail', e), null));
-    if (detail) dressCabin(inside, (m) => { let f: THREE.Object3D = m; while (f.parent && f !== steeringWheel && f !== root) f = f.parent; return f; }, detail);
     if (glass) {
       scratched = scratchedGlass(glass, mulberry32(31));
       scratched.position.y -= LOW;
@@ -130,7 +130,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     if (needles) needles.visible = false;
     seat.position.set(eye![0] / 100, eye![2] / 100 - LOW, eye![1] / 100);
     shell.add(seat);
-    gltf.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m && CABIN.test(m.name) && !cabin.includes(m)) cabin.push(m); });
+    gltf.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m && SHADED.test(m.name) && !cabin.includes(m)) cabin.push(m); });
   }
 
   let livery = car.liveries[0];

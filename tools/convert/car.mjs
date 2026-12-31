@@ -9,6 +9,7 @@ import { meshopt, prune, textureCompress, weld } from '@gltf-transform/functions
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { lightCabin } from './cabinLight.mjs';
 const sharp = createRequire(join(process.cwd(), 'x.js'))(process.env.SHARP ?? 'sharp');
 
 const [, , from, to] = process.argv;
@@ -70,6 +71,8 @@ scene.traverse((node) => {
   }
 });
 
+lightCabin(groups);
+
 const middle = (list) => [0, 1, 2].map((a) => (Math.min(...list.map((p) => p[a])) + Math.max(...list.map((p) => p[a]))) / 2);
 const tag = Object.fromEntries(Object.entries(bounds).map(([k, v]) => [k, middle(v)]));
 // the steering wheel is a flat ring: the direction it extends least in is its axis (it lies in the x-y plane)
@@ -105,6 +108,7 @@ for (const [group, mats] of groups) for (const [mat, g] of mats) {
     .setAttribute('NORMAL', attribute('VEC3', g.normal.map(local)))
     .setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint32Array(g.index)).setBuffer(buffer));
   g.uv.forEach((uv, k) => prim.setAttribute(`TEXCOORD_${k}`, attribute('VEC2', uv))); // prune drops the sets no texture asks for
+  if (g.light) prim.setAttribute('_LIGHT', doc.createAccessor().setType('VEC4').setNormalized(true).setArray(Uint8Array.from(g.light.flat(), (v) => Math.round(v * 255))).setBuffer(buffer));
   const name = `${group}.${mat.getName()}`;
   nodeFor(group).addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(prim)));
   triangles += g.index.length / 3;
