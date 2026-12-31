@@ -50,7 +50,7 @@ The outer hills follow a coarser survey of the region. The ranges on the skyline
 - `src/world/trees.ts` models spruce, larch, birch and snags from seeds in three details (close, middle, shadow) and draws a picture of each for the distance.
 - `src/world/forest.ts` decides where which tree stands, colours every tree and bough on its own, bends them in the wind (`blown`) and swaps the details through a dither.
 - `src/world/grass.ts` grows leaves, feather grass and ears; `grassPatches` in `meadow.ts` lays out the blue, russet and fresh green patches for the plants and the terrain alike.
-- `src/world/herbs.ts` holds the flowering herbs of the steppe and the ferns, bilberries and fireweed of the woods.
+- `src/world/herbs.ts` holds the flowering herbs of the steppe and the ferns and fireweed of the woods.
 
 - `src/world/deadwood.ts` lays fallen trunks, stumps and mossy boulders between the trees, with colliders near the road.
 
@@ -63,6 +63,9 @@ All of them share the gusts of `breeze` in `meadow.ts`.
 - `src/world/village.ts` lays out lots along both sides of the street from one seed: house, gate, fence, shed, privy, garden, small things, trees. A second, plainer row stands behind. `worn` lists where grass is trodden down (`tread` in `playground.ts` draws it into the mask).
 - `src/world/houses.ts` builds a house from a `HouseSpec`: log, plaster or board walls, slate or tin roof, carved window frames. `src/world/mesher.ts` collects the faces; `either(close, far)` gives a part a simple form for the distance. Each lot is one mesh and changes form at 80 m times the tier's `reach`.
 - `src/world/villageLook.ts` holds the one material (kind of surface per face, attribute `aSurf`) and the chimney smoke.
+- `src/world/boulders.ts`: stones of 0.2 to 0.56 m radius, beside the road and in the woods, are loose: the car knocks them away at about a quarter of their real weight. Bigger ones stay solid. They are back once the car is 170 m away.
+- The season is early summer, when the poppies bloom: colours of the grass in `meadow.ts`, of the leaves in `forest.ts`.
+- The chase camera (`KEEP` in `chaseCamera.ts`) never comes nearer than 5 m to the car's middle or lower than 2.1 m above it.
 - `src/world/square.ts` builds the monument and the shop on the village square and loads the downloaded models (`public/assets/village.glb`, made by `tools/convert/props.mjs`). The village drives the same if they fail to load; their colliders come from `PROPS`.
 - The square is a fork (`square` in `altai-course.json`) that passes the monument on the short side. `squareEdge` in `path.ts` tells the soil, the terrain and the plants where its open ground lies, so that no verge shows between the two lanes.
 - `src/world/fences.ts`: panels of 2 m, and firewood piles. Above 5 m/s across it, a panel breaks, costs 4.5 % of the speed and stands again when the car is 160 m away. Houses, gates and sheds do not break.

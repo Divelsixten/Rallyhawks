@@ -4,8 +4,9 @@ import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { Road } from '../sim/road';
 import type { Surface } from '../sim/tuning';
-import type { SurfaceQuery } from '../sim/vehicle';
+import type { SurfaceQuery, Vehicle } from '../sim/vehicle';
 import { PathIndex, squareEdge, buildCourse, type Course, type CourseData, type Nearest } from './course';
+import { Boulders } from './boulders';
 import { courseMarks } from './courseMarks';
 import { Deadwood } from './deadwood';
 import { forestAt, plantForest, type Tree } from './forest';
@@ -327,7 +328,10 @@ export interface Playground {
   heightAt(x: number, z: number): number;
   spawn(): { position: THREE.Vector3; yawDeg: number };
   /** After the camera moved: choose the terrain's levels of detail. */
+  boulders: Boulders;
   update(camera: THREE.Camera): void;
+  /** Before each physics step: fences and loose stones in the car's way. */
+  collide(car: Vehicle, dt: number): void;
   /** Send this frame's changes of the soil to the GPU. */
   upload(renderer: THREE.Renderer): void;
 }
@@ -385,8 +389,9 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   };
   const ground = { heightTex: baked.heightTex, maskTex: baked.maskTex, detail, slopeTex, minY: baked.minY, maxY: baked.maxY };
   const plain = terrainTone(baked.maskTex, slopeTex, detail, WORLD_SIZE) as THREE.Node<'vec3'>;
-  const soilGrounds = soils.maps.map((map) => new SoilGround(map, heightAt, plain, detail, rapier, world));
-  const deadwood = new Deadwood(heightAt, [main, forks], detail, rapier, world);
+  const boulders = new Boulders(heightAt);
+  const soilGrounds = soils.maps.map((map) => new SoilGround(map, heightAt, plain, detail, boulders));
+  const deadwood = new Deadwood(heightAt, [main, forks], detail, rapier, world, boulders);
   const village = new Village(course, heightAt, [main, forks], detail, rapier, world);
   tread(baked.maskTex, village.worn);
   const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
@@ -413,7 +418,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const spawnPos = new THREE.Vector3(start.x, heightAt(start.x, start.z) + .35, start.z);
   const spawnYawDeg = Math.atan2(start.tz, start.tx) * 180 / Math.PI;
   return {
-    group, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, deadwood, village, surfaceAt, heightAt,
+    group, boulders, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, deadwood, village, surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
@@ -421,6 +426,10 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     update: (camera) => {
       terrain.update(camera.position);
       for (const g of soilGrounds) g.update(camera.position);
+    },
+    collide: (car, dt) => {
+      village.collide(car, dt);
+      boulders.update(car, dt);
     },
     upload: (renderer) => soils.upload(renderer),
   };

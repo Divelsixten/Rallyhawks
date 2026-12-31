@@ -59,13 +59,13 @@ class Sprout {
     }
   }
 
-  /** A card out of the foliage atlas: a fern frond or a leafy twig, in `steps` pieces along an arch. */
+  /** A fern frond out of the foliage atlas, in `steps` pieces along an arch. */
   frond(yaw: number, long: number, wide: number, rise: number, tile: number, c: Colour, y = 0) {
-    const u = Math.cos(yaw), v = Math.sin(yaw), steps = this.close ? 2 : 1, twig = tile === TILE.birch;
+    const u = Math.cos(yaw), v = Math.sin(yaw), steps = this.close ? 2 : 1;
     let last = -1;
     for (let i = 0; i <= steps; i++) {
       const f = i / steps, x = long * f * (1 - f * .15), h = y + rise * (this.close ? Math.sin(f * 2.4) * 1.1 : f * .75), shade = .45 + .7 * f, tint = c.map((q) => q * shade) as Colour;
-      const row = [-1, 0, 1].map((q) => this.point(u * x - v * wide * q, h - Math.abs(q) * wide * .3, v * x + u * wide * q, tint, twig ? tileUV(tile, .5 + q * .45, .02 + .9 * f) : tileUV(tile, .015 + .965 * f, .5 + q * .47)));
+      const row = [-1, 0, 1].map((q) => this.point(u * x - v * wide * q, h - Math.abs(q) * wide * .3, v * x + u * wide * q, tint, tileUV(tile, .015 + .965 * f, .5 + q * .47)));
       if (last >= 0) for (const k of [0, 1]) this.index.push(last + k, row[k], last + k + 1, last + k + 1, row[k], row[k + 1]);
       last = row[0];
     }
@@ -115,15 +115,11 @@ const HERBS: Herb[] = [
     for (let i = 0; i < (s.close ? 15 : 4); i++) s.blade(0, .02, 0, i * 2.4, .2 + s.r() * .26, .026 * (s.close ? 1 : 2.4), .16 + s.r() * .34, SILVER);
   } },
   { wood: true, weight: 5, grow: (s) => { // fern
-    const n = s.close ? 8 : 4, size = .7 + s.r() * .45, c: Colour = s.r() < .2 ? [.27, .19, .06] : [.105, .16, .05];
+    const n = s.close ? 8 : 4, size = .7 + s.r() * .45, c: Colour = s.r() < .05 ? [.27, .19, .06] : [.105, .16, .05];
     for (let i = 0; i < n; i++) s.frond(i / n * 6.283 + s.r() * .4, size * (.8 + s.r() * .35), size * (s.close ? .2 : .23), size * (.4 + s.r() * .25), TILE.larch, c);
   } },
   { wood: true, weight: .35, grow: spike([.33, .1, .18], [.36, .17, .2], .95) }, // fireweed
   { wood: true, weight: .9, grow: umbels([.42, .42, .35], .8, .06, [.1, .15, .045]) }, // cow parsley
-  { wood: true, weight: 4, grow: (s) => { // bilberry
-    const c: Colour = s.r() < .3 ? [.24, .1, .05] : [.1, .15, .045];
-    for (let i = 0; i < (s.close ? 7 : 3); i++) s.frond(i * 2.4, .22 + s.r() * .2, .15 * (s.close ? 1 : 1.4), .2 + s.r() * .22, TILE.birch, c);
-  } },
 ];
 
 const CELLS = 11;

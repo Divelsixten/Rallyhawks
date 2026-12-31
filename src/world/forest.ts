@@ -159,17 +159,17 @@ const max0 = (v: unknown): N => (v as N).max(0) as N;
 const ramp = (a: V3, b: V3, c: V3, x: N): V3 => mix(mix(a, b, smoothstep(0, .5, x)), c, smoothstep(.5, 1, x)) as V3;
 
 /**
- * No two trees share a green: spruces run from blue over deep green to olive, larches and birches from fresh green to
- * gold. Within a crown every bough (`bough` 0..1) drifts from its tree's hue, a few have turned, and the tips are paler.
+ * No two trees share a green: spruces run from blue over deep green to olive, larches and birches stay in the fresh
+ * greens of early summer. Within a crown every bough (`bough` 0..1) drifts from its tree's hue, a few have turned, and the tips are paler.
  */
 function leaves(tone: N, light: N, bough: N): V3 {
   const hue = at.x.mul(.377).add(at.z.mul(.619)).fract(), drift = bough.sub(.5);
   const h = saturate(hue.add(drift.mul(.34))) as unknown as N, turned = smoothstep(.9, .94, bough.mul(7.31).fract()) as unknown as N;
   const spruce = ramp(vec3(.062, .1, .083), vec3(.066, .108, .052), vec3(.135, .138, .05), h);
-  const larch = ramp(vec3(.118, .152, .064), vec3(.185, .188, .066), vec3(.345, .222, .055), h);
-  const birch = ramp(vec3(.12, .152, .054), vec3(.2, .2, .058), vec3(.4, .262, .052), h);
-  const fresh = mix(mix(vec3(.13, .17, .085), vec3(.25, .25, .1), is(LARCH)), vec3(.3, .28, .085), is(BIRCH));
-  const old = mix(vec3(.155, .098, .05), vec3(.4, .225, .045), is(LARCH).max(is(BIRCH)));
+  const larch = ramp(vec3(.092, .15, .062), vec3(.125, .182, .06), vec3(.172, .205, .064), h);
+  const birch = ramp(vec3(.088, .142, .046), vec3(.122, .178, .05), vec3(.168, .205, .056), h);
+  const fresh = mix(mix(vec3(.13, .17, .085), vec3(.2, .26, .1), is(LARCH)), vec3(.21, .27, .085), is(BIRCH));
+  const old = mix(vec3(.155, .098, .05), vec3(.235, .215, .06), is(LARCH).max(is(BIRCH)));
   const body = mix(mix(spruce, larch, is(LARCH)), birch, is(BIRCH));
   const tip = mix(mix(body, old, turned.mul(.75)), fresh, smoothstep(.55, 1, tone).mul(light).mul(.5));
   // each needle stands out against the dark between them
@@ -236,8 +236,11 @@ function pictureMaterial(strip: THREE.DataTexture, from: [number, number]): THRE
   const picture = texture(strip, vec2(kind.y.add(u).div(TREES.length), float(1).sub(q.y))), d = varying(range());
   mat.maskNode = picture.a.greaterThan(.5).and(dither.lessThan(smoothstep(from[0], from[1], d)));
   mat.normalNode = facing(normalize(right.mul(q.x).add(toward.mul(float(1).sub(q.x.mul(q.x)).max(0).sqrt().mul(.8))).add(vec3(0, .65, 0))) as unknown as V3);
+  // boughs in tiers, a birch's foliage in loose clumps
+  const tiers = sin(q.y.mul(47).add(q.x.sign().mul(1.3)).add(own.mul(30))), clumps = sin(q.x.mul(5.3).add(q.y.mul(9)).add(own.mul(30))).mul(sin(q.y.mul(17).sub(q.x.mul(3.1)).add(own.mul(17))));
+  const shade = mix(tiers, clumps, is(BIRCH)).mul(.5).add(.5);
   const light = picture.b as unknown as N, sun = varying(glow(at.xyz as unknown as V3)) as unknown as N;
-  const green = leaves(picture.r as unknown as N, light, sin(q.y.mul(47).add(q.x.sign().mul(1.3)).add(own.mul(30))).mul(.5).add(.5) as unknown as N).mul(sun.mul(light).mul(vec3(.85, .75, .3)).add(1)).mul(varying(gust).mul(.2).add(.92));
+  const green = leaves(picture.r as unknown as N, light, shade as unknown as N).mul(sun.mul(light).mul(vec3(.85, .75, .3)).add(1)).mul(varying(gust).mul(.2).add(.92));
   const wood = mix(mix(vec3(.1, .072, .054), vec3(.4, .37, .32), is(BIRCH)), vec3(.23, .21, .185), is(SNAG));
   mat.colorNode = mix(green, wood, picture.g).mul(how.z).mul(.86);
   return mat;

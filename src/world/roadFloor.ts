@@ -4,9 +4,9 @@ import * as THREE from 'three/webgpu';
 import {
   attribute, cameraViewMatrix, cos, dot, float, fract, mix, normalize, positionGeometry, saturate, sin, smoothstep, step, varying, vec3, vec4,
 } from 'three/tsl';
-import type RAPIER from '@dimforge/rapier3d-compat';
 import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fogU } from '../look/fog';
+import { LOOSE, type Boulder, type Boulders } from './boulders';
 import { breeze } from './meadow';
 import { mulberry32, noise, sat } from './numbers';
 import type { Soil } from './soil';
@@ -166,7 +166,7 @@ const PLANTS: Record<string, (r: Rng) => THREE.BufferGeometry> = {
   },
   straw(r) {
     const g = new Shape();
-    for (let i = 0; i < 12; i++) g.leaf(at(r, .045), r() * 6.283, 1.4 - r() * .6, .35 + r() * .9, .06 + r() ** 2 * .17, .0035 + r() * .0025, BLADE, rgb(.14, .105, .05), i % 4 ? rgb(.42, .32, .15) : rgb(.23, .235, .1), 0);
+    for (let i = 0; i < 12; i++) g.leaf(at(r, .045), r() * 6.283, 1.4 - r() * .6, .35 + r() * .9, .06 + r() ** 2 * .17, .0035 + r() * .0025, BLADE, rgb(.075, .085, .032), i % 4 ? rgb(.2, .235, .085) : rgb(.4, .34, .17), 0);
     return g.build();
   },
   sage(r) {
@@ -305,6 +305,16 @@ class Batch {
     for (const name of ['aRoot', 'aLie']) this.mesh.geometry.getAttribute(name).needsUpdate = true;
   }
 
+  /** Somewhere else in the world, off its lot. */
+  put(i: number, b: Boulder): void {
+    const geo = this.mesh.geometry, sphere = geo.boundingSphere!, far = Math.hypot(b.x - sphere.center.x, b.y - sphere.center.y, b.z - sphere.center.z);
+    geo.getAttribute('aRoot').setXYZ(i, b.x, b.y, b.z);
+    (geo.getAttribute('aLie') as THREE.InstancedBufferAttribute).setZ(i, 0).setW(i, b.yaw);
+    geo.getAttribute('aTone').setY(i, b.tilt);
+    for (const name of ['aRoot', 'aLie', 'aTone']) geo.getAttribute(name).needsUpdate = true;
+    sphere.radius = Math.max(sphere.radius, far + 1);
+  }
+
   dispose(): void {
     // the shape's own attributes are shared with other batches
     const geo = this.mesh.geometry;
@@ -324,8 +334,8 @@ export class RoadFloor {
   readonly group = new THREE.Group();
   private readonly lots = new Map<number, Tile['lots']>();
   private readonly dressed = new Map<number, Shown[]>();
-  /** Tiles whose rocks have bodies. They stay for good. */
-  private readonly solid = new Set<number>();
+  /** By tile, in the order of its lots: the rocks big enough to hit. */
+  private readonly rocks = new Map<number, (Boulder | null)[]>();
   /** Loose stones by half metre of road, for the wheels to kick. */
   private readonly loose = new Map<number, { batch: Batch; i: number }[]>();
   private readonly shapes: Record<string, THREE.BufferGeometry[]>;
@@ -333,7 +343,7 @@ export class RoadFloor {
   private readonly green: THREE.Material;
   private kicks = 1;
 
-  constructor(private readonly soil: Soil, private readonly base: (x: number, z: number) => number, rapier: typeof RAPIER, world: RAPIER.World) {
+  constructor(private readonly soil: Soil, private readonly base: (x: number, z: number) => number, boulders: Boulders) {
     this.group.name = 'road-floor';
     const r = mulberry32(90210);
     this.rocky = stoneMaterial(soil);
@@ -348,13 +358,18 @@ export class RoadFloor {
       this.strip(replaced);
       this.lots.delete(replaced);
       this.lots.set(tile, lots);
-      if (this.solid.has(tile)) return;
-      this.solid.add(tile);
-      const rock = lots.rock ?? [];
-      for (let o = 0; o < rock.length; o += LOT) if (rock[o + 2] > .2) {
-        const [x, z] = soil.track.world(rock[o], rock[o + 1]), size = rock[o + 2];
-        world.createCollider(rapier.ColliderDesc.ball(size * .72).setTranslation(x, base(x, z) + size * .05, z));
+      for (const old of [replaced, tile]) {
+        for (const b of this.rocks.get(old) ?? []) if (b) boulders.remove(b);
+        this.rocks.delete(old);
       }
+      const rock = lots.rock ?? [], mine: (Boulder | null)[] = [];
+      for (let o = 0; o < rock.length; o += LOT) {
+        const [x, z] = soil.track.world(rock[o], rock[o + 1]), size = rock[o + 2];
+        const b: Boulder | null = size > LOOSE.from ? { x, y: base(x, z) + rock[o + 3], z, size, yaw: rock[o + 4], tilt: rock[o + 5] } : null;
+        if (b) boulders.add(b);
+        mine.push(b);
+      }
+      this.rocks.set(tile, mine);
     });
     soil.onWork = (s, l, ds, dl, slip) => this.kick(s, l, ds, dl, slip);
   }
@@ -381,6 +396,10 @@ export class RoadFloor {
         batch.mesh.castShadow = name === 'rock' || name === 'root';
         this.group.add(batch.mesh);
         shown.push({ batch, until: SEEN[name as keyof typeof SEEN] ?? (name === 'root' ? SEEN.cobble : SEEN.plant) });
+        if (name === 'rock') for (let i = 0; i * LOT < mine.length; i++) {
+          const b = this.rocks.get(tile)?.[k + i * kinds];
+          if (b) b.draw = () => batch.put(i, b);
+        }
         if (name === 'chips' || name === 'grit') for (let i = 0; i * LOT < mine.length; i++) this.lay(mine[i * LOT], { batch, i });
       }
     }

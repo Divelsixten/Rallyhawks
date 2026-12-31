@@ -179,9 +179,9 @@ function grassMaterial(g: Ground, o: Range): THREE.MeshStandardNodeMaterial {
   const tint = grassTint(patches);
   const leafTone = strawTone(dry).mul(tint).mul(look.y).mul(rnd.z.mul(.26).add(.87)).mul(gust.mul(t).mul(.62).add(.8));
   const body = mix(leafTone, canopyTone(dry, cover, gust).mul(tint).mul(1.08).mul(look.y), o.merge).mul(depth);
-  const silk = mix(PLUME, mix(vec3(.36, .2, .095), vec3(.3, .115, .075), patches.y), step(look.w, -1.5)).mul(look.y).mul(gust.mul(.55).add(.72));
+  const silk = mix(PLUME, mix(vec3(.26, .255, .11), vec3(.25, .185, .11), patches.y), step(look.w, -1.5)).mul(look.y).mul(gust.mul(.55).add(.72));
   const into = pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 3).mul(max(t.sub(.25), 0));
-  const glow = vec3(.62, .46, .22).mul(into).mul(plume.mul(.6).add(.75)).add(1);
+  const glow = vec3(.5, .54, .2).mul(into).mul(plume.mul(.6).add(.75)).add(1);
   mat.colorNode = mix(body, silk, plume).mul(glow).mul(light).toVarying('v_grassCol');
   return mat;
 }

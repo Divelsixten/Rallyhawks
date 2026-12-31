@@ -1,7 +1,7 @@
 // Gear whine, stones on the floor and a rough edge on the engine, made in code (rallyModel.ts decides when and how loud).
 import { events } from '../game/events';
 import type { Vehicle } from '../sim/vehicle';
-import { gearWhine, rasp, stoneHit, stoneRate, woodBreak } from './rallyModel';
+import { gearWhine, rasp, stoneHit, stoneRate, woodBreak, stoneThud } from './rallyModel';
 import type { AudioSystem } from './system';
 
 const WHINE = .05, STONE = .34, HITS = 10, RUSH = .32;
@@ -15,6 +15,7 @@ export class RallyAudio {
   private readonly hits: AudioBuffer[];
   private readonly rush: { src: AudioBufferSourceNode; tone: BiquadFilterNode; gain: GainNode };
   private readonly boards: AudioBuffer[];
+  private readonly thuds: AudioBuffer[];
   private readonly silence: () => void;
   private broke = 0;
   private wet = 0;
@@ -72,12 +73,14 @@ export class RallyAudio {
     });
     this.hits = recorded(HITS, stoneHit);
     this.boards = recorded(4, woodBreak);
+    this.thuds = recorded(3, stoneThud);
     this.silence = events.on('breakable', (e) => {
       // a car takes several panels at once: one crash of wood, not five
       if (ctx.currentTime - this.broke < .07) return;
       this.broke = ctx.currentTime;
       const src = ctx.createBufferSource(), g = ctx.createGain();
-      src.buffer = this.boards[Math.floor(Math.random() * this.boards.length)];
+      const kind = e.sound === 'stone' ? this.thuds : this.boards;
+      src.buffer = kind[Math.floor(Math.random() * kind.length)];
       src.playbackRate.value = e.pitch * (.88 + Math.random() * .24);
       g.gain.value = e.volume * .8;
       src.connect(g).connect(sys.groups.surface);
