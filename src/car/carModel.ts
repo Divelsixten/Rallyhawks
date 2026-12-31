@@ -10,6 +10,9 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { loadGlb } from '../data';
 import { cm } from '../ue';
 import { carMaterial } from '../look/materials';
+import { mulberry32 } from '../world/relief';
+import { dressCabin, loadCabinDetail } from './cabin';
+import { scratchedGlass } from './windscreen';
 
 export type WheelKey = 'fl' | 'fr' | 'rl' | 'rr';
 export const WHEELS: WheelKey[] = ['fl', 'fr', 'rl', 'rr'];
@@ -37,7 +40,7 @@ const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 /** Turns of the steering wheel per turn of the front wheels. */
 const STEERING_RATIO = 9;
 /** What the driver has around him, and how much light the roof lets through to it. */
-const CABIN = /^(salon_\d|carcass_inner|tubes|stickers)$/, SHADE = .62, SEATS = /^(salon_\d|things)$/;
+const CABIN = /^(salon_\d|carcass_inner|tubes|stickers)$/, SHADE = .85, SEATS = /^(salon_\d|things)$/, DRESSED = /^(salon_\d|things)$/;
 /** Parts of a textured car that close its outline in the shadow maps; the rest would only cost triangles. */
 const CASTS = /^(carcass_2108R|carcass_2|outer|wheels)$/;
 
@@ -86,6 +89,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
   frame.add(shell);
   const { eye_cm: eye } = car as unknown as { eye_cm?: number[] }, seat = eye ? new THREE.Object3D() : null;
   const cabin: THREE.MeshStandardMaterial[] = [];
+  let scratched: THREE.Mesh | null = null;
   /** The driver's own seat would stand in front of the eyes: seen from inside its upper half is left out. */
   const seats: { geometry: THREE.BufferGeometry; whole: THREE.BufferAttribute; cut: THREE.BufferAttribute }[] = [];
   if (seat) {
@@ -104,6 +108,23 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       }
       seats.push({ geometry: mesh.geometry, whole, cut: new THREE.Uint32BufferAttribute(keep, 1) });
     });
+    // the car's own coordinates hold only until the shell is moved, so everything measured in them comes first
+    const inside: THREE.Mesh[] = [];
+    let glass: THREE.Mesh | null = null;
+    gltf.scene.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh && DRESSED.test(((o as THREE.Mesh).material as THREE.Material).name)) inside.push(o as THREE.Mesh);
+      if ((o as THREE.Mesh).isMesh && ((o as THREE.Mesh).material as THREE.Material).name === 'glass') glass = o as THREE.Mesh;
+    });
+    const detail = await loadCabinDetail().catch((e) => (console.warn('cabin detail', e), null));
+    if (detail) dressCabin(inside, (m) => { let f: THREE.Object3D = m; while (f.parent && f !== steeringWheel && f !== root) f = f.parent; return f; }, detail);
+    if (glass) {
+      scratched = scratchedGlass(glass, mulberry32(31));
+      scratched.position.y -= LOW;
+      shell.add(scratched);
+    }
+    // sharper ones take their place (instruments.ts)
+    const needles = gltf.scene.getObjectByName('needles');
+    if (needles) needles.visible = false;
     seat.position.set(eye![0] / 100, eye![2] / 100 - LOW, eye![1] / 100);
     shell.add(seat);
     gltf.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m && CABIN.test(m.name) && !cabin.includes(m)) cabin.push(m); });
@@ -141,6 +162,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     },
     setInside(on) {
       for (const m of cabin) m.color.setScalar(on ? SHADE : 1);
+      if (scratched) scratched.visible = on;
       for (const s of seats) s.geometry.setIndex(on ? s.cut : s.whole);
     },
     lean(roll, pitch) { shell.rotation.set(roll, 0, pitch); },

@@ -1,10 +1,10 @@
-// The rally car as downloaded from Sketchfab (GLB, 1k textures) made ready for the game. Every part, texture and
+// The rally car as downloaded from Sketchfab (GLB, 2k textures) made ready for the game. Every part, texture and
 // sticker stays; parts that share a material and move together become one mesh, so the car takes about 40 draw calls
 // instead of 270. The nodes the game moves get their origin at their pivot:
 //   hub_fl/fr/rl/rr (steer, rise) > wheel_* (spin), steering_wheel (turns about its own x axis), needles.
 // npm i --no-save sharp && node tools/convert/car.mjs <vaz-2108_rally.glb> public/assets/cars/vaz2108.glb
 import { NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { ALL_EXTENSIONS, EXTTextureWebP } from '@gltf-transform/extensions';
 import { meshopt, prune, textureCompress, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import { createRequire } from 'node:module';
@@ -109,9 +109,25 @@ for (const [group, mats] of groups) for (const [mat, g] of mats) {
   nodeFor(group).addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(prim)));
   triangles += g.index.length / 3;
 }
+// What the driver looks at from half a metre keeps every pixel; the instrument panel, drawn in only 1k, is enlarged with
+// crisp edges. What hides under the car may be coarser.
+doc.createExtension(EXTTextureWebP).setRequired(true);
+for (const mat of root.listMaterials()) {
+  const name = mat.getName(), near = /^salon_/.test(name);
+  const shine = mat.getMetallicRoughnessTexture();
+  if (shine && shine.getSize()[0] > 1024) shine.setImage(await sharp(Buffer.from(shine.getImage())).resize(1024).webp({ quality: 82, effort: 6 }).toBuffer()).setMimeType('image/webp');
+  if (!near && !/^(engine|suspention)$/.test(name)) continue;
+  for (const [map, colour] of [[mat.getBaseColorTexture(), true], [mat.getNormalTexture(), false]]) {
+    if (!map) continue;
+    let picture = sharp(Buffer.from(map.getImage()));
+    if (!near) picture = picture.resize(1024);
+    else if (colour && name === 'salon_3') picture = picture.resize(2048, 2048, { kernel: 'lanczos3' }).sharpen({ sigma: 1.6, m1: 0, m2: 2.5 });
+    map.setImage(await picture.webp({ quality: near ? 94 : 88, effort: 6, smartSubsample: true }).toBuffer()).setMimeType('image/webp');
+  }
+}
 await doc.transform(
   prune(), weld(),
-  textureCompress({ encoder: sharp, targetFormat: 'webp', quality: 88, effort: 6 }),
+  textureCompress({ encoder: sharp, formats: /png|jpeg/, targetFormat: 'webp', quality: 88, effort: 6 }),
   meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeNormal: 10, quantizeTexcoord: 16 }),
 );
 await io.write(to, doc);

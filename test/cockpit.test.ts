@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Object3D, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { MouseLook } from '../src/input/mouseLook';
+import { Engine, Needle } from '../src/car/instruments';
 import { Habits } from '../src/car/passenger';
 import { Cockpit, Head, type HeadInput } from '../src/camera/cockpit';
 
@@ -75,5 +76,27 @@ describe('looking round with the mouse', () => {
     mouse.on = false;
     wait();
     expect(mouse.yaw).toBeLessThan(.01);
+  });
+});
+
+describe('the instruments', () => {
+  it('needles swing past a little and settle, whatever the frame rate', () => {
+    for (const dt of [1 / 30, 1 / 144]) {
+      const n = new Needle(420, 27);
+      let top = 0;
+      for (let t = 0; t < 1.5; t += dt) top = Math.max(top, n.step(dt, 1));
+      expect(top).toBeGreaterThan(1.005);
+      expect(top).toBeLessThan(1.2);
+      expect(n.value).toBeCloseTo(1, 2);
+    }
+  });
+  it('the engine warms up and stays healthy, and its oil pressure follows the revs', () => {
+    const e = new Engine(), run = (s: number, rpm: number, load: number) => { for (let t = 0; t < s; t += .1) e.step(.1, { kmh: 80, rpm, load, gear: 3, lap: 0 }); return e.oil; };
+    const idle = run(5, 900, 0), fast = run(5, 5500, 1);
+    expect(fast).toBeGreaterThan(idle + 2);
+    run(600, 7000, 1);
+    expect(e.water).toBeGreaterThan(80);
+    expect(e.water).toBeLessThan(105);
+    expect(e.oil).toBeLessThan(8);
   });
 });
