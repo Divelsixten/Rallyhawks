@@ -14,8 +14,10 @@ import type { AudioSystem, Loop } from './system';
 import { Vector3 } from 'three';
 
 const CURVE_POINTS = 24;
+/** Share of the original limiter cut: in a slide the wheels spin up to it all the time, and full cuts rattle in the ear. */
+const SOFT_CUT = .35;
 /** The rolling itself, against the stones and the engine; its hiss above this pitch only tires the ear. */
-const ROLL = 3.2, ROLL_HZ = 1500;
+const ROLL = 5.5, SKID = .4, ROLL_HZ = 1500;
 
 export class CarAudio {
   readonly engine: EngineSound;
@@ -80,7 +82,7 @@ export class CarAudio {
     even.attack.value = .002;
     even.release.value = .15;
     dull.type = 'lowpass';
-    dull.frequency.value = 2200;
+    dull.frequency.value = 1800;
     this.muffle.connect(round).connect(even).connect(dull).connect(sys.groups.surface);
     const m = sys.mix;
     this.roll = {
@@ -130,7 +132,7 @@ export class CarAudio {
     this.muffle.frequency.setTargetAtTime(ROLL_HZ * (650 / ROLL_HZ) ** s.soft, sys.ctx.currentTime, 0.08);
     this.roll.gravel.set(s.rollGravel * ROLL * this.dryScale, s.pitchGravel, dt);
     this.roll.tarmac.set(s.rollTarmac * this.dryScale, s.pitchTarmac, dt);
-    this.roll.skidGravel.set(s.skidGravel, s.skidPitchGravel, dt);
+    this.roll.skidGravel.set(s.skidGravel * SKID, s.skidPitchGravel, dt);
     this.roll.skidTarmac.set(s.skidTarmac, s.skidPitchTarmac, dt);
   }
 
@@ -172,8 +174,8 @@ export class CarAudio {
       const cents = new Float32Array(CURVE_POINTS);
       for (let k = 0; k < CURVE_POINTS; k++) {
         const e = limiterEnv((k / (CURVE_POINTS - 1)) * duty, duty);
-        vol[k] = en.limiterVolume(e);
-        cents[k] = 1200 * Math.log2(Math.max(0.5, 1 - (drop * e) / Math.max(1, en.rpm)));
+        vol[k] = 1 - (1 - en.limiterVolume(e)) * SOFT_CUT;
+        cents[k] = 1200 * Math.log2(Math.max(0.5, 1 - (drop * SOFT_CUT * e) / Math.max(1, en.rpm)));
       }
       const at = Math.max(t, now + 0.002);
       try {

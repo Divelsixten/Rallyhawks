@@ -35,8 +35,9 @@ Its values are the `vaz2108` block in `public/data/cars_tuning.json`: 880 kg, fr
 - It shoots away from rest and flattens out in the middle: the driven tyres bite harder up to 80 km/h (`launch_grip`), and the engine gives less from 50 to 105 km/h (`pull_high_speed_scale`). 0–60 km/h takes about 2.5 s.
 - **From the driver's seat** (key C, preset `cockpit`): `src/camera/cockpit.ts` hangs the head on springs at `eye_cm` of the car file. It dives under braking, leans in bends, calms the horizon and looks where the car goes. The cabin is darker, the lens stays clean, and engine, ground and stones are louder than outside (`AudioSystem.setInside`, `PRESENCE`); the driver's own seat back is hidden.
 - The co-driver (`src/car/passenger.ts`) sets himself down on the seat by his real outline, wobbles with the car, glances at the driver, blinks, and holds a tablet with the lap and the car on it (`src/car/tablet.ts`).
-- **Engine voices** (`src/audio/rallyAudio.ts`): outside the exhaust; inside the block, the cabin's hum, the intake (chopped at the firing beat) and the gears. Stones (`stoneKnock`) are dull and deeper with size; `softClip` rounds off the crackle of the gravel loops.
-- **Looking round** (`src/input/mouseLook.ts`): click into the game, then move the mouse, in both views. While the car drives and the mouse rests, the view returns to the road. Look at the co-driver and he looks back. Esc frees the pointer.
+- **Engine voices** (`src/audio/rallyAudio.ts`): outside the exhaust; inside the block, the cabin's hum, the intake (chopped at the firing beat) and the gears. Stones (`stoneKnock`) are dull and deeper with size; `smoothGrains` takes the clicks out of the gravel recordings when they are loaded.
+- **Slides** (`slideSound`, `digLoop`, `sprayLoop` in `src/audio/rallyModel.ts`): earth shoved along plus two sprays of dull pebbles, by slip and speed; soft forest soil digs more and sprays less.
+- **Looking round** (`src/input/mouseLook.ts`): V hands the camera to the mouse in both views, V again or Esc hands it back and the view swings home. Look at the co-driver and he looks back.
 - The motion blur leaves everything inside the car's box alone (`postU.toCar`).
 - On a climb the engine carries 80 % of the car's weight up on top of its torque (`hill_pull`), so a steep hill feels nearly like the flat. `tools/check/altai.ts climbs` measures the five longest climbs.
 - The engine tugs at the steering over uneven ground (`torque_steer`): under half a degree at the wheels, up to 60 km/h and fading out by 120, more visible at the steering wheel than felt.
@@ -84,7 +85,7 @@ All of them share the gusts of `breeze` in `meadow.ts`.
 - `src/world/sky.ts`: a photographed sky (`public/assets/sky.webp`, made by `tools/convert/sky.py` from a Poly Haven HDRI) with its sun turned to the game's. The lake reflects it. The clouds do not move. Another panorama needs its sun near 13 degrees of elevation, like the sun in `conditions.json`.
 - `src/world/square.ts` builds the monument and the shop on the village square and loads the downloaded models (`public/assets/village.glb`, made by `tools/convert/props.mjs`). The village drives the same if they fail to load; their colliders come from `PROPS`.
 - The square is a fork (`square` in `altai-course.json`) that passes the monument on the short side. `squareEdge` in `path.ts` tells the soil, the terrain and the plants where its open ground lies, so that no verge shows between the two lanes.
-- `src/world/fences.ts`: panels of 2 m, and firewood piles. Above 5 m/s across it, a panel breaks, costs 4.5 % of the speed and stands again when the car is 160 m away. Houses, gates and sheds do not break.
+- `src/world/fences.ts`: panels of 2 m, gates and firewood piles. Whatever the car touches breaks at any speed, costs up to 4.5 % of it and stands again when the car is 160 m away. Houses, sheds and the bridge's railing do not break. The crash is mixed from recordings by `tools/convert/fence_sounds.py`.
 
 ## Clock and recovery
 

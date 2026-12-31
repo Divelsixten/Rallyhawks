@@ -60,18 +60,20 @@ describe('the co-driver', () => {
 });
 
 describe('looking round with the mouse', () => {
-  it('turns the head at once and stays while parked, but returns to the road on the move', () => {
-    const mouse = new MouseLook();
+  it('steers the camera only while switched on, holds the view, and swings home when switched off', () => {
+    const mouse = new MouseLook(), wait = () => { for (let i = 0; i < 90; i++) mouse.update(1 / 60); };
+    mouse.move(100, 0);
+    expect(mouse.yaw).toBe(0);
+    mouse.on = true;
     for (let i = 0; i < 40; i++) mouse.move(10, 0);
+    wait();
     expect(mouse.yaw).toBeGreaterThan(.8);
     expect(after(1 / 60, { free: mouse }).yaw).toBeGreaterThan(.8);
-    const wait = (kmh: number) => { for (let i = 0; i < 240; i++) mouse.update(1 / 60, kmh); };
-    wait(0);
-    expect(mouse.yaw).toBeGreaterThan(.8);
-    wait(80);
-    expect(mouse.yaw).toBeLessThan(.02);
     for (let i = 0; i < 999; i++) mouse.move(50, 50);
     expect(mouse.yaw).toBeLessThan(2.7);
     expect(mouse.pitch).toBeGreaterThan(-.9);
+    mouse.on = false;
+    wait();
+    expect(mouse.yaw).toBeLessThan(.01);
   });
 });

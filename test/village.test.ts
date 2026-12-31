@@ -1,12 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three/webgpu';
-import { woodBreak } from '../src/audio/rallyModel';
 import { events } from '../src/game/events';
 import { createWorld, initPhysics } from '../src/sim/physics';
 import type { Vehicle } from '../src/sim/vehicle';
 import { buildCourse, PathIndex, type Course } from '../src/world/course';
-import { mulberry32 } from '../src/world/relief';
 import { Village } from '../src/world/village';
 
 let village: Village, course: Course, main: PathIndex;
@@ -55,10 +53,10 @@ describe('village', () => {
     const off = events.on('breakable', () => { heard++; });
     const car = { position: at.clone().addScaledVector(across, -1.5), velocity: vel, forward: across, right: new THREE.Vector3(-across.z, 0, across.x), speedKmh: 54, body: { linvel: () => vel, setLinvel: (q: THREE.Vector3) => { vel = q; } } };
     const drive = () => village.collide(car as unknown as Vehicle, 1 / 120);
-    car.velocity = across.clone();
+    car.position = at.clone().addScaledVector(across, -3);
     drive();
-    expect(village.broken).toBe(0); // a nudge is not enough
-    car.velocity = across.clone().multiplyScalar(15);
+    expect(village.broken).toBe(0); // not touched yet
+    car.position = at.clone().addScaledVector(across, -1.5);
     drive();
     expect(village.broken).toBeGreaterThan(0);
     expect(heard).toBe(village.broken);
@@ -68,12 +66,5 @@ describe('village', () => {
     drive();
     expect(village.broken).toBe(0);
     off();
-  });
-
-  it('cracks like wood', () => {
-    const s = woodBreak(16000, mulberry32(3));
-    expect(Math.max(...s.map(Math.abs))).toBeLessThanOrEqual(1);
-    expect(s.every(Number.isFinite)).toBe(true);
-    expect(Math.max(...s.slice(0, 1600).map(Math.abs))).toBeGreaterThan(.5);
   });
 });

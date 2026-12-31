@@ -33,7 +33,7 @@ export async function startPlaygroundAudio(vehicle: Vehicle, carId: string, came
       sys.applyVolumes(false, false);
     }
   });
-  void sys.loadAll(CarAudio.sounds(sys, carId));
+  void sys.loadAll([...CarAudio.sounds(sys, carId), ...sys.family('A_Fence_Wood'), ...sys.family('A_Fence_Iron')]);
 
   const right = new THREE.Vector3();
   let last = performance.now();

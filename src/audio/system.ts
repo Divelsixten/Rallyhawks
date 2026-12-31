@@ -2,6 +2,7 @@
 // the user's volumes (localStorage), the decoded sounds, looping voices and one-shots.
 // Browser rules: the context is made suspended and resumes on the first key or click; M mutes; the
 // context suspends while the tab is hidden.
+import { smoothGrains } from './rallyModel';
 import { GROUPS, attenuate, clamp, groupGain, voiceGain, type Attenuation, type Group, type MixJson } from './mix';
 import { publicUrl } from '../data';
 
@@ -108,7 +109,7 @@ export class AudioSystem {
 
   constructor(readonly manifest: AudioManifest, readonly mix: MixJson, readonly base: string, opts: { sampleRate?: number } = {}) {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.ctx = new Ctx({ latencyHint: 'interactive', ...(opts.sampleRate ? { sampleRate: opts.sampleRate } : {}) });
+    this.ctx = new Ctx({ latencyHint: .04, ...(opts.sampleRate ? { sampleRate: opts.sampleRate } : {}) });
     this.master = this.ctx.createGain();
     this.out = this.ctx.createDynamicsCompressor();
     this.out.threshold.value = -2;
@@ -243,6 +244,7 @@ export class AudioSystem {
           if (e.loop && e.ls !== undefined && e.le !== undefined) {
             for (let c = 0; c < buf.numberOfChannels; c++) sealLoop(buf.getChannelData(c), Math.round(e.ls * buf.sampleRate), Math.round(e.le * buf.sampleRate));
           }
+          if (name.endsWith('Gravel_Loop')) for (let c = 0; c < buf.numberOfChannels; c++) smoothGrains(buf.getChannelData(c), buf.sampleRate);
           this.buffers.set(name, buf);
           return buf;
         } catch (e) {

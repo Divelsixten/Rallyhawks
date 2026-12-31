@@ -266,7 +266,7 @@ async function main() {
     camState.bodySlipDeg = vehicle.bodySlipDeg;
 
     carAxis.value.set(camState.forward.x,camState.forward.z).normalize();
-    mouse.update(dt, vehicle.speedKmh);
+    mouse.update(dt);
     chase.update(dt, camState);
     playground.update(chase.camera);
     playground.upload(renderer);

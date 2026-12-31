@@ -1,25 +1,26 @@
-// Fences in 2 m panels. A panel stands in the way like a wall until the car comes fast enough; then it goes to pieces,
-// takes a little speed, and stands again once the car is far away.
+// Fences in 2 m panels, and the gates between them. One rule for all: what the car touches goes to pieces, however fast it
+// is, takes a little speed, and stands again once the car is far away. So no panel needs a collider.
 import * as THREE from 'three/webgpu';
-import type RAPIER from '@dimforge/rapier3d-compat';
 import { events } from '../game/events';
 import type { Vehicle } from '../sim/vehicle';
 import { Mesher, PAINT, TIN, WOOD, type Rgb } from './mesher';
 import { mulberry32, noise } from './relief';
 import { villageMaterial } from './villageLook';
 
-export type FenceKind = 'picket' | 'tall' | 'rail' | 'iron' | 'logs' | 'snow';
-const HEIGHT: Record<FenceKind, number> = { picket: 1.1, tall: 1.75, rail: 1.15, iron: .75, logs: 1.2, snow: 1.7 };
-const PITCH: Record<FenceKind, number> = { picket: 1.1, tall: .85, rail: 1.1, iron: 1.9, logs: .7, snow: .95 };
-/** m/s towards the panel that breaks it; share of the speed that is left. */
-const BREAK = 5, KEPT = .955;
+export type FenceKind = 'picket' | 'tall' | 'rail' | 'iron' | 'logs' | 'snow' | 'gate';
+const HEIGHT: Record<FenceKind, number> = { picket: 1.1, tall: 1.75, rail: 1.15, iron: .75, logs: 1.2, snow: 1.7, gate: 2.3 };
+const PITCH: Record<FenceKind, number> = { picket: 1.1, tall: .85, rail: 1.1, iron: 1.9, logs: .7, snow: .95, gate: .75 };
+/** Share of the speed a panel costs, driven through head on; scraped along it is a third of that. */
+const COST = .045;
+const KINDS: FenceKind[] = ['picket', 'tall', 'rail', 'iron', 'logs', 'snow', 'gate'];
 const AGAIN = 160; // m
-const BITS = 72;
+const OLD: Rgb = [.5, .5, .5];
+const BITS = 96;
 
-interface Panel { kind: FenceKind; matrix: THREE.Matrix4; paint: Rgb; x: number; y: number; z: number; ux: number; uz: number; solid: RAPIER.Collider; index: number; down: boolean; /** Drawn together, hidden together. */ part: string }
-interface Bit { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; spin: THREE.Vector3; floor: number; life: number; size: THREE.Vector3 }
+interface Panel { kind: FenceKind; matrix: THREE.Matrix4; paint: Rgb; x: number; y: number; z: number; ux: number; uz: number; half: number; index: number; down: boolean; /** Drawn together, hidden together. */ part: string }
+interface Bit { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; spin: THREE.Vector3; floor: number; life: number; size: THREE.Vector3; in: 'wood' | 'paint' | 'tin'; paint: Rgb }
 
-function panel(kind: FenceKind, r: () => number): THREE.BufferGeometry {
+function panel(kind: FenceKind, r: () => number, nth: number): THREE.BufferGeometry {
   const m = new Mesher(r), raw = (): Rgb => { const k = .38 + r() * .2; return [k, k, k]; };
   const post = (h: number) => m.box(-1, h / 2 - .2, -.05, .12, h + .5, .12, WOOD, raw(), 'y', 'b');
   if (kind === 'picket') {
@@ -37,6 +38,9 @@ function panel(kind: FenceKind, r: () => number): THREE.BufferGeometry {
       const h = 1.6 + r() * .16;
       m.at(-.92 + i * .167, 0, .02, 0, () => m.box(0, h / 2, 0, .15, h, .025, WOOD, raw(), 'y', 'b'), 0, (r() - .5) * .035);
     }
+  } else if (kind === 'gate') {
+    gate(m, 3.4, [1, 1, 1], nth % 2 > 0);
+    return m.build()[0].scale(2 / 3.4, 1, 1);
   } else if (kind === 'iron') {
     const dark = (): Rgb => { const k = .3 + r() * .1; return [k, k, k * .95]; };
     m.box(-1, .4, 0, .09, .95, .09, PAINT, [.6, .6, .58], 'y');
@@ -81,42 +85,63 @@ function panel(kind: FenceKind, r: () => number): THREE.BufferGeometry {
   return m.build()[0];
 }
 
+/** A gate of two wings, `w` metres wide; some carry a little tin roof. */
+export function gate(m: Mesher, w: number, paint: Rgb, roofed: boolean): void {
+  const h = 2.05, r = m.r, dim = (k: number): Rgb => [paint[0] * k, paint[1] * k, paint[2] * k];
+  for (const side of [-1, 1]) {
+    m.box(side * (w / 2 - .1), h / 2 - .1, 0, .2, h + .5, .2, WOOD, OLD, 'y');
+    m.at(side * (w / 4 - .05), .08, .03, 0, () => {
+      const a = w / 2 - .14, n = 8;
+      for (let i = 0; i < n; i++) m.box((i + .5) / n * a - a / 2, h / 2 - .06, 0, a / n - .008, h - .14 + r() * .02, .03, PAINT, dim(.85 + r() * .25), 'y');
+      for (const y of [.3, h - .45]) m.box(0, y, -.03, a, .11, .04, WOOD, OLD);
+      // the sun of thin slats many gates carry
+      for (let i = -2; i <= 2; i++) m.at(0, h * .62, .02, 0, () => m.box(0, .24, .01, .035, .42, .015, PAINT, [.74, .72, .66], 'y'), 0, -i * .42);
+      m.box(0, h * .6, .03, a * .8, .05, .02, PAINT, [.74, .72, .66]);
+    });
+  }
+  m.box(0, h + .22, 0, w + .2, .16, .16, WOOD, OLD);
+  if (roofed) for (const side of [0, Math.PI]) m.at(0, h + .52, 0, side, () => { m.box(0, 0, .22, w + .5, .025, .46, TIN, OLD, 'z'); }, .5);
+}
+
 export class Fences {
   private readonly panels: Panel[] = [];
   private readonly drawn = new Map<string, THREE.InstancedMesh[]>();
   private readonly material: THREE.Material;
   private readonly bits: Bit[] = [];
-  private readonly flying: THREE.InstancedMesh;
+  /** Pieces in the air and on the ground, by what they are made of. */
+  private readonly flying: Record<'wood' | 'paint' | 'tin', THREE.InstancedMesh>;
   private readonly o = new THREE.Object3D();
   private readonly near = new THREE.Vector3();
 
-  constructor(detail: THREE.DataTexture, private readonly rapier: typeof RAPIER, private readonly world: RAPIER.World) {
+  constructor(detail: THREE.DataTexture) {
     this.material = villageMaterial(detail, true);
-    const m = new Mesher(mulberry32(5));
-    m.box(0, 0, 0, 1, 1, 1, WOOD, [.55, .5, .44]);
-    const [g] = m.build();
-    g.setAttribute('aPaint', new THREE.InstancedBufferAttribute(new Float32Array(BITS * 3).fill(1), 3));
-    this.flying = new THREE.InstancedMesh(g, this.material, BITS);
-    this.flying.count = 0;
-    this.flying.castShadow = true;
-    this.flying.frustumCulled = false;
+    const pieces = (surface: number, tint: Rgb) => {
+      const m = new Mesher(mulberry32(5));
+      m.box(0, 0, 0, 1, 1, 1, surface, tint);
+      const [g] = m.build();
+      g.setAttribute('aPaint', new THREE.InstancedBufferAttribute(new Float32Array(BITS * 3).fill(1), 3));
+      const mesh = new THREE.InstancedMesh(g, this.material, BITS);
+      mesh.count = 0;
+      mesh.castShadow = true;
+      mesh.frustumCulled = false;
+      return mesh;
+    };
+    this.flying = { wood: pieces(WOOD, [.55, .5, .44]), paint: pieces(PAINT, [1, 1, 1]), tin: pieces(TIN, [.35, .35, .33]) };
   }
 
   add(kind: FenceKind, a: [number, number], b: [number, number], height: (x: number, z: number) => number, paint: Rgb, r: () => number, part = ''): void {
     const ya = height(...a), yb = height(...b), dx = b[0] - a[0], dz = b[1] - a[1], long = Math.hypot(dx, dz), x = (a[0] + b[0]) / 2, z = (a[1] + b[1]) / 2, y = (ya + yb) / 2, ux = dx / long, uz = dz / long;
     // the panel follows the slope by shearing, so that its pales stay upright; old ones lean
-    const sway = kind === 'rail' || kind === 'snow', lean = kind === 'logs' ? 0 : (r() - .5) * .14 + (sway ? (noise(x / 6, z / 6) - .5) * .75 : 0), k = long / 2;
+    const sway = kind === 'rail' || kind === 'snow', lean = kind === 'logs' || kind === 'gate' ? 0 : (r() - .5) * .14 + (sway ? (noise(x / 6, z / 6) - .5) * .75 : 0), k = long / 2;
     const matrix = new THREE.Matrix4().set(ux * k, uz * lean, -uz, x, (yb - ya) / 2, 1, 0, y, uz * k, -ux * lean, ux, z, 0, 0, 0, 1);
-    const h = HEIGHT[kind], q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(-uz, ux));
-    const solid = this.world.createCollider(this.rapier.ColliderDesc.cuboid(long / 2, h / 2 + .15, kind === 'logs' ? .25 : .06).setTranslation(x, y + h / 2, z).setRotation(q));
-    this.panels.push({ kind, matrix, paint, x, y, z, ux, uz, solid, index: -1, down: false, part });
+    this.panels.push({ kind, matrix, paint, x, y, z, ux, uz, half: k, index: -1, down: false, part });
   }
 
   /** One draw per kind of fence and part. */
   meshes(): THREE.Object3D[] {
-    const r = mulberry32(77), out: THREE.Object3D[] = [this.flying];
-    for (const kind of ['picket', 'tall', 'rail', 'iron', 'logs', 'snow'] as const) {
-      const shapes = kind === 'rail' || kind === 'snow' ? 6 : 3, shape = Array.from({ length: shapes }, () => panel(kind, r)), all = this.panels.filter((p) => p.kind === kind);
+    const r = mulberry32(77), out: THREE.Object3D[] = Object.values(this.flying);
+    for (const kind of KINDS) {
+      const shapes = kind === 'rail' || kind === 'snow' ? 6 : 3, shape = Array.from({ length: shapes }, (_, i) => panel(kind, r, i)), all = this.panels.filter((p) => p.kind === kind);
       for (const part of new Set(all.map((p) => p.part))) this.drawn.set(kind + part, shape.map((whole, k) => {
         const own = all.filter((p) => p.part === part).filter((_, i) => i % shapes === k), g = new THREE.BufferGeometry().setIndex(whole.index), mesh = new THREE.InstancedMesh(g, this.material, Math.max(1, own.length));
         for (const name in whole.attributes) g.setAttribute(name, whole.attributes[name]);
@@ -135,7 +160,6 @@ export class Fences {
 
   private show(p: Panel, up: boolean): void {
     p.down = !up;
-    p.solid.setEnabled(up);
     const list = this.drawn.get(p.kind + p.part);
     if (!list) return;
     const mesh = list[p.index % list.length], i = Math.floor(p.index / list.length);
@@ -151,46 +175,45 @@ export class Fences {
   get broken(): number { return this.panels.filter((p) => p.down).length; }
 
   update(car: Vehicle, dt: number): void {
-    const { position: c, velocity: v, forward: f, right: s } = car, ahead = Math.min(v.length() * dt * 1.6, 1.4) + .25;
+    const { position: c, velocity: v, forward: f, right: s } = car, speed = v.length(), ahead = Math.min(speed * dt * 1.6, 1.2) + .06;
     for (const p of this.panels) {
       const dx = p.x - c.x, dz = p.z - c.z, far = dx * dx + dz * dz;
       if (p.down) { if (far > AGAIN * AGAIN) this.show(p, true); continue; }
-      if (far > 25 || Math.abs(c.y - p.y) > 2.5) continue;
-      // speed across the panel; along it the car only scrapes
-      const speed = Math.abs(v.x * -p.uz + v.z * p.ux);
-      if (speed < BREAK) continue;
+      if (far > 25 || c.y - p.y > HEIGHT[p.kind] || p.y - c.y > 1.8) continue;
       let hit = false;
-      for (let k = -1; k <= 1 && !hit; k += .25) {
+      for (let k = -p.half; k <= p.half && !hit; k += p.half / 6) {
         const x = dx + p.ux * k, z = dz + p.uz * k;
-        hit = Math.abs(x * f.x + z * f.z) < 2.05 + ahead && Math.abs(x * s.x + z * s.z) < .92 + ahead * .3;
+        hit = Math.abs(x * f.x + z * f.z) < 2.05 + ahead && Math.abs(x * s.x + z * s.z) < .9 + ahead * .3;
       }
       if (!hit) continue;
       this.show(p, false);
-      const slow = car.body.linvel();
-      car.body.setLinvel({ x: slow.x * KEPT, y: slow.y, z: slow.z * KEPT }, true);
+      const across = Math.abs(v.x * -p.uz + v.z * p.ux) / Math.max(speed, .1), kept = 1 - COST * (.33 + .67 * across), slow = car.body.linvel();
+      car.body.setLinvel({ x: slow.x * kept, y: slow.y, z: slow.z * kept }, true);
       this.burst(p, v);
-      events.emit('breakable', { pos: this.near.set(p.x, p.y + .5, p.z).clone(), mesh: p.kind, category: 'fence', reaction: 'fly', speed: car.speedKmh, sound: 'wood', volume: Math.min(1, .45 + speed / 25), pitch: PITCH[p.kind] });
+      events.emit('breakable', { pos: this.near.set(p.x, p.y + .5, p.z).clone(), mesh: p.kind, category: 'fence', reaction: 'fly', speed: car.speedKmh, sound: p.kind === 'iron' ? 'iron' : 'wood', volume: Math.min(1, .3 + speed / 18), pitch: PITCH[p.kind] });
     }
     this.fly(dt);
   }
 
   private burst(p: Panel, v: THREE.Vector3): void {
-    const paint = this.flying.geometry.getAttribute('aPaint') as THREE.InstancedBufferAttribute, h = HEIGHT[p.kind], rnd = () => Math.random() - .5;
-    for (let i = 0; i < 9; i++) {
+    // a nudge tips the boards over, speed sends them flying
+    const h = HEIGHT[p.kind], rnd = () => Math.random() - .5, wild = Math.min(1, .15 + v.length() / 14);
+    for (let i = 0; i < 9 * p.half; i++) {
       if (this.bits.length >= BITS) this.bits.shift();
-      const k = rnd() * 1.8, up = Math.random();
+      const k = rnd() * 1.8 * p.half, up = Math.random();
       this.bits.push({
-        p: new THREE.Vector3(p.x + p.ux * k, p.y + .2 + up * h * .8, p.z + p.uz * k), v: new THREE.Vector3(v.x * (.45 + Math.random() * .5) + rnd() * 4, 2 + Math.random() * 4.5, v.z * (.45 + Math.random() * .5) + rnd() * 4),
-        q: new THREE.Quaternion().setFromEuler(new THREE.Euler(rnd(), Math.atan2(-p.uz, p.ux), rnd())), spin: new THREE.Vector3(rnd(), rnd(), rnd()).multiplyScalar(22), floor: p.y + .03, life: 6 + Math.random() * 3,
-        size: new THREE.Vector3(.09 + Math.random() * .06, h * (.3 + Math.random() * .6), .025),
+        p: new THREE.Vector3(p.x + p.ux * k, p.y + .2 + up * h * .8, p.z + p.uz * k), v: new THREE.Vector3(v.x * (.45 + Math.random() * .5) + rnd() * 4 * wild, (2 + Math.random() * 4.5) * wild, v.z * (.45 + Math.random() * .5) + rnd() * 4 * wild),
+        q: new THREE.Quaternion().setFromEuler(new THREE.Euler(rnd(), Math.atan2(-p.uz, p.ux), rnd())), spin: new THREE.Vector3(rnd(), rnd(), rnd()).multiplyScalar(22 * wild), floor: p.y + .03, life: 6 + Math.random() * 3,
+        size: p.kind === 'iron' ? new THREE.Vector3(.03, h * (.5 + Math.random() * .5), .03) : p.kind === 'logs' ? new THREE.Vector3(.13, .45, .13) : new THREE.Vector3(.09 + Math.random() * .06, h * (.3 + Math.random() * .6), .025),
+        in: p.kind === 'iron' ? 'tin' : p.kind === 'picket' || (p.kind === 'gate' && Math.random() < .7) ? 'paint' : 'wood', paint: p.paint,
       });
     }
-    paint.needsUpdate = true;
   }
 
   private fly(dt: number): void {
     const { bits, flying, o } = this;
-    if (!bits.length && !flying.count) return;
+    const meshes = Object.values(flying);
+    if (!bits.length && meshes.every((m) => !m.count)) return;
     const turn = new THREE.Quaternion();
     for (let i = bits.length - 1; i >= 0; i--) {
       const b = bits[i];
@@ -208,14 +231,16 @@ export class Fences {
       const w = b.spin.length();
       if (w > .01) b.q.premultiply(turn.setFromAxisAngle(this.near.copy(b.spin).divideScalar(w), w * dt)).normalize();
     }
-    bits.forEach((b, i) => {
+    for (const m of meshes) m.count = 0;
+    for (const b of bits) {
+      const mesh = flying[b.in], i = mesh.count++;
       o.position.copy(b.p);
       o.quaternion.copy(b.q);
       o.scale.copy(b.size).multiplyScalar(Math.min(1, b.life));
       o.updateMatrix();
-      flying.setMatrixAt(i, o.matrix);
-    });
-    flying.count = bits.length;
-    flying.instanceMatrix.needsUpdate = true;
+      mesh.setMatrixAt(i, o.matrix);
+      (mesh.geometry.getAttribute('aPaint') as THREE.InstancedBufferAttribute).setXYZ(i, ...b.paint);
+    }
+    for (const m of meshes) { m.instanceMatrix.needsUpdate = true; m.geometry.getAttribute('aPaint').needsUpdate = true; }
   }
 }

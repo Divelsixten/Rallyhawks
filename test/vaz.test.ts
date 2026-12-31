@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { DataTexture, Quaternion, Vector3 } from 'three';
 import { createArcade } from '../src/sim/arcade';
 import { Boulders } from '../src/world/boulders';
-import { Fences } from '../src/world/fences';
+import { Fences, type FenceKind } from '../src/world/fences';
 import { createWorld, initPhysics, PHYSICS_DT } from '../src/sim/physics';
 import { Simulation } from '../src/sim/simulation';
 import { loadCarTuning } from '../src/sim/tuning';
@@ -185,13 +185,13 @@ describe('VAZ-2108', () => {
 });
 
 describe('a fence in the way', () => {
-  const through = (kmh: number) => {
+  const through = (kmh: number, kind: FenceKind = 'tall', seconds = 1.6) => {
     const world = createWorld(r), data = json('cars/vaz2108');
     world.createCollider(r.ColliderDesc.cuboid(3000, 1, 3000).setTranslation(0, -1, 0));
     const v = new Vehicle(r, world, loadCarTuning(json('cars_tuning'), data, 'vaz2108'), () => 'gravel', data.wheel_pos_cm), sim = new Simulation(world, v);
     v.arcade = createArcade(v);
-    const fences = new Fences(new DataTexture(new Uint8Array(4), 1, 1), r, world);
-    for (let z = -6; z < 6; z += 2) fences.add('tall', [12, z], [12, z + 2], () => 0, [.5, .5, .5], () => .5);
+    const fences = new Fences(new DataTexture(new Uint8Array(4), 1, 1));
+    for (let z = -6; z < 6; z += 2) fences.add(kind, [12, z], [12, z + 2], () => 0, [.5, .5, .5], () => .5);
     fences.meshes();
     world.step();
     v.teleport(new Vector3(0, .02, 0), 0);
@@ -199,17 +199,17 @@ describe('a fence in the way', () => {
     const run = (s: number) => { for (let t = 0; t < s; t += PHYSICS_DT) sim.advance(PHYSICS_DT, { ...noInput(), digitalSteer: true }, (dt, input) => { fences.update(v, dt); return input; }); };
     run(.4);
     v.launch(kmh / 3.6);
-    run(1.6);
+    run(seconds);
     return { x: v.position.x, up: v.position.y, kmh: v.speedKmh, broken: fences.broken };
   };
-  it('goes to pieces at speed and costs a little of it, but stops a crawling car', () => {
-    const fast = through(70), slow = through(14);
+  it('goes to pieces whenever the car touches it, whatever kind it is, and costs a little speed', () => {
+    const fast = through(70), slow = through(16, 'tall', 4);
     expect(fast.broken).toBeGreaterThan(0);
     expect(fast.x).toBeGreaterThan(20);
     expect(fast.kmh).toBeGreaterThan(45);
     expect(fast.up).toBeLessThan(1);
-    expect(slow.broken).toBe(0);
-    expect(slow.x).toBeLessThan(12);
+    expect(slow.broken).toBeGreaterThan(0);
+    for (const kind of ['picket', 'rail', 'iron', 'logs', 'snow', 'gate'] as const) expect(through(70, kind).broken, kind).toBeGreaterThan(0);
   });
 
   it('knocks stones away and drives on', () => {

@@ -1,4 +1,4 @@
-import { enginePush, softClip, stoneKnock } from '../src/audio/rallyModel';
+import { digLoop, enginePush, slideSound, smoothGrains, sprayLoop, softClip, stoneKnock } from '../src/audio/rallyModel';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { CALIBRATION_DB, attenuate, crossfade, dbToLin, finalGain, groupGain, musicDuckTarget, stepDuck, voiceGain, type MixJson } from '../src/audio/mix';
@@ -371,4 +371,35 @@ it('rounds off single loud grains and leaves the rolling as it is', () => {
   expect(Math.max(...c)).toBeLessThanOrEqual(.3);
   expect(c[1050]).toBeCloseTo(.05, 2);
   expect(c[1000]).toBeCloseTo(0, 6);
+});
+
+it('takes the clicks out of a gravel recording and keeps its hiss', () => {
+  let seed = 7;
+  const x = Float32Array.from({ length: 48000 }, () => ((seed = seed * 16807 % 2147483647) / 2147483647 - .5) * .1), clean = x.slice();
+  for (let i = 4000; i < 46000; i += 6000) for (let k = 0; k < 20; k++) x[i + k] += (k % 2 ? -.8 : .8);
+  smoothGrains(x, 48000);
+  expect(Math.max(...x.map(Math.abs))).toBeLessThan(.2);
+  const rms = (a: Float32Array) => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length);
+  expect(rms(x)).toBeGreaterThan(rms(clean) * .5);
+});
+
+describe('sliding on loose ground', () => {
+  const on = (o: object) => Array.from({ length: 4 }, () => ({ inContact: true, surface: 'gravel', soilEarth: 0, latSlipCms: 0, longSlipCms: 0, ...o }));
+  it('grows with the slide, digs in soft earth and is silent when the car rolls clean', () => {
+    expect(slideSound(on({}), 80)).toEqual({ dig: 0, spray: 0 });
+    const some = slideSound(on({ latSlipCms: 400 }), 80), much = slideSound(on({ latSlipCms: 900 }), 80), earth = slideSound(on({ latSlipCms: 900, soilEarth: 1 }), 80);
+    expect(much.spray).toBeGreaterThan(some.spray * 2);
+    expect(earth.dig).toBeCloseTo(much.dig);
+    expect(earth.spray).toBeLessThan(much.spray * .4);
+  });
+  it('loops without a seam and without single loud grains', () => {
+    let seed = 5;
+    const r = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    for (const make of [digLoop, sprayLoop]) {
+      const x = make(24000, r, 2), step = x.reduce((m, v, i) => i ? Math.max(m, Math.abs(v - x[i - 1])) : m, 0);
+      expect(Math.abs(x[0] - x[x.length - 1])).toBeLessThanOrEqual(step);
+      expect(Math.max(...x.map(Math.abs))).toBeLessThanOrEqual(.6);
+      expect(Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length)).toBeGreaterThan(.1);
+    }
+  });
 });
