@@ -71,25 +71,6 @@ export function stoneThud(sampleRate: number, r: () => number): Float32Array<Arr
   return out;
 }
 
-/** Dry boards giving way: a crack, then splinters and pieces that clatter to the ground (mono, peak 1). */
-export function woodBreak(sampleRate: number, r: () => number): Float32Array<ArrayBuffer> {
-  const n = Math.floor(sampleRate * .75), out = new Float32Array(n);
-  const knocks = Array.from({ length: 11 }, (_, i) => ({ at: i < 3 ? r() * .025 : .04 + r() ** 1.6 * .55, f: 170 + 640 * r(), a: i < 3 ? 1 : .15 + .4 * r(), d: 26 + 50 * r() }));
-  for (const k of knocks) {
-    const from = Math.floor(k.at * sampleRate);
-    let dull = 0;
-    for (let i = from; i < n; i++) {
-      const t = (i - from) / sampleRate;
-      if (t > .25) break;
-      dull += ((r() * 2 - 1) - dull) * .4;
-      out[i] += k.a * Math.min(1, t * 3000) * (dull * 1.6 * Math.exp(-t * 85) + (Math.sin(6.283 * k.f * t) * .6 + Math.sin(6.283 * k.f * 2.7 * t) * .3) * Math.exp(-t * k.d));
-    }
-  }
-  const peak = out.reduce((m, v) => Math.max(m, Math.abs(v)), 1e-6);
-  for (let i = 0; i < n; i++) out[i] = out[i] / peak * Math.min(1, (n - i) / 400);
-  return out;
-}
-
 /** What the right foot does to the engine's voice. `load` 0..1; `boom` is strongest where the tin body hums along (3000-4500 rpm). */
 export function enginePush(rpm: number, load: number): { volume: number; boom: number } {
   const hum = Math.exp(-(((rpm - 3700) / 1500) ** 2));
@@ -107,4 +88,76 @@ export function softClip(ceiling: number, points = 2049): Float32Array<ArrayBuff
   const out = new Float32Array(points);
   for (let i = 0; i < points; i++) out[i] = ceiling * Math.tanh((i / (points - 1) * 2 - 1) / ceiling);
   return out;
+}
+
+/** Takes the clicks out of a gravel recording, in place: above 900 Hz no grain may stand out of the hiss around it. */
+export function smoothGrains(x: Float32Array, sampleRate: number): void {
+  const n = x.length, low = Float32Array.from(x), a = 1 - Math.exp(-2 * Math.PI * 900 / sampleRate);
+  // there and back twice, so that the two bands stay in step
+  for (let pass = 0; pass < 2; pass++) {
+    let q = low[0];
+    for (let i = 0; i < n; i++) low[i] = q += (low[i] - q) * a;
+    for (let i = n - 1; i >= 0; i--) low[i] = q += (low[i] - q) * a;
+  }
+  const sum = new Float64Array(n + 1);
+  const loudness = (half: number) => (i: number) => { const p = Math.max(0, i - half), q = Math.min(n, i + half); return Math.sqrt((sum[q] - sum[p]) / (q - p)); };
+  const even = (band: Float32Array, short: number) => {
+    for (let i = 0; i < n; i++) sum[i + 1] = sum[i] + band[i] ** 2;
+    const now = loudness(Math.round(short * sampleRate)), around = loudness(Math.round(.2 * sampleRate));
+    const gain = Float32Array.from(band, (_, i) => Math.min(1, .8 * around(i) / (now(i) + 1e-9)));
+    for (let i = 0; i < n; i++) band[i] *= gain[i];
+  };
+  const high = Float32Array.from(x, (v, i) => v - low[i]);
+  even(high, .0015);
+  even(high, .0015);
+  even(low, .012);
+  for (let i = 0; i < n; i++) x[i] = low[i] + high[i];
+}
+
+/** What the tyres do to loose ground when the car slides: `dig` pushes it aside, `spray` is what flies off. All 0..1. */
+export function slideSound(wheels: readonly { inContact: boolean; surface: string; soilEarth: number; latSlipCms: number; longSlipCms: number }[], kmh: number): { dig: number; spray: number } {
+  let dig = 0, spray = 0;
+  for (const w of wheels) {
+    if (!w.inContact || (w.surface !== 'gravel' && w.surface !== 'dirt')) continue;
+    const slip = ramp(Math.hypot(w.latSlipCms, w.longSlipCms), 130, 950) * .25;
+    dig += slip;
+    spray += slip * (1 - .75 * clamp(w.soilEarth, 0, 1));
+  }
+  const moving = .35 + .65 * ramp(kmh, 5, 70);
+  return { dig: dig * moving, spray: spray * moving };
+}
+
+/** Seamless loop of earth being shoved along: deep noise that heaves and catches, never twice the same way. */
+export function digLoop(sampleRate: number, r: () => number, seconds = 5): Float32Array<ArrayBuffer> {
+  const n = Math.floor(sampleRate * seconds), out = new Float32Array(n), a = 1 - Math.exp(-2 * Math.PI * 210 / sampleRate), b = 1 - Math.exp(-2 * Math.PI * 45 / sampleRate);
+  const heave = Array.from({ length: Math.round(seconds * 13) }, () => .35 + .65 * r());
+  let one = 0, two = 0, deep = 0;
+  // the second time round the filters have settled, so that the end runs into the beginning
+  const noise = Float32Array.from({ length: n }, () => r() * 2 - 1);
+  for (let i = 0; i < 2 * n; i++) {
+    const k = i % n, t = k / n * heave.length, h = Math.floor(t), u = (1 - Math.cos((t - h) * Math.PI)) / 2;
+    one += (noise[k] - one) * a;
+    two += (one - two) * a;
+    deep += (two - deep) * b;
+    out[k] = (two - deep) * (heave[h] * (1 - u) + heave[(h + 1) % heave.length] * u);
+  }
+  return level(out, .16);
+}
+
+/** Seamless loop of pebbles in their hundreds, each a dull little knock: together they crunch, none of them clicks. */
+export function sprayLoop(sampleRate: number, r: () => number, seconds = 6): Float32Array<ArrayBuffer> {
+  const n = Math.floor(sampleRate * seconds), out = new Float32Array(n);
+  let at = 0;
+  while (at < n) {
+    at += -Math.log(1 - r()) / 420 * sampleRate;
+    const size = r() ** 1.8, w = 2 * Math.PI * (1700 - 1300 * size) * (.85 + .3 * r()) / sampleRate, fade = 1 / ((.004 + .012 * size) * sampleRate), rise = .0016 * sampleRate, loud = (.25 + .75 * size) * (.5 + .5 * r()), phase = r() * 6.283;
+    for (let j = 0, long = 6 / fade; j < long; j++) out[(Math.floor(at) + j) % n] += loud * (1 - Math.exp(-j / rise)) * Math.exp(-j * fade) * Math.sin(phase + w * j);
+  }
+  return level(out, .16);
+}
+
+/** To a loudness (rms), with single peaks rounded off. */
+function level(x: Float32Array<ArrayBuffer>, rms: number): Float32Array<ArrayBuffer> {
+  const k = rms / Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length);
+  return x.map((v) => .6 * Math.tanh(v * k / .6));
 }

@@ -59,7 +59,7 @@ export class Wayside {
 
   constructor(course: Course, lines: Pick<CourseData, 'wires' | 'fences'>, height: Height, roads: PathIndex[], detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
     this.group = powerLine(course, lines.wires, height, roads, detail, rapier, world);
-    this.fences = new Fences(detail, rapier, world);
+    this.fences = new Fences(detail);
     const r = mulberry32(8123), grey: Rgb = [1, 1, 1], main = new PathIndex([course.loop], true);
     for (const [from, to, side, kind] of lines.fences) {
       let last: [number, number] | null = null, gap = 0;

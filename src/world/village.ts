@@ -1,12 +1,12 @@
 // The village: lots along both sides of the road, each with its house, gate, fence, sheds and garden. Fences break when
-// the car drives into them; houses, sheds and gates stand.
+// the car drives into them; houses and sheds stand.
 import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PlantQuality } from '../look/quality';
 import type { Vehicle } from '../sim/vehicle';
 import type { Course, PathIndex } from './course';
 import type { Tree } from './forest';
-import { Fences, type FenceKind } from './fences';
+import { Fences, gate, type FenceKind } from './fences';
 import { house, porch, shed, type HouseSpec } from './houses';
 import { CLOTH, Mesher, PAINT, TIN, WOOD, type Rgb } from './mesher';
 import { loadProps, pedestal, PEDESTAL, PROPS, shop, type Prop, type Spot } from './square';
@@ -38,7 +38,7 @@ export class Village {
   constructor(course: Course, height: (x: number, z: number) => number, roads: PathIndex[], private readonly detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
     this.group.name = 'village';
     const r = mulberry32(911), { loop, length, village: [from, to], square } = course, wood = villageMaterial(detail), tops: THREE.Vector3[] = [];
-    const fences = this.fences = new Fences(detail, rapier, world);
+    const fences = this.fences = new Fences(detail);
     const some = <T>(list: readonly T[]) => list[Math.floor(r() * list.length)], turn = new THREE.Quaternion(), yAxis = new THREE.Vector3(0, 1, 0);
     // along the square the left side of the street is the lane behind the monument
     const at = (s: number, side = 1) => {
@@ -169,7 +169,11 @@ export class Village {
 
       // the gate
       const [ax, az] = beside(lane, side * line(lane));
-      if (yaw !== null) place(ax, az, facing(lane), 3.4, 2.3, .3, () => gate(m, 3.4, paint, r() < .5), true);
+      // drawn into nothing here, only to keep the seed's order of everything after it; the real one is a fence panel that breaks
+      if (yaw !== null && place(ax, az, facing(lane), 3.4, 0, .3, () => gate(new Mesher(r), 3.4, paint, r() < .5), true)) {
+        const a = beside(lane + side * 1.7, side * line(lane)), b = beside(lane - side * 1.7, side * line(lane));
+        fences.add('gate', a, b, height, paint, () => .5);
+      }
       for (let l = -2; l < 13; l += 1.5) this.worn.push({ x: ax + ox * l, z: az + oz * l, r: 2.6 + Math.max(0, l) * .1, k: .9 - Math.max(0, l) * .03 });
       this.worn.push({ x: ax + ox * 9, z: az + oz * 9, r: 9, k: .45 });
       // the fence in front, broken where gate and house stand
@@ -232,23 +236,6 @@ export class Village {
     this.settled.copy(eye);
     for (const l of this.lots) l.far.visible = !(l.near.visible = Math.hypot(l.x - eye.x, l.z - eye.z) < this.reach);
   }
-}
-
-function gate(m: Mesher, w: number, paint: Rgb, roofed: boolean): void {
-  const h = 2.05, r = m.r, dim = (k: number): Rgb => [paint[0] * k, paint[1] * k, paint[2] * k];
-  for (const side of [-1, 1]) {
-    m.box(side * (w / 2 - .1), h / 2 - .1, 0, .2, h + .5, .2, WOOD, RAW, 'y');
-    m.at(side * (w / 4 - .05), .08, .03, 0, () => {
-      const a = w / 2 - .14, n = 8;
-      for (let i = 0; i < n; i++) m.box((i + .5) / n * a - a / 2, h / 2 - .06, 0, a / n - .008, h - .14 + r() * .02, .03, PAINT, dim(.85 + r() * .25), 'y');
-      for (const y of [.3, h - .45]) m.box(0, y, -.03, a, .11, .04, WOOD, RAW);
-      // the sun of thin slats many gates carry
-      for (let i = -2; i <= 2; i++) m.at(0, h * .62, .02, 0, () => m.box(0, .24, .01, .035, .42, .015, PAINT, [.74, .72, .66], 'y'), 0, -i * .42);
-      m.box(0, h * .6, .03, a * .8, .05, .02, PAINT, [.74, .72, .66]);
-    });
-  }
-  m.box(0, h + .22, 0, w + .2, .16, .16, WOOD, RAW);
-  if (roofed) for (const side of [0, Math.PI]) m.at(0, h + .52, 0, side, () => { m.box(0, 0, .22, w + .5, .025, .46, TIN, RAW, 'z'); }, .5);
 }
 
 /** Potatoes and cabbages on earthed-up rows. */

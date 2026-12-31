@@ -20,3 +20,5 @@ In the village (`public/assets/village.glb`), all licensed under [CC BY 4.0](htt
 - **[Bust of Vladimir Lenin](https://sketchfab.com/3d-models/bust-of-vladimir-lenin-d0458baa2ad6484c9c70b6fc49193107)** by [EvilCPU](https://sketchfab.com/happyastronaut6151)
 
 The co-driver (`public/assets/passenger.glb`) is **[Tung Sahur Game 3D model (Roblox)](https://sketchfab.com/3d-models/tung-sahur-game-3d-model-roblox-4cb52341b3bb4a59bd951e4e6b0ae0e6)** by [Alex CGW](https://sketchfab.com/alex.cgwarrior), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: the stick, the animation and all textures but the colour removed, compressed (`tools/convert/passenger.mjs`); seated and moved by the game (`src/car/passenger.ts`).
+
+The crash of breaking fences (`public/audio/A_Fence_*`) is mixed from [CC0](https://creativecommons.org/publicdomain/zero/1.0/) recordings by [Kenney](https://kenney.nl) (Impact Sounds) and authors on [OpenGameArt](https://opengameart.org), taken from the npm package [game-sound-effects](https://www.npmjs.com/package/game-sound-effects).
