@@ -20,6 +20,11 @@ function interpAngle(cur: number, target: number, dt: number, speed: number): nu
   return cur + d * Math.min(Math.max(dt * speed, 0), 1);
 }
 
+/** How near the chase camera may come to the car's middle (m): behind it, above it, above the ground. */
+const KEEP = { back: 5, up: 2.1, ground: 1.5 };
+/** The larger of two, rounded off over `k` on both sides, so that a limit is never felt as a stop. */
+const soft = (x: number, floor: number, k: number) => x >= floor + k ? x : x <= floor - k ? floor : floor + (x - floor + k) ** 2 / (4 * k);
+
 export interface CarState {
   position: THREE.Vector3;
   /** Horizontal unit vector the nose points along. */
@@ -128,6 +133,9 @@ export class ChaseCamera {
     this.rig.triggerDirt(amount, kind);
   }
 
+  /** Height of the ground, to stay above it. */
+  groundAt: ((x: number, z: number) => number) | null = null;
+
   /** The settings' field of view (vertical degrees; 0 = the preset's own). */
   fovOverride = 0;
 
@@ -188,7 +196,9 @@ export class ChaseCamera {
       const lead = smoothXZ * .8, lx = car.velocity.x * lead, lz = car.velocity.z * lead;
       this.aim.x = smoothDamp(this.aim.x, ax + lx, this.aimXS, smoothXZ, dt, 180);
       this.aim.z = smoothDamp(this.aim.z, az + lz, this.aimZS, smoothXZ, dt, 180);
-      this.aim.y = smoothDamp(this.aim.y, ay, this.aimYS, smoothY, dt, 60);
+      // up a hill the aim would sink below the car; in the air it may trail, so that a jump shows
+      const climb = (car.wheelsInContact ?? 4) > 0 ? car.velocity.y * smoothY * .75 : 0;
+      this.aim.y = smoothDamp(this.aim.y, ay + climb, this.aimYS, smoothY, dt, 60);
     }
 
     const a = this.alpha;
@@ -203,6 +213,13 @@ export class ChaseCamera {
       this.aim.y - Math.sin(pitch) * arm + rigOut.rigOffsetY,
       this.aim.z - hz * cp * arm,
     );
+    if (isChase) {
+      const at = this.camera.position, back = (car.position.x - at.x) * hx + (car.position.z - at.z) * hz, more = soft(back, KEEP.back, .7) - back;
+      at.x -= hx * more;
+      at.z -= hz * more;
+      at.y = car.position.y + soft(at.y - car.position.y, KEEP.up, .4);
+      if (this.groundAt) { const g = this.groundAt(at.x, at.z); at.y = g + soft(at.y - g, KEEP.ground, .3); }
+    }
     this.camera.lookAt(this.aim);
     // Leave some clear sky above the ridge line without lowering the camera over crests.
     if (isChase) this.camera.rotateX(.057);

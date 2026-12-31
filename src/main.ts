@@ -91,8 +91,11 @@ async function main() {
   };
 
   const chase = new ChaseCamera(camCfg, innerWidth / innerHeight);
+  chase.groundAt = playground.heightAt;
   fxEvents.on('landing', (e) => chase.triggerLanding(e.strength));
   fxEvents.on('impact', (e) => chase.triggerImpact(Math.min(e.speed / 60, 1.5)));
+
+  fxEvents.on('breakable', (e) => { if (e.sound === 'stone') chase.triggerImpact(.2); });
 
   let lastAirPeak = 0;
   let airHoldTimer = 0;
@@ -188,7 +191,7 @@ async function main() {
     }
 
     sim.advance(dt, input, (stepDt, inp) => {
-      playground.village.collide(vehicle, stepDt);
+      playground.collide(vehicle, stepDt);
       carEvents.step(vehicle, stepDt);
       return inp;
     });

@@ -24,15 +24,15 @@ export const carAxis = uniform(new THREE.Vector2(1,0));
 
 /** Soil and dead stems under the grass. */
 export function meadowBase(dry: N) {
-  return mix(vec3(.071,.095,.04),vec3(.25,.158,.058),dry);
+  return mix(vec3(.05,.078,.028),vec3(.115,.118,.046),dry);
 }
 
-/** Leaves, from sage in the hollows to straw on the crests. */
+/** Leaves in early summer, when the poppies bloom: lush in the hollows, olive on the dry crests. */
 export function strawTone(dry: N) {
-  return mix(vec3(.142,.165,.056),vec3(.40,.252,.074),dry);
+  return mix(vec3(.098,.162,.044),vec3(.205,.226,.074),dry);
 }
 
-/** 0..1 each: patches of blue fescue, russet brome, fresh couch grass. `s` is the detail map at 43 m, `own` a plant's own offset. */
+/** 0..1 each: patches of blue fescue, brome in ear, fresh couch grass. `s` is the detail map at 43 m, `own` a plant's own offset. */
 export function grassPatches(s: V4, dry: N, own: N | number): V3 {
   const at = (v: N) => smoothstep(.5,.68,v.add(own));
   return vec3(at(s.r), at(s.g).mul(smoothstep(.25,.6,dry)), at(float(1).sub(s.r)).mul(float(1).sub(dry.mul(.45)))) as V3;
@@ -40,7 +40,7 @@ export function grassPatches(s: V4, dry: N, own: N | number): V3 {
 
 /** What those patches do to the colour of the leaves. */
 export function grassTint(patches: V3): V3 {
-  const blue = mix(vec3(1),vec3(.66,.98,1.75),patches.x.mul(.85)), rust = mix(vec3(1),vec3(1.05,.62,.6),patches.y.mul(.9)), fresh = mix(vec3(1),vec3(.52,.92,.72),patches.z.mul(.85));
+  const blue = mix(vec3(1),vec3(.76,.98,1.5),patches.x.mul(.85)), rust = mix(vec3(1),vec3(1.16,.9,.86),patches.y.mul(.9)), fresh = mix(vec3(1),vec3(.68,.98,.72),patches.z.mul(.85));
   return blue.mul(rust).mul(fresh) as V3;
 }
 
@@ -50,7 +50,7 @@ export function woodFloor(moss: N, grain: N): V3 {
 }
 
 /** Pale feather-grass plumes (Stipa), the bright strokes of the steppe. */
-export const PLUME = vec3(.49,.35,.155);
+export const PLUME = vec3(.36,.345,.2);
 
 /** Where feather grass stands, 0..1: broad drifts, a few stems everywhere, hardly any among the poppies or in the damp woods. */
 export function featherCover(drift: N, poppy: N, dry: N) {

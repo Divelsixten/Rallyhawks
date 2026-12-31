@@ -57,6 +57,20 @@ export function rasp(amount: number, points = 1024): Float32Array<ArrayBuffer> {
   return out;
 }
 
+/** A stone against the sill: a dull knock with a short rattle after it. */
+export function stoneThud(sampleRate: number, r: () => number): Float32Array<ArrayBuffer> {
+  const n = Math.floor(sampleRate * .42), out = new Float32Array(n), f = 74 + 26 * r(), ring = 310 + 160 * r();
+  let dull = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sampleRate, late = Math.max(0, t - .06);
+    dull += ((r() * 2 - 1) - dull) * .22;
+    out[i] = Math.min(1, t * 900) * (Math.sin(6.283 * f * t * (1 - t * .5)) * Math.exp(-t * 15) + dull * 1.7 * Math.exp(-t * 34) + Math.sin(6.283 * ring * t) * .16 * Math.exp(-t * 26) + (late ? dull * .35 * Math.exp(-late * 14) : 0));
+  }
+  const peak = out.reduce((m, v) => Math.max(m, Math.abs(v)), 1e-6);
+  for (let i = 0; i < n; i++) out[i] = out[i] / peak * Math.min(1, (n - i) / 400);
+  return out;
+}
+
 /** Dry boards giving way: a crack, then splinters and pieces that clatter to the ground (mono, peak 1). */
 export function woodBreak(sampleRate: number, r: () => number): Float32Array<ArrayBuffer> {
   const n = Math.floor(sampleRate * .75), out = new Float32Array(n);

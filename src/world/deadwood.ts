@@ -4,6 +4,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { attribute, float, fract, mix, normalWorld, positionLocal, positionWorld, sin, smoothstep, texture, vec2, vec3 } from 'three/tsl';
 import type { PlantQuality } from '../look/quality';
 import type { PathIndex } from './course';
+import { LOOSE, type Boulder, type Boulders } from './boulders';
 import { stone } from './roadFloor';
 import { forestAt } from './forest';
 import { mulberry32, noise } from './relief';
@@ -85,7 +86,7 @@ export class Deadwood {
   private readonly settled = new THREE.Vector3(Infinity, 0, 0);
   private reach = 120;
 
-  constructor(height: (x: number, z: number) => number, roads: PathIndex[], detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
+  constructor(height: (x: number, z: number) => number, roads: PathIndex[], detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World, boulders: Boulders) {
     this.group.name = 'deadwood';
     const r = mulberry32(3391), o = new THREE.Object3D(), logs: Item[][] = [[], []], stumps: Item[][] = [[], []], rocks: Item[][] = [[], [], []];
     const gap = (x: number, z: number) => Math.min(...roads.map((q) => { const n = q.nearest(x, z); return n.dist - n.half; }));
@@ -117,7 +118,19 @@ export class Deadwood {
         o.rotation.set((b - .5) * .5, yaw, (c - .5) * .5, 'XYZ');
         o.scale.setScalar(s);
         put(rocks[i % 3]);
-        if (free < 40) world.createCollider(rapier.ColliderDesc.ball(s * .72).setTranslation(x, h + s * .05, z));
+        if (s < LOOSE.to) {
+          const item = rocks[i % 3][rocks[i % 3].length - 1], it: Boulder = { x, y: h + s * .12, z, size: s, yaw, tilt: (c - .5) * .5 }, tip = (b - .5) * .5;
+          it.draw = () => {
+            o.position.set(it.x, it.y, it.z);
+            o.rotation.set(tip, it.yaw, it.tilt, 'XYZ');
+            o.scale.setScalar(s);
+            o.updateMatrix();
+            item.matrix.copy(o.matrix);
+            [item.x, item.z] = [it.x, it.z];
+            this.settled.x = Infinity;
+          };
+          boulders.add(it);
+        } else if (free < 40) world.createCollider(rapier.ColliderDesc.ball(s * .72).setTranslation(x, h + s * .05, z));
       }
     }
     const rough = material(detail, true), woody = material(detail, false), lump = () => {

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DataTexture, Vector3 } from 'three';
 import { createArcade } from '../src/sim/arcade';
+import { Boulders } from '../src/world/boulders';
 import { Fences } from '../src/world/fences';
 import { createWorld, initPhysics, PHYSICS_DT } from '../src/sim/physics';
 import { Simulation } from '../src/sim/simulation';
@@ -201,5 +202,26 @@ describe('a fence in the way', () => {
     expect(fast.up).toBeLessThan(1);
     expect(slow.broken).toBe(0);
     expect(slow.x).toBeLessThan(12);
+  });
+
+  it('knocks stones away and drives on', () => {
+    for (const kmh of [50, 90]) for (const size of [.25, .4, .54]) for (const side of [0, .6, -.75]) {
+      const { v, run } = car(kmh), stones = new Boulders(() => 0), p = v.position;
+      const it = { x: p.x + 9, y: size * .12, z: p.z + side, size, yaw: 0, tilt: 0 }, x0 = it.x, z0 = it.z;
+      stones.add(it);
+      const before = v.speedKmh;
+      let low = Infinity, high = 0, top = 0;
+      run(1.5, { throttle: 1 }, () => { stones.update(v, PHYSICS_DT); low = Math.min(low, v.speedKmh); high = Math.max(high, v.position.y); top = Math.max(top, it.y); });
+      show('stone', { kmh, size, side, before, low, yaw: v.yawDeg, high, top, flew: Math.hypot(it.x - x0, it.z - z0) });
+      expect(Math.hypot(it.x - x0, it.z - z0)).toBeGreaterThan(3);
+      expect(low).toBeGreaterThan(before * .75);
+      expect(Math.abs(v.yawDeg)).toBeLessThan(25);
+      expect(high).toBeLessThan(.4);
+      run(12, { brake: 0 }, () => stones.update(v, PHYSICS_DT));
+      const rest = it.x;
+      run(1, {}, () => stones.update(v, PHYSICS_DT));
+      expect(it.x).toBeCloseTo(rest, 3); // comes to rest on the ground
+      expect(it.y).toBeLessThan(size * .3);
+    }
   });
 });

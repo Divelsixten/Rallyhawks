@@ -157,7 +157,7 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown |
   let dry = mix(heaped, swept, smoothstep(.4, .82, pack.add(macro.r.sub(.5).mul(.35)))) as unknown as V3;
   dry = mix(dry, raked, saturate(fresh.mul(1.15).add(macro.g.sub(.55).mul(fresh)))) as unknown as V3;
   const turf = smoothstep(.42, .9, cover.add(macro.g.sub(.5).mul(.9)).add(fine.b.sub(.5).mul(.25)));
-  dry = mix(dry, mix(vec3(.17, .135, .07), vec3(.31, .235, .115), fine.b.mul(.6).add(patchy.mul(.5))), turf.mul(.82)) as unknown as V3;
+  dry = mix(dry, mix(vec3(.115, .118, .05), vec3(.21, .2, .088), fine.b.mul(.6).add(patchy.mul(.5))), turf.mul(.82)) as unknown as V3;
   dry = dry.mul(mix(float(1), float(.74), damp)) as unknown as V3;
   tone = mix(dry, tone, earth) as unknown as V3;
   // the river bed: rounded stones in olive, slate and rust with dark sand between them, a skin of algae, and light

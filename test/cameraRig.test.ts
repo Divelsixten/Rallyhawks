@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   CameraRig,
@@ -9,6 +11,7 @@ import {
   smoothDamp,
   type SpringState1D,
 } from '../src/camera/cameraRig';
+import { ChaseCamera } from '../src/camera/chaseCamera';
 
 describe('cameraRig', () => {
   it('smoothDamp converges smoothly without overshoot or NaN', () => {
@@ -178,5 +181,27 @@ describe('cameraRig', () => {
       });
     }
     expect(dry.lensDirt).toBeCloseTo(0, 4);
+  });
+});
+
+describe('chase camera', () => {
+  it('keeps its distance uphill, in bends and on the brakes', () => {
+    const data = JSON.parse(readFileSync('public/data/camera.json', 'utf8')), chase = new ChaseCamera(data, 16 / 9), dt = 1 / 60;
+    const position = new Vector3(), forward = new Vector3(1, 0, 0), velocity = new Vector3();
+    let speed = 30, yaw = 0, near = Infinity, low = Infinity;
+    for (let i = 0; i < 900; i++) {
+      const turning = i > 200 ? .5 * Math.sin(i / 70) : 0, brake = i % 300 > 220 ? 1 : 0;
+      speed = Math.max(8, speed + (brake ? -9 : 5) * dt);
+      yaw += turning * dt;
+      forward.set(Math.cos(yaw), 0, Math.sin(yaw));
+      velocity.copy(forward).multiplyScalar(speed).setY(speed * .2); // 20 % uphill
+      position.addScaledVector(velocity, dt);
+      chase.update(dt, { position, forward, velocity, brake, throttle: 1 - brake, wheelsInContact: 4, yawRateDeg: turning * 57.3 });
+      const c = chase.camera.position;
+      near = Math.min(near, Math.hypot(c.x - position.x, c.z - position.z));
+      low = Math.min(low, c.y - position.y);
+    }
+    expect(near).toBeGreaterThan(4.9);
+    expect(low).toBeGreaterThan(2);
   });
 });

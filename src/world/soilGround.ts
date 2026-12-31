@@ -2,12 +2,12 @@
 // plain ribbon in the same colours.
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type RAPIER from '@dimforge/rapier3d-compat';
 import { plantReach } from './meadow';
 import type { Soil } from './soil';
 import type { Tile } from './soilMaker';
 import { CELL, HALF, NL, ROWS, type Track } from './soilTrack';
 import { farMaterial, shownU, soilMaterial, type Shown } from './soilLook';
+import type { Boulders } from './boulders';
 import { RoadFloor } from './roadFloor';
 
 const LEVELS = [2, 5, 25]; // cells per quad along; across as fine as that allows
@@ -28,7 +28,7 @@ export class SoilGround {
   private readonly index: THREE.BufferAttribute[] = [];
   private readonly shown: Shown = shownU();
 
-  constructor(private readonly soil: Soil, private readonly base: Height, plain: THREE.Node<'vec3'>, detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
+  constructor(private readonly soil: Soil, private readonly base: Height, plain: THREE.Node<'vec3'>, detail: THREE.DataTexture, boulders: Boulders) {
     this.group.name = 'living-soil';
     this.material = soilMaterial(soil, detail, plain);
     const far = farMaterial(soil, detail, plain, this.shown), { track } = soil;
@@ -38,7 +38,7 @@ export class SoilGround {
       mesh.receiveShadow = true;
       this.group.add(mesh);
     }
-    this.floor = new RoadFloor(soil, base, rapier, world);
+    this.floor = new RoadFloor(soil, base, boulders);
     this.group.add(this.floor.group);
     soil.onTile.push((tile, replaced) => this.swap(tile, replaced));
   }
