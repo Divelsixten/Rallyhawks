@@ -20,7 +20,9 @@ export class Exhaust {
   private popScale: number;
   private extraPops: number;
   private antilag: boolean;
-  private pipes: THREE.Vector3[];
+  /** Mouth and direction of each pipe, in the car's own axes. */
+  private pipes: { at: THREE.Vector3; out: THREE.Vector3 }[];
+  private nextPipe = 0;
   private smokeCfg: FxJson['smoke'];
   private smokeCols;
   private smokeAcc = 0;
@@ -50,7 +52,8 @@ export class Exhaust {
     this.antilag = !!car.antilag;
     // car-local UE cm (X forward, Y right, Z up) -> three metres (x forward, y up, z right)
     const pipes = exhaustPosCm?.length ? exhaustPosCm : [[(-lengthM * 100) / 2, 40, 25]];
-    this.pipes = pipes.map((p) => new THREE.Vector3(p[0] * CM, p[2] * CM, p[1] * CM));
+    // a pipe in the flank blows to its side and a little back, any other straight back
+    this.pipes = pipes.map(([x, y, z, flank]) => ({ at: new THREE.Vector3(x * CM, z * CM, y * CM), out: flank ? new THREE.Vector3(-0.45, 0.05, Math.sign(y)).normalize() : new THREE.Vector3(-1, 0, 0) }));
     this.smokeCfg = cfg.smoke;
     this.smokeCols = hexList(cfg.smoke.colors);
     this.sparkCol = hexList(this.ex.spark_color as string)[0];
@@ -133,10 +136,11 @@ export class Exhaust {
     if (!this.visible) return;
     this.smokeAcc += (S.idle_rate + S.soot_rate * this.soot) * dt;
     if (this.smokeAcc < 1) return;
-    const back = this.back.set(-1, 0, 0).applyQuaternion(rot), at = this.at;
     while (this.smokeAcc >= 1) {
       this.smokeAcc -= 1;
-      for (const pipe of this.pipes) this.puff(at.copy(pipe).applyQuaternion(rot).add(pos), back, veh.velocity, this.soot, 0.8 + 2.4 * throttle);
+      // the pipes take turns, from side to side
+      const pipe = this.pipes[(this.nextPipe = (this.nextPipe + 1) % this.pipes.length)];
+      this.puff(this.at.copy(pipe.at).applyQuaternion(rot).add(pos), this.back.copy(pipe.out).applyQuaternion(rot), veh.velocity, this.soot, 0.8 + 2.4 * throttle);
     }
   }
 
@@ -156,8 +160,7 @@ export class Exhaust {
     if (antilag) this.antilagPops++;
     else this.pops++;
     this.popCooldown = 0.04;
-    const back = this.back.set(-1, 0, 0).applyQuaternion(rot);
-    const at = this.at.copy(this.pipes[0]).applyQuaternion(rot).add(pos).addScaledVector(back, 0.15);
+    const at = this.at.copy(this.pipes[0].at).applyQuaternion(rot).add(pos);
     this.own = true;
     events.emit('backfire', { pos: at.clone(), intensity, antilag });
     this.own = false;
@@ -171,7 +174,6 @@ export class Exhaust {
   external(veh: Vehicle, intensity: number, antilag: boolean, pos: THREE.Vector3, rot: THREE.Quaternion): void {
     if (this.own || !this.visible) return;
     this.limiterPops++;
-    this.back.set(-1, 0, 0).applyQuaternion(rot);
     this.emitPop(veh, intensity, antilag, pos, rot);
   }
   private own = false;
@@ -179,10 +181,13 @@ export class Exhaust {
 
   private emitPop(veh: Vehicle, intensity: number, antilag: boolean, pos: THREE.Vector3, rot: THREE.Quaternion): void {
     const rng = this.rng, V = veh.velocity, back = this.back;
-    for (const pipe of this.pipes) {
-      const at = this.at.copy(pipe).applyQuaternion(rot).add(pos).addScaledVector(back, 0.15);
+    const share = 1 / Math.sqrt(this.pipes.length), certain = rng.int(0, this.pipes.length - 1);
+    for (const [i, pipe] of this.pipes.entries()) {
+      if (i !== certain && rng.next() < 0.2) continue; // now and then one stays dark
+      back.copy(pipe.out).applyQuaternion(rot);
+      const at = this.at.copy(pipe.at).applyQuaternion(rot).add(pos).addScaledVector(back, 0.03);
       // one long tongue, a shorter lick beside it now and then, and the glow they throw
-      const life = this.r('flame_life_s', 0.09, 0.17) * (antilag ? 0.8 : 1), long = this.r('flame_length_cm', 55, 95) * intensity * CM;
+      const life = this.r('flame_life_s', 0.09, 0.17) * (antilag ? 0.8 : 1), long = this.r('flame_length_cm', 55, 95) * intensity * CM * (0.5 + 0.5 * share) * rng.range(0.8, 1.15);
       const flame = (length: number, wide: number, bright: number, bend: number) => {
         const u = rng.unit(this.u), along = { x: back.x + u.x * bend, y: back.y + u.y * bend + 0.06, z: back.z + u.z * bend };
         this.flames.emit({
@@ -192,9 +197,9 @@ export class Exhaust {
       };
       flame(long, long * 0.42, 1, 0.08);
       if (rng.next() < 0.6) flame(long * rng.range(0.4, 0.7), long * 0.26, 0.9, 0.3);
-      flame(long * 1.9, long * 1.9, 0.55, 0);
+      flame(long * 1.9, long * 1.9, 0.55 * share, 0);
       this.puff(at, back, V, 0.7, 2.5);
-      const sparks = Math.round(this.n('sparks', 6) * intensity);
+      const sparks = Math.round(this.n('sparks', 6) * intensity * share);
       for (let k = 0; k < sparks; k++) {
         const u = rng.unit(this.u);
         const d = u.set(back.x + u.x * 0.6, back.y + u.y * 0.6, back.z + u.z * 0.6).normalize().multiplyScalar(rng.range(3, 8));

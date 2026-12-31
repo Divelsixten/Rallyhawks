@@ -1,7 +1,7 @@
 // Boughs, sprays, leaves and tufts of grass: spruce twigs, bark and grass from photographs (tools/convert), the rest painted at load
 // time, and the tools to keep them crisp far away.
 import * as THREE from 'three/webgpu';
-import { publicUrl } from '../data';
+import { imagePixels } from '../data';
 import { mulberry32 } from './relief';
 
 /** RGBA pixels: r = tone (0 dark needle .. 1 young tip), g = wood, b = light of the crown (impostors only), a = coverage. */
@@ -118,15 +118,7 @@ export const grassAtlas = (): Picture[] => grass;
 
 /** Fetch the photographs. Call it before the first plant is built; without them the painted twigs stay. */
 export async function loadFoliage(): Promise<void> {
-  const pixels = async (file: string): Promise<Picture> => {
-    const answer = await fetch(publicUrl(`assets/${file}`));
-    if (!answer.ok) throw new Error(`${file}: ${answer.status}`);
-    const image = await createImageBitmap(await answer.blob(), { colorSpaceConversion: 'none' }), { width, height } = image;
-    const pen = new OffscreenCanvas(width, height).getContext('2d')!;
-    pen.drawImage(image, 0, 0);
-    return { data: new Uint8Array(pen.getImageData(0, 0, width, height).data.buffer), width, height };
-  };
-  const [a, b, c] = await Promise.all([pixels('twigs.webp'), pixels('bark.webp'), pixels('grass.webp')]);
+  const [a, b, c] = await Promise.all(['twigs', 'bark', 'grass'].map((k) => imagePixels(`assets/${k}.webp`)));
   twigs = a;
   barks = barkArray(b);
   const side = c.height / 3, tufts: Picture = { data: new Uint8Array(4 * c.width * side), width: c.width, height: side };

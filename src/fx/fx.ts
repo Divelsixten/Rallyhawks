@@ -12,7 +12,7 @@ import { Pool, chipGeometry, icosphere, quadGeometry, sparkGeometry } from './po
 import { SkidMarks } from './skids';
 import { CarFx } from './carFx';
 import { Exhaust } from './exhaust';
-import { dustMaterial, flameMaterial, fxU, glowMaterial, skidMaterial, solidMaterial } from './materials';
+import { BODY, dustMaterial, flameMaterial, fxU, glowMaterial, skidMaterial, solidMaterial } from './materials';
 
 export interface FxCar {
   id: string;
@@ -26,6 +26,8 @@ export interface FxLook {
   sun: THREE.DirectionalLight;
   sky: THREE.HemisphereLight;
   cond: { name: string; headlights: unknown };
+  /** Where the camera is. */
+  eye: THREE.Vector3;
 }
 
 export class Fx {
@@ -39,18 +41,19 @@ export class Fx {
   /** Game time (s): the skid marks' clock. */
   time = 0;
   private qualityName = '';
+  private readonly forward = new THREE.Vector3();
   private offs: (() => void)[] = [];
   private veh: Vehicle | null = null;
   private pose: { pos: THREE.Vector3; rot: THREE.Quaternion } | null = null;
 
-  constructor(scene: THREE.Scene, readonly cfg: FxJson, car: FxCar, private noise: THREE.Texture, opts: { enabled?: boolean; dampAt?: (x: number, z: number) => number } = {}) {
+  constructor(scene: THREE.Scene, readonly cfg: FxJson, car: FxCar, noise: THREE.Texture, opts: { enabled?: boolean; dampAt?: (x: number, z: number) => number } = {}) {
     this.group.name = 'fx';
     this.enabled = opts.enabled ?? true;
     const rng = new Rng(98765);
     const size = (k: keyof FxJson['pools'], d: number) => Math.min(Math.max(cfg.pools?.[k]?.size ?? d, 16), 8192);
     const solid = solidMaterial(false);
     const glow = glowMaterial();
-    const dust = dustMaterial(noise, true);
+    const dust = dustMaterial(noise);
     this.pools = {
       dust: new Pool('dust', size('dust', 3072), quadGeometry(), dust, rng),
       // the puff pool keeps the rain splashes (slice 8); built now so the budget is measured with it
@@ -99,11 +102,10 @@ export class Fx {
     this.qualityName = name;
     const q = (this.quality = FX_QUALITY[name] ?? FX_QUALITY.high);
     const cheap = name === 'low';
-    const old = new Set([this.pools.chip.mesh.material, this.pools.dust.mesh.material, this.skids.mesh.material]);
+    const old = new Set([this.pools.chip.mesh.material, this.skids.mesh.material]);
     const solid = solidMaterial(cheap);
     this.pools.chip.mesh.material = this.pools.puff.mesh.material = solid;
     this.pools.chip.mesh.castShadow = q.chipShadows && !!this.cfg.pools?.chip?.shadow;
-    this.pools.dust.mesh.material = dustMaterial(this.noise, q.softDepth);
     this.skids.mesh.material = skidMaterial(cheap);
     for (const m of old) m.dispose();
   }
@@ -122,7 +124,8 @@ export class Fx {
     this.exhaust.update(veh, dt, pos, rot);
     if (!this.enabled) return;
     this.car.update(veh, dt, this.time, veh.input.handbrake);
-    for (const p of Object.values(this.pools)) p.update(dt);
+    this.pools.dust.around = { at: pos, forward: this.forward.set(1, 0, 0).applyQuaternion(rot), long: BODY.long, wide: BODY.wide, high: BODY.high };
+    for (const p of Object.values(this.pools)) p.update(dt, p === this.pools.dust ? look.eye : undefined);
     this.skids.update();
   }
 

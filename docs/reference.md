@@ -910,18 +910,19 @@ a pool is full, its oldest particle starts again.
 ### Dust
 
 - On dry ground every wheel raises a thin veil, and the rear wheels leave a plume that hangs
-  behind the car for 4 to 8 s and drifts with the wind. Driving straight raises little, sliding
+  behind the car for 3 to 5 s and drifts with the wind. Driving straight raises little, sliding
   and wheelspin raise much, thrown to the side the tyre scrapes.
 - Moist ground raises none: the forest floor (`soilEarth`) and everything under trees
   (`woodsAt`). There, dark earth, needles and leaves fly.
 - After the ford the wheels are wet: no dust at first, all of it again after 5 s.
 - Each surface has its own colour, rate, size and life (`fx.json`, `dust.surfaces`).
-- The puffs say how much dust there is. The billows are one field of noise in the world that all
-  puffs share, so they grow together into one cloud: cream where the sun hits it, ochre in its
-  shade, a thin haze when it ages. It shines golden when you look towards the sun.
+- `public/assets/dust.webp` holds eight clouds, modelled as volumes by `tools/convert/puffs.py` with
+  their light from six sides. The game turns them, lights them from where the sun stands and lets
+  them thin from the rim. They are drawn from far to near.
+- The dust leaves the ground behind each tyre. It goes round the car (`Pool.around`), and none
+  shows inside the body (`BODY` in `src/fx/materials.ts`).
 - Dust closer than 9 m to the camera is thinner, so that it does not hide the car.
-- It fades where it meets the ground (0.6 m, from the depth buffer). This fade is off on the
-  low tier.
+- It fades where it meets the ground (0.6 m, from the depth buffer).
 
 ### Stones, earth and spray
 
@@ -954,6 +955,8 @@ a pool is full, its oldest particle starts again.
 
 ### Exhaust
 
+- The VAZ has four pipes, two in each flank before the rear wheels (`exhaust_pos_cm` in its car
+  file; a fourth value of 1 marks a pipe in the flank, which blows sideways).
 - A thin blue-grey haze while the engine idles, and a dark puff when the throttle opens at low
   revs or after a shift. Above 25 km/h the wind tears it apart.
 - The exhaust pops on a quick lift at high revs, on hard upshifts and on downshifts. The turbo
