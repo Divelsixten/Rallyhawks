@@ -5,6 +5,7 @@ import * as THREE from 'three/webgpu';
 import { load, loadCar, publicUrl, type CameraData } from './data';
 import { BodyLean } from './car/bodyLean';
 import { loadCarModel } from './car/carModel';
+import { Passenger } from './car/passenger';
 import { ChaseCamera, type CarState } from './camera/chaseCamera';
 import { Controls } from './input/controls';
 import { FrameHud } from './hud/frameHud';
@@ -16,6 +17,7 @@ import { Simulation } from './sim/simulation';
 import { createArcade } from './sim/arcade';
 import { Look } from './look/look';
 import type { ConditionsJson } from './look/conditions';
+import { postU } from './look/post';
 import { QUALITY } from './look/quality';
 import { AUTO_DEFAULTS, AutoQuality, initialRung } from './look/autoQuality';
 import { Fx } from './fx/fx';
@@ -80,6 +82,8 @@ async function main() {
   const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e))]);
   scene.add(model.root);
   const lean = new BodyLean();
+  const passenger = model.seat ? await Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)) : null;
+  if (passenger) model.board(passenger.root);
   const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, CAR_ID);
   const vehicle = new Vehicle(rapier, world, tuning, playground.surfaceAt, car.wheel_pos_cm);
   vehicle.soil = playground.soils;
@@ -97,8 +101,9 @@ async function main() {
 
   const chase = new ChaseCamera(camCfg, innerWidth / innerHeight);
   chase.groundAt = playground.heightAt;
-  fxEvents.on('landing', (e) => chase.triggerLanding(e.strength));
-  fxEvents.on('impact', (e) => chase.triggerImpact(Math.min(e.speed / 60, 1.5)));
+  chase.seat = model.seat;
+  fxEvents.on('landing', (e) => { chase.triggerLanding(e.strength); passenger?.jolt(e.strength); });
+  fxEvents.on('impact', (e) => { chase.triggerImpact(Math.min(e.speed / 60, 1.5)); passenger?.jolt(Math.min(e.speed / 60, 1)); });
 
   fxEvents.on('thump', (e) => { if (!e.from) chase.triggerImpact(.15 + .3 * e.strength); });
   fxEvents.on('breakable', (e) => { if (e.sound === 'stone' ) chase.triggerImpact(.2); });
@@ -148,6 +153,7 @@ async function main() {
     forward: new THREE.Vector3(1, 0, 0),
     velocity: vehicle.velocity,
     ground: feel,
+    accel: { ahead: 0, right: 0 },
   };
 
   // Warm shaders once before hiding the boot screen
@@ -163,7 +169,7 @@ async function main() {
   const controls = new Controls();
   const pgHud = new PlaygroundHud(document.body);
   const debugHud = new FrameHud(document.body, backend);
-  void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params).catch(() => {});
+  void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params, () => chase.inside).catch(() => {});
 
   addEventListener('keydown', (e) => {
     if (e.repeat) return;
@@ -194,7 +200,10 @@ async function main() {
     last = now;
 
     const { input, actions } = controls.poll();
-    if (actions.has('camera')) chase.cycle();
+    if (actions.has('camera')) {
+      chase.cycle();
+      model.setInside(chase.inside);
+    }
     if (actions.has('recover')) recover();
     if (actions.has('assist')) vehicle.setTractionAssist(!vehicle.tractionAssist);
     if (vehicle.transmission === 'manual') {
@@ -224,6 +233,12 @@ async function main() {
     const held = vehicle.wheelsInContact / 4, sideways = vehicle.forwardSpeed * vehicle.yawRateDeg * (Math.PI / 180) + vehicle.accelLat;
     lean.step(dt, vehicle.accelFwd * held, sideways * held, vehicle.gear);
     model.lean(lean.roll, lean.pitch);
+    camState.accel!.ahead = vehicle.accelFwd * held;
+    camState.accel!.right = sideways * held;
+    passenger?.update(dt, vehicle.accelFwd * held, sideways * held);
+    passenger?.tablet.update(dt, sim.renderPos.x, sim.renderPos.z);
+    model.root.updateMatrixWorld(true);
+    postU.toCar.value.copy(model.root.matrixWorld).invert();
 
     let maxSlip = 0;
     for (let i = 0; i < vehicle.wheels.length; i++) {

@@ -11,7 +11,7 @@ export interface AudioHandle {
   car: CarAudio;
 }
 
-export async function startPlaygroundAudio(vehicle: Vehicle, carId: string, camera: THREE.Camera, params: URLSearchParams): Promise<AudioHandle | null> {
+export async function startPlaygroundAudio(vehicle: Vehicle, carId: string, camera: THREE.Camera, params: URLSearchParams, inside: () => boolean = () => false): Promise<AudioHandle | null> {
   if (params.get('audio') === '0' || !('AudioContext' in window || 'webkitAudioContext' in window)) return null;
   const base = import.meta.env.BASE_URL;
   const get = <T>(f: string) => fetch(publicUrl(`audio/${f}`, base)).then((r) => {
@@ -43,6 +43,7 @@ export async function startPlaygroundAudio(vehicle: Vehicle, carId: string, came
     right.set(1, 0, 0).applyQuaternion(camera.quaternion);
     const l = Math.hypot(right.x, right.z) || 1;
     Object.assign(sys.listener, { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z, rx: right.x / l, rz: right.z / l });
+    sys.setInside(inside());
     if (sys.running) car.update(dt);
     requestAnimationFrame(frame);
   };

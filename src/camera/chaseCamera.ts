@@ -6,6 +6,7 @@ import * as THREE from 'three/webgpu';
 import type { CameraData } from '../data';
 import type { Surface } from '../sim/tuning';
 import { kmh } from '../ue';
+import { Cockpit } from './cockpit';
 import { CameraRig, computeDynamicFov, smoothDamp, type SpringState1D } from './cameraRig';
 
 /** UE FMath::FInterpTo. */
@@ -45,6 +46,8 @@ export interface CarState {
   yawRateDeg?: number;
   inWater?: boolean;
   bodySlipDeg?: number;
+  /** Acceleration (m/s²) ahead and to the right, as felt in the car. */
+  accel?: { ahead: number; right: number };
 }
 
 export interface LensTelemetry {
@@ -57,6 +60,8 @@ export interface LensTelemetry {
   carScreenX: number;
   carScreenY: number;
   isChase: boolean;
+  /** From the driver's seat: nothing sticks to the lens and nothing is out of focus. */
+  inside: boolean;
 }
 
 export class ChaseCamera {
@@ -72,8 +77,12 @@ export class ChaseCamera {
     carScreenX: 0.5,
     carScreenY: 0.35,
     isChase: true,
+    inside: false,
   };
   preset: number;
+  /** The driver's eyes in the car; without it there is no view from inside. */
+  seat: THREE.Object3D | null = null;
+  private readonly cockpit = new Cockpit();
 
   private heading = 0; // horizontal look angle: atan2(z, x)
   private alpha = 0; // smoothed speed effect, v / speed_ref
@@ -95,12 +104,18 @@ export class ChaseCamera {
     this.lens.isChase = this.presetName === 'chase';
   }
 
+  get inside(): boolean {
+    return this.presetName === 'cockpit';
+  }
+
   get presetName(): string {
     return this.cfg.presets[this.preset].name;
   }
 
   cycle(): void {
-    this.preset = (this.preset + 1) % this.cfg.presets.length;
+    do this.preset = (this.preset + 1) % this.cfg.presets.length;
+    while (this.inside && !this.seat);
+    this.cockpit.reset();
     this.lens.isChase = this.presetName === 'chase';
   }
 
@@ -114,6 +129,7 @@ export class ChaseCamera {
   snap(): void {
     this.snapped = false;
     this.rig.reset();
+    this.cockpit.reset();
     this.aimXS = { value: 0, vel: 0 };
     this.aimYS = { value: 0, vel: 0 };
     this.aimZS = { value: 0, vel: 0 };
@@ -145,8 +161,13 @@ export class ChaseCamera {
     const c = this.cfg;
     const p = c.presets[this.preset];
     const isChase = p.name === 'chase';
+    const near = this.inside ? .06 : .5;
+    if (this.camera.near !== near) {
+      this.camera.near = near;
+      this.camera.updateProjectionMatrix();
+    }
     // Dial back shake/roll/jolt on high overhead diorama presets so they stay calm and legible
-    const effectScale = isChase ? 1 : p.name === 'near' ? 0.55 : 0.28;
+    const effectScale = isChase || this.inside ? 1 : p.name === 'near' ? 0.55 : 0.28;
 
     const vel = this.tmp.set(car.velocity.x, 0, car.velocity.z);
     const speed = vel.length();
@@ -231,6 +252,15 @@ export class ChaseCamera {
     this.shakeQ.setFromEuler(this.euler);
     this.camera.quaternion.multiply(this.shakeQ);
 
+    // the outside view keeps running underneath, so that switching back finds it in place
+    if (this.inside && this.seat) {
+      const f = car.forward, v = car.velocity, along = f.x * v.x + f.z * v.z;
+      this.cockpit.place(dt, this.camera, this.seat, {
+        ahead: car.accel?.ahead ?? 0, right: car.accel?.right ?? 0, speedKmh, yawRateDeg: car.yawRateDeg ?? 0, rig: rigOut,
+        drift: along > 1 ? Math.atan2(f.x * v.z - f.z * v.x, along) * 180 / Math.PI : 0,
+      });
+    }
+
     // Dynamic FOV: widens smoothly with speed (e.g. 60° -> 75° on chase preset)
     const baseFov = this.fovOverride > 1 ? this.fovOverride : p.fov_v_deg;
     const maxFovAdd = p.speed_fov_add_deg ?? c.speed_fov_add_deg;
@@ -248,9 +278,11 @@ export class ChaseCamera {
     const sx = Math.min(Math.max(this.proj.x * 0.5 + 0.5, 0.05), 0.95);
     const sy = Math.min(Math.max(this.proj.y * 0.5 + 0.5, 0.05), 0.95);
 
-    this.lens.motionBlur = rigOut.motionBlur;
-    this.lens.chroma = rigOut.chroma;
-    this.lens.lensDirt = rigOut.lensDirt;
+    const outside = this.inside ? 0 : 1;
+    this.lens.motionBlur = rigOut.motionBlur * outside;
+    this.lens.chroma = rigOut.chroma * outside;
+    this.lens.lensDirt = rigOut.lensDirt * outside;
+    this.lens.inside = this.inside;
     this.lens.dirtR = rigOut.dirtR;
     this.lens.dirtG = rigOut.dirtG;
     this.lens.dirtB = rigOut.dirtB;
