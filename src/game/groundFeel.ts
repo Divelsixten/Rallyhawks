@@ -3,7 +3,7 @@
 // reaches the physics.
 import { events } from './events';
 
-export interface FeltWheel { inContact: boolean; compression: number; soilEarth: number; surface?: string }
+export interface FeltWheel { inContact: boolean; compression: number; soilEarth: number; surface?: string; latSlipCms?: number; longSlipCms?: number }
 
 /** The one place to tune how strongly the ground shows. Each three: gravel, forest floor, concrete slabs. */
 export const FEEL = {
@@ -11,6 +11,8 @@ export const FEEL = {
   sway: [.25, 1.5, .3], roll: [.05, .4, .1],
   /** Quick movement (up to 14 Hz): the camera's pitch (rad per metre). */
   tremble: [.42, .13, .5],
+  /** Sliding or spinning in forest floor, the car shudders through the earth it shoves along: camera pitch (rad) and rise (m). */
+  churn: .0035, shove: .012,
   /** A wheel thrown up faster than this (m/s) thumps, and the least time between two thumps (s). */
   thump: 2.6, rest: .42,
   /** The same for the joints between slabs. */
@@ -41,16 +43,22 @@ export class GroundFeel {
   private readonly last = [NaN, NaN, NaN, NaN];
   private side = -1;
   private quiet = 0;
+  /** How much earth the tyres shove along, 0..1, and the way they slid (m). */
+  private dig = 0;
+  private slid = 0;
 
   step(wheels: readonly FeltWheel[], kmh: number, dt: number): void {
     const [rest, slow, fast] = this.mean, [rolling, level] = this.tilt;
-    let heave = 0, across = 0, earth = 0, soft = 0, stone = 0, hit = 0;
+    let heave = 0, across = 0, earth = 0, soft = 0, stone = 0, hit = 0, slip = 0;
     wheels.forEach((w, i) => {
       const slab = w.surface === 'tarmac', on = w.inContact && (slab || w.soilEarth >= 0);
       if (on) {
         soft++;
         if (slab) stone++;
-        else earth += w.soilEarth;
+        else {
+          earth += w.soilEarth;
+          slip += w.soilEarth * Math.hypot(w.latSlipCms ?? 0, w.longSlipCms ?? 0) / 400;
+        }
         heave += w.compression / 4;
         across += w.compression * (i % 2 ? -.5 : .5);
         if (this.last[i] === this.last[i]) hit = Math.max(hit, (w.compression - this.last[i]) / dt);
@@ -71,6 +79,12 @@ export class GroundFeel {
     this.up = limit((slow.value - rest.value) * mix(FEEL.sway, this.earth, this.hard), .09) * speed;
     this.roll = limit((rolling.value - level.value) * mix(FEEL.roll, this.earth, this.hard), .022) * speed;
     this.pitch = limit(fast.value * mix(FEEL.tremble, this.earth, this.hard), .006) * speed;
+
+    this.dig += (Math.min(1, Math.max(0, slip / 5 - .12)) - this.dig) * Math.min(1, dt * 10);
+    this.slid += slip * dt;
+    const lumps = .6 * Math.sin(this.slid * 5.1) + .4 * Math.sin(this.slid * 8.3 + 1);
+    this.pitch += FEEL.churn * this.dig * lumps;
+    this.up += FEEL.shove * this.dig * Math.sin(this.slid * 3.7);
 
     this.quiet -= dt;
     // from one ground to the other the car drops in, or climbs out

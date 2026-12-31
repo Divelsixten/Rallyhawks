@@ -122,7 +122,9 @@ const AIR_DENSITY = 1.225;
  */
 export const TYRE = {
   /** How much of a rut's slope pulls the wheel into it, on gravel and in the forest; what a sliding tyre gains in forest floor and loses on gravel. */
-  rutGravel: .12, rutForest: .45, plough: .25, float: .12,
+  rutGravel: .12, rutForest: .8, plough: .1, float: .12,
+  /** How far ruts turn the front wheels, as a share of full lock. */
+  rutSteer: .07,
   gripScale: 0.82,
   /** Longitudinal peak over the lateral one (traction and braking at the peak; a locked wheel slides at 1). */
   longPeak: 1,
@@ -406,7 +408,7 @@ export class Vehicle {
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     for (const w of this.wheels) w.omega = 0;
     this.hadContact.fill(false);
-    this.smoothedSteer = this.appliedSteer = this.torqueSteer = 0;
+    this.smoothedSteer = this.appliedSteer = this.torqueSteer = this.rutSteer = 0;
     this.gear = 1;
     this.shiftTimer = 0;
     this.standstillBrakeTime = 0;
@@ -660,7 +662,8 @@ export class Vehicle {
     let steer = this.smoothedSteer * limit;
     if (this.arcade) steer = this.arcade.assistSteer(this, steer);
     this.updateTorqueSteer(dt);
-    this.appliedSteer = clamp(steer + this.damageSteerPull + this.torqueSteer * a.torque_steer, -1, 1);
+    this.updateRutSteer(dt);
+    this.appliedSteer = clamp(steer + this.damageSteerPull + this.torqueSteer * a.torque_steer + this.rutSteer * TYRE.rutSteer, -1, 1);
     this.wheelAngleDeg = this.appliedSteer * s.max_angle_deg;
   }
 
@@ -675,6 +678,16 @@ export class Vehicle {
       pull = clamp((l.load - r.load) / Math.max(1, l.load + r.load) * 2, -1, 1) * ramp(this.throttleInput, .5, 1) * calm * (1 - ramp(Math.abs(this.smoothedSteer), .1, .5));
     }
     this.torqueSteer += (pull - this.torqueSteer) * (1 - Math.exp(-dt * 14));
+  }
+
+  /** How ruts tug at the front wheels, -1..1 (+ = to the right). */
+  rutSteer = 0;
+
+  private updateRutSteer(dt: number): void {
+    const right = this.tmp.set(0, 0, 1).applyQuaternion(this.quaternion);
+    let pull = 0;
+    for (const w of this.wheels.slice(0, 2)) if (w.inContact) pull += (w.rutX * right.x + w.rutZ * right.z) * 2;
+    this.rutSteer += (clamp(pull, -1, 1) * ramp(this.speedKmh, 5, 25) - this.rutSteer) * (1 - Math.exp(-dt * 12));
   }
 
   damageSteerPull = 0;

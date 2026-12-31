@@ -29,6 +29,21 @@ describe('ground feel', () => {
     expect(ride(0, 9, .06).thumps).toBe(0);
   });
 
+  it('shudders while the tyres shove forest floor along, not on gravel', () => {
+    const shake = (earth: number, slip: number) => {
+      const feel = new GroundFeel();
+      let most = 0;
+      for (let i = 0; i < 2 / dt; i++) {
+        feel.step(Array.from({ length: 4 }, () => ({ inContact: true, compression: 0, soilEarth: earth, latSlipCms: slip })), 60, dt);
+        most = Math.max(most, Math.abs(feel.pitch));
+      }
+      return most;
+    };
+    expect(shake(1, 600)).toBeGreaterThan(.002);
+    expect(shake(1, 600)).toBeLessThan(.005);
+    expect(shake(0, 600) + shake(1, 40)).toBeLessThan(1e-4);
+  });
+
   it('knocks once where the ground changes, and rests off the soil', () => {
     const { feel } = ride(0, 1, .01);
     expect(ride(1, 1, .01, feel).thumps).toBe(1);

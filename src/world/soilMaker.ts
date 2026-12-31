@@ -15,10 +15,12 @@ export const EARTH = {
   spin: .3,
   /** Gravel gives way this much less. */
   gravel: .5,
+  /** How far a wheel at rest sinks into loose forest floor (m), half as firm ground lets it, and how fast it gets there (s). */
+  sink: .085, sinkTime: .6,
   /** Steepest slope loose earth holds (rise per metre). */
   repose: .95,
   /** Grip on packed and on loose ground, and the extra rolling resistance on loose ground: forest, then gravel. */
-  gripPacked: 1.05, gripLoose: .89, drag: 2.1,
+  gripPacked: .92, gripLoose: .71, drag: 5,
   gripPackedGravel: 1.03, gripLooseGravel: .84, dragGravel: .6,
 };
 /** Contact patch, and how far beside and behind it earth is thrown (m). */

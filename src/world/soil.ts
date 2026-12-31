@@ -254,6 +254,7 @@ export class Soil implements SoilContact, Layers {
       const t = k / steps;
       this.stamp(last.s + ds * t, last.l + dl * t, hs / n, hl / n, load * share, dig, soft, sat(Math.abs(lat) / 2) * Math.sign(lat), sat(long / 4), last.odo + moved * t);
     }
+    if (speed < 3) this.sit(at.s, at.l, hs / n, hl / n, loadShare * soft * soft, dt * (1 - speed / 3));
     if (moved > .02 || slip > 1) this.onWork?.(at.s, at.l, ds, dl, slip);
     this.last[i] = { ...at, odo: (last.odo + moved) % 1e4 };
   }
@@ -306,6 +307,36 @@ export class Soil implements SoilContact, Layers {
       }
       this.settle(i0, i1, j0, j1);
     }
+    this.mark(i0, i1 + 1, j0, j1 + 1);
+  }
+
+  /** A wheel at rest sinks in until the earth under it is packed hard; some of the earth rises beside the tyre. */
+  private sit(s: number, l: number, hs: number, hl: number, load: number, dt: number): void {
+    const { h, pack, cover, floor } = this, { step } = this.track, LONG = .18, reach = SPREAD + .02;
+    const i0 = Math.max(1, Math.floor((l + HALF - reach) / CELL)), i1 = Math.min(NL - 2, Math.ceil((l + HALF + reach) / CELL)), j0 = Math.floor((s - reach) / step), j1 = Math.ceil((s + reach) / step);
+    if (i0 >= i1 || (!this.track.closed && (j0 < 1 || j1 > this.track.ns - 2))) return;
+    const share = 1 - Math.exp(-dt / EARTH.sinkTime);
+    let volume = 0, most = 0;
+    const each = (f: (k: number, along: number, side: number) => void) => {
+      for (let j = j0; j <= j1; j++) for (let i = i0, row = this.rowAt(j); i <= i1; i++) {
+        const ds = (j + .5) * step - s, dl = (i + .5) * CELL - HALF - l;
+        f(i + row, Math.abs(ds * hs + dl * hl), Math.abs(dl * hs - ds * hl));
+      }
+    };
+    each((k, along, side) => {
+      if (side >= TYRE_HALF + .02 || along >= LONG) return;
+      const give = (1 - pack[k]) * share * (1 - (along / LONG) ** 2), d = Math.min(Math.max(0, h[k] - floor[k]), EARTH.sink * Math.min(1.5, load) * give);
+      h[k] -= d;
+      pack[k] += give;
+      cover[k] *= 1 - give;
+      volume += d;
+      most = Math.max(most, d);
+    });
+    if (most < 1e-6) return;
+    const rim = (along: number, side: number) => side > TYRE_HALF + .02 && side < SPREAD && along < LONG ? (SPREAD - side) * (1 - along / LONG) : 0;
+    let room = 0;
+    each((_, along, side) => { room += rim(along, side); });
+    each((k, along, side) => { h[k] += volume * .4 * rim(along, side) / room * sat(-floor[k] / .05); });
     this.mark(i0, i1 + 1, j0, j1 + 1);
   }
 
