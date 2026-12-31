@@ -4,6 +4,19 @@ import * as THREE from 'three/webgpu';
 export { blend, ease, mulberry32, noise, sat } from './numbers';
 import { hash, noise, sat } from './numbers';
 
+/**
+ * Hills, hollows and gullies that the survey is too coarse to show, added to its height `h` (m). They keep away from the
+ * places that need level ground (`calm`: x, z, radius), run out towards the lake and end before the edge of the world.
+ */
+export function hills(x: number, z: number, h: number, calm: [number, number, number][], half: number): number {
+  let free = sat((h - 1.3) / 3) * sat((half - 15 - Math.max(Math.abs(x), Math.abs(z))) / 90);
+  for (const [cx, cz, r] of calm) free = Math.min(free, sat((Math.hypot(x - cx, z - cz) - r) / 45));
+  if (!free) return 0;
+  const lump = (size: number, from: number) => noise(x / size + from, z / size + from * .7) - .5;
+  const rise = lump(88, 5.2) * 18.3 + lump(41, 11.4) * 8 + lump(19, 3.1) * 1.8;
+  return Math.max(rise * free, -.4 * Math.max(0, h - 2));
+}
+
 // Tileable packed texture: smooth drift, irregular broken edges, gravel, fine grit.
 // Mipmaps prevent the stones from scintillating at speed.
 export function buildDetailMap() {

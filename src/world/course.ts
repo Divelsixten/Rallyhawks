@@ -20,6 +20,8 @@ export interface CourseData {
   bridge: [number, number];
   /** Where the road runs deep between earth banks. */
   cutting: [number, number];
+  /** Where the ground stays level, without the hills of `relief.ts`: [x, z, radius]. */
+  calm: [number, number, number][];
   /** Forest floor instead of gravel, between two lap distances. */
   forest: [number, number];
   /** The village street between two lap distances. */
@@ -27,6 +29,8 @@ export interface CourseData {
   /** Power lines and rows of birches along the road: [from, to, side], side 1 = right. */
   wires: [number, number, number][];
   birches: [number, number, number][];
+  /** Old fences along the open road: [from, to, side, kind]; `snow` are the slatted screens against drifts. */
+  fences: [number, number, number, 'rail' | 'snow'][];
   /** Rough alternatives that leave the road at `from` and rejoin it at `to`. */
   forks: { name: string; from: number; to: number; via: [number, number][]; width: number; /** Level with the road instead of over its own bumps. */ flat?: boolean }[];
   /** A strip of old concrete slabs instead of gravel, between two lap distances; the road is straight and 12 m wide there. */
@@ -85,16 +89,16 @@ function stations(xz: THREE.Vector3[], y: number[], half: (i: number) => number,
   const at = (i: number) => xz[closed ? (i + n) % n : Math.min(n - 1, Math.max(0, i))];
   return xz.map((p, i) => {
     const t = at(i + 1).clone().sub(at(i - 1)).normalize();
-    const a = p.clone().sub(at(i - 4)), b = at(i + 4).clone().sub(p);
+    const a = p.clone().sub(at(i - 2)), b = at(i + 2).clone().sub(p);
     const turn = Math.atan2(a.x * b.z - a.z * b.x, a.x * b.x + a.z * b.z);
-    return { x: p.x, y: y[i], z: p.z, tx: t.x, tz: t.z, s: i * spacing, half: half(i), curvature: turn / (4 * spacing) };
+    return { x: p.x, y: y[i], z: p.z, tx: t.x, tz: t.z, s: i * spacing, half: half(i), curvature: turn / (2 * spacing) };
   });
 }
 
 export function buildCourse(data: CourseData, ground: Height): Course {
   const { xz, length } = polyline(data.points, true);
   const n = xz.length, spacing = length / n;
-  const y = smoothed(xz.map((p) => ground(p.x, p.z)), 28 / spacing, true).map((h, i) => {
+  const y = smoothed(xz.map((p) => ground(p.x, p.z)), 11 / spacing, true).map((h, i) => {
     for (const [at, height, lead, drop] of data.crests) {
       let d = i * spacing - at;
       d -= length * Math.round(d / length);

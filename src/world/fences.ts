@@ -5,18 +5,18 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { events } from '../game/events';
 import type { Vehicle } from '../sim/vehicle';
 import { Mesher, PAINT, TIN, WOOD, type Rgb } from './mesher';
-import { mulberry32 } from './relief';
+import { mulberry32, noise } from './relief';
 import { villageMaterial } from './villageLook';
 
-export type FenceKind = 'picket' | 'tall' | 'rail' | 'iron' | 'logs';
-const HEIGHT: Record<FenceKind, number> = { picket: 1.1, tall: 1.75, rail: 1.15, iron: .75, logs: 1.2 };
-const PITCH: Record<FenceKind, number> = { picket: 1.1, tall: .85, rail: 1.1, iron: 1.9, logs: .7 };
+export type FenceKind = 'picket' | 'tall' | 'rail' | 'iron' | 'logs' | 'snow';
+const HEIGHT: Record<FenceKind, number> = { picket: 1.1, tall: 1.75, rail: 1.15, iron: .75, logs: 1.2, snow: 1.7 };
+const PITCH: Record<FenceKind, number> = { picket: 1.1, tall: .85, rail: 1.1, iron: 1.9, logs: .7, snow: .95 };
 /** m/s towards the panel that breaks it; share of the speed that is left. */
 const BREAK = 5, KEPT = .955;
 const AGAIN = 160; // m
 const BITS = 72;
 
-interface Panel { kind: FenceKind; matrix: THREE.Matrix4; paint: Rgb; x: number; y: number; z: number; ux: number; uz: number; solid: RAPIER.Collider; index: number; down: boolean }
+interface Panel { kind: FenceKind; matrix: THREE.Matrix4; paint: Rgb; x: number; y: number; z: number; ux: number; uz: number; solid: RAPIER.Collider; index: number; down: boolean; /** Drawn together, hidden together. */ part: string }
 interface Bit { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; spin: THREE.Vector3; floor: number; life: number; size: THREE.Vector3 }
 
 function panel(kind: FenceKind, r: () => number): THREE.BufferGeometry {
@@ -50,15 +50,40 @@ function panel(kind: FenceKind, r: () => number): THREE.BufferGeometry {
     }
     m.at(0, 1.22, 0, 0, () => m.box(0, 0, 0, 2.2, .025, .85, TIN, [.5, .5, .5]), .1);
   } else {
-    post(1.15);
-    for (const y of [.35, .68, 1.02]) m.at(0, y + (r() - .5) * .06, .05, 0, () => m.log(-1.08, 1.08, 0, 0, .045 + r() * .015, WOOD, raw(), 6), 0, (r() - .5) * .05);
+    // long out in the weather: silver-grey and dark, crooked posts, and nobody has mended what broke
+    const old = (): Rgb => { const k = .2 + r() * .2; return [k, k * (.97 + r() * .05), k * (.94 + r() * .1)]; };
+    const stake = (x: number, h: number, thick: number) => m.at(x, -.3, 0, r() * .5, () => m.box(0, h / 2 + .15, 0, thick, h + .3, thick * .85, WOOD, old(), 'y', 'b'), (r() - .5) * .1, (r() - .5) * .16);
+    /** A bar from -long to long: whole, gone, hanging from one nail, or snapped and sagging. */
+    const bar = (y: number, z: number, long: number, wear: number, draw: (a: number, b: number) => void) => {
+      const fate = r(), tilt = (r() - .5) * .07;
+      if (fate < wear * .3) return;
+      if (fate < wear * .65) { const end = r() < .5 ? -1 : 1, drop = Math.asin(Math.min(.9, (y - .04) / (2 * long))); m.at(end * long, y, z, 0, () => draw(end < 0 ? 0 : -2 * long, end < 0 ? 2 * long : 0), 0, end * drop); return; }
+      if (fate < wear) {
+        const at = (r() - .5) * long, sag = .1 + r() * .22;
+        m.at(-long, y, z, 0, () => draw(0, at + long - .03), 0, -sag);
+        if (r() < .7) m.at(long, y, z, 0, () => draw(at - long + .05, 0), 0, sag * .8);
+        return;
+      }
+      m.at(0, y, z, 0, () => draw(-long, long), 0, tilt);
+    };
+    if (kind === 'snow') {
+      // a screen of slats against the snow drifts, propped up from behind
+      for (const x of [-.8, .8]) {
+        stake(x, 1.6 + r() * .3, .085);
+        if (r() < .8) m.at(x, .62, .42, 0, () => m.box(0, 0, 0, .06, 1.55, .05, WOOD, old(), 'y'), -.58);
+      }
+      for (let i = 0; i < 7; i++) bar(.28 + i * .235, -.06, .99, .3, (a, b) => m.box((a + b) / 2, 0, 0, b - a, .1 + r() * .04, .022, WOOD, old()));
+    } else {
+      stake(-1, 1 + r() * .32, .11 + r() * .03);
+      for (const y of [.35, .68, 1.02]) bar(y + (r() - .5) * .1, .06, 1.08, .34, (a, b) => m.log(a, b, 0, 0, .036 + r() * .02, WOOD, old(), 6));
+    }
   }
   return m.build()[0];
 }
 
 export class Fences {
   private readonly panels: Panel[] = [];
-  private readonly drawn = new Map<FenceKind, THREE.InstancedMesh[]>();
+  private readonly drawn = new Map<string, THREE.InstancedMesh[]>();
   private readonly material: THREE.Material;
   private readonly bits: Bit[] = [];
   private readonly flying: THREE.InstancedMesh;
@@ -77,23 +102,24 @@ export class Fences {
     this.flying.frustumCulled = false;
   }
 
-  add(kind: FenceKind, a: [number, number], b: [number, number], height: (x: number, z: number) => number, paint: Rgb, r: () => number): void {
+  add(kind: FenceKind, a: [number, number], b: [number, number], height: (x: number, z: number) => number, paint: Rgb, r: () => number, part = ''): void {
     const ya = height(...a), yb = height(...b), dx = b[0] - a[0], dz = b[1] - a[1], long = Math.hypot(dx, dz), x = (a[0] + b[0]) / 2, z = (a[1] + b[1]) / 2, y = (ya + yb) / 2, ux = dx / long, uz = dz / long;
     // the panel follows the slope by shearing, so that its pales stay upright; old ones lean
-    const lean = kind === 'logs' ? 0 : (r() - .5) * .14, k = long / 2;
+    const sway = kind === 'rail' || kind === 'snow', lean = kind === 'logs' ? 0 : (r() - .5) * .14 + (sway ? (noise(x / 6, z / 6) - .5) * .75 : 0), k = long / 2;
     const matrix = new THREE.Matrix4().set(ux * k, uz * lean, -uz, x, (yb - ya) / 2, 1, 0, y, uz * k, -ux * lean, ux, z, 0, 0, 0, 1);
     const h = HEIGHT[kind], q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(-uz, ux));
     const solid = this.world.createCollider(this.rapier.ColliderDesc.cuboid(long / 2, h / 2 + .15, kind === 'logs' ? .25 : .06).setTranslation(x, y + h / 2, z).setRotation(q));
-    this.panels.push({ kind, matrix, paint, x, y, z, ux, uz, solid, index: -1, down: false });
+    this.panels.push({ kind, matrix, paint, x, y, z, ux, uz, solid, index: -1, down: false, part });
   }
 
-  /** One draw per kind of fence. */
+  /** One draw per kind of fence and part. */
   meshes(): THREE.Object3D[] {
     const r = mulberry32(77), out: THREE.Object3D[] = [this.flying];
-    for (const kind of ['picket', 'tall', 'rail', 'iron', 'logs'] as const) {
-      const list = this.panels.filter((p) => p.kind === kind), shapes = 3;
-      this.drawn.set(kind, Array.from({ length: shapes }, (_, k) => {
-        const own = list.filter((_, i) => i % shapes === k), g = panel(kind, r), mesh = new THREE.InstancedMesh(g, this.material, Math.max(1, own.length));
+    for (const kind of ['picket', 'tall', 'rail', 'iron', 'logs', 'snow'] as const) {
+      const shapes = kind === 'rail' || kind === 'snow' ? 6 : 3, shape = Array.from({ length: shapes }, () => panel(kind, r)), all = this.panels.filter((p) => p.kind === kind);
+      for (const part of new Set(all.map((p) => p.part))) this.drawn.set(kind + part, shape.map((whole, k) => {
+        const own = all.filter((p) => p.part === part).filter((_, i) => i % shapes === k), g = new THREE.BufferGeometry().setIndex(whole.index), mesh = new THREE.InstancedMesh(g, this.material, Math.max(1, own.length));
+        for (const name in whole.attributes) g.setAttribute(name, whole.attributes[name]);
         g.setAttribute('aPaint', new THREE.InstancedBufferAttribute(new Float32Array(own.flatMap((p) => [...p.paint])), 3));
         own.forEach((p, i) => { p.index = i * shapes + k; mesh.setMatrixAt(i, p.matrix); });
         mesh.name = `fence-${kind}`;
@@ -110,11 +136,16 @@ export class Fences {
   private show(p: Panel, up: boolean): void {
     p.down = !up;
     p.solid.setEnabled(up);
-    const list = this.drawn.get(p.kind);
+    const list = this.drawn.get(p.kind + p.part);
     if (!list) return;
     const mesh = list[p.index % list.length], i = Math.floor(p.index / list.length);
     mesh.setMatrixAt(i, up ? p.matrix : new THREE.Matrix4().makeScale(0, 0, 0).setPosition(p.x, p.y, p.z));
     mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Draw only the parts near the camera. */
+  hide(camera: THREE.Vector3, reach: number): void {
+    for (const meshes of this.drawn.values()) for (const m of meshes) m.visible = m.boundingSphere!.distanceToPoint(camera) < reach;
   }
 
   get broken(): number { return this.panels.filter((p) => p.down).length; }

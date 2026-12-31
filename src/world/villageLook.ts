@@ -5,8 +5,8 @@ import { attribute, cameraPosition, cameraWorldMatrix, dot, exp, float, floor, f
 import { U } from '../look/uniforms';
 import type { N, V2, V3, V4 } from './vegetation';
 
-/** `painted`: instances bring their own paint (aPaint) for the faces of kind PAINT. */
-export function villageMaterial(detail: THREE.DataTexture, painted = false): THREE.MeshLambertNodeMaterial {
+/** `painted`: instances bring their own paint (aPaint) for the faces of kind PAINT. `old`: lichen grows on the wood. */
+export function villageMaterial(detail: THREE.DataTexture, painted = false, old = painted): THREE.MeshLambertNodeMaterial {
   const mat = new THREE.MeshLambertNodeMaterial(), w = positionWorld;
   const s = varying(attribute('aSurf', 'vec4')) as unknown as V4, c = varying(attribute('aTint', 'vec4')) as unknown as V4;
   const along = s.x as unknown as N, across = s.y as unknown as N, seed = s.z as unknown as N, up = c.w.mul(8) as unknown as N;
@@ -22,7 +22,9 @@ export function villageMaterial(detail: THREE.DataTexture, painted = false): THR
   const crack = smoothstep(.335, .27, coarse.g).add(smoothstep(.33, .25, fibre.r).mul(.6)).min(1);
   const silver = mix(vec3(.2, .185, .165), vec3(.5, .475, .43), fibre.g.mul(1.5).sub(.25)), brown = mix(vec3(.11, .072, .045), vec3(.33, .225, .14), fibre.g.mul(1.4).sub(.2));
   const wood = mix(brown, silver, saturate(patch.r.mul(1.5).sub(.2).add(normalWorld.y.mul(.35)))).mul(float(1).sub(crack.mul(.7)));
-  const raw = wood.mul(c.rgb).mul(2) as unknown as V3;
+  // fences and poles are the oldest wood of all: yellow and grey lichen sits on them, green on what faces the sky
+  const lichen = old ? smoothstep(.56, .66, fine.g.mul(.62).add(patch.g.mul(.45))).mul(normalWorld.y.mul(.35).add(.6)) : float(0);
+  const raw = mix(wood.mul(c.rgb).mul(2), mix(vec3(.17, .175, .1), vec3(.36, .35, .26), fine.r), lichen.mul(.75)) as unknown as V3;
 
   // one house was painted this spring, its neighbour ten years ago
   const years = smoothstep(.35, .65, texture(detail, w.xz.div(170)).r).mul(.09);

@@ -25,6 +25,8 @@ export interface Nearest {
   side: number;
   /** Distance along the path (m). */
   s: number;
+  /** Curvature there, positive turns right (1/m). */
+  bend: number;
 }
 
 /** Open trodden ground between a road and the lane that leaves it, around an island of grass. */
@@ -62,7 +64,7 @@ export class PathIndex {
   }
 
   nearest(x: number, z: number): Nearest {
-    const best: Nearest = { dist: Infinity, y: 0, half: 0, side: 1, s: 0 };
+    const best: Nearest = { dist: Infinity, y: 0, half: 0, side: 1, s: 0, bend: 0 };
     let d2 = Infinity;
     for (const [a, b] of this.cells.get(Math.floor(x / PathIndex.CELL) * 4096 + Math.floor(z / PathIndex.CELL)) ?? []) {
       const ux = b.x - a.x, uz = b.z - a.z;
@@ -72,6 +74,7 @@ export class PathIndex {
       d2 = d;
       best.y = a.y + (b.y - a.y) * t;
       best.s = a.s + Math.hypot(ux, uz) * t;
+      best.bend = a.curvature + (b.curvature - a.curvature) * t;
       best.half = a.half + (b.half - a.half) * t;
       best.side = ux * dz - uz * dx >= 0 ? 1 : -1;
     }
