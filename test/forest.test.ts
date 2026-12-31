@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { foliageAtlas } from '../src/world/foliage';
-import { SHOT, TREES, frame, portraits, treeGeometry } from '../src/world/trees';
+import { SHOT, TREES, VIEWS, frame, portraits, treeGeometry } from '../src/world/trees';
 
 const covered = (data: Uint8Array) => { let n = 0; for (let k = 3; k < data.length; k += 4) if (data[k] > 127) n++; return n / (data.length / 4); };
 
@@ -25,11 +25,11 @@ describe('Trees', () => {
     for (const l of levels.slice(1, 7)) expect(Math.abs(covered(l.data) - full)).toBeLessThan(.06);
   });
 
-  it('each have a picture for the distance', () => {
+  it('each have a picture for the distance, from every side', () => {
     const strip = portraits();
-    TREES.forEach((_, t) => {
+    for (let view = 0; view < VIEWS; view++) TREES.forEach((_, t) => {
       let n = 0;
-      for (let y = 0; y < SHOT.height; y++) for (let x = 0; x < SHOT.width; x++) if (strip.data[4 * (x + t * SHOT.width + y * strip.width) + 3] > 127) n++;
+      for (let y = view * SHOT.height; y < (view + 1) * SHOT.height; y++) for (let x = 0; x < SHOT.width; x++) if (strip.data[4 * (x + t * SHOT.width + y * strip.width) + 3] > 127) n++;
       expect(n / (SHOT.width * SHOT.height)).toBeGreaterThan(.02);
     });
   });

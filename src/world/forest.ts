@@ -4,7 +4,7 @@
 import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {
-  atan, attribute, cameraPosition, cameraViewMatrix, cos, cross, dot, float, hash, interleavedGradientNoise, length, mix, normalLocal, normalize, positionGeometry,
+  atan, attribute, cameraPosition, cameraViewMatrix, cos, cross, dFdx, dFdy, dot, float, floor, hash, interleavedGradientNoise, length, mix, mod, normalLocal, normalize, positionGeometry,
   pow, saturate, screenCoordinate, sin, smoothstep, step, texture, time, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { fogU } from '../look/fog';
@@ -14,7 +14,7 @@ import type { PathIndex, Station } from './course';
 import { barkPhoto, foliageAtlas, mipChain, pictureTexture } from './foliage';
 import { mulberry32, noise, sat } from './relief';
 import { HALF_WORLD } from './terrain';
-import { BIRCH, LARCH, SNAG, TREES, frame, portraits, treeGeometry, type Detail } from './trees';
+import { BIRCH, LARCH, SNAG, TREES, VIEWS, frame, portraits, treeGeometry, type Detail } from './trees';
 import { WIND, gustAt, type N, type V2, type V3, type V4 } from './vegetation';
 
 type Height = (x: number, z: number) => number;
@@ -241,10 +241,13 @@ function pictureMaterial(strip: THREE.DataTexture, from: [number, number]): THRE
   const gust = gustAt(at.xz as unknown as V2, own.mul(2) as unknown as N).toVar() as unknown as N;
   const local = right.mul(q.x.mul(wide)).add(vec3(0, h, 0)) as unknown as V3;
   mat.positionNode = at.xyz.add(local).add(right.mul(h.mul(how.w))).add(blown(local, gust, q.x.abs().mul(.5) as unknown as N, own));
-  // half of the trees show the mirror image
-  const u = mix(q.x, q.x.negate(), step(.5, own)).mul(.5).add(.5);
+  // the picture that shows the tree from here, as its model stood; between two of them the dots take turns
+  const turns = varying(at.w.add(atan(toward.x, toward.z)).div(Math.PI).mul(VIEWS)), view = floor(turns.add(.5).add(dither.sub(.5).mul(.3))), row = mod(view, VIEWS);
+  const mirrored = step(VIEWS - .5, mod(view, VIEWS * 2)), wideAt = varying(q.x) as unknown as N, highAt = varying(q.y) as unknown as N;
+  const u = wideAt.mul(float(1).sub(mirrored.mul(2))).mul(.5).add(.5), v = float(1).sub(highAt);
   // a sharper picture than the distance asks for: the soft ones swallow thin trunks and turn crowns into lumps
-  const picture = texture(strip, vec2(kind.y.add(u).div(TREES.length), float(1).sub(q.y))).bias(float(-1.5)) as unknown as V4, d = varying(range());
+  const SHARP = .4, step2 = (of: (n: N) => N) => vec2(of(wideAt).mul(.5 / TREES.length), of(highAt).div(VIEWS)).mul(SHARP);
+  const picture = texture(strip, vec2(kind.y.add(u).div(TREES.length), row.add(v).div(VIEWS))).grad(step2((n) => dFdx(n) as unknown as N), step2((n) => dFdy(n) as unknown as N)) as unknown as V4, d = varying(range());
   mat.maskNode = picture.a.greaterThan(.5).and(dither.lessThan(smoothstep(from[0], from[1], d)));
   mat.normalNode = facing(normalize(right.mul(q.x).add(toward.mul(float(1).sub(q.x.mul(q.x)).max(0).sqrt().mul(.8))).add(vec3(0, .65, 0))) as unknown as V3);
   // boughs in tiers, a birch's foliage in loose clumps
@@ -252,7 +255,7 @@ function pictureMaterial(strip: THREE.DataTexture, from: [number, number]): THRE
   const shade = mix(tiers, clumps, is(BIRCH)).mul(.5).add(.5);
   const light = mix(picture.b, smoothstep(.3, .95, picture.b).mul(.85).add(.08), is(BIRCH)) as unknown as N, sun = varying(glow(at.xyz as unknown as V3)) as unknown as N;
   const green = leaves(picture.r as unknown as N, light, shade as unknown as N).mul(sun.mul(light).mul(SUNLIT).add(1)).mul(varying(gust).mul(.2).add(.92));
-  const wood = mix(mix(mix(vec3(.075, .063, .052), vec3(.11, .068, .048), is(LARCH)), vec3(.4, .385, .34), is(BIRCH)), vec3(.15, .14, .125), is(SNAG));
+  const wood = varying(texture(barkPhoto(), vec2(.5)).depth(kind.x.round().toInt()).level(float(9)).rgb) as unknown as V3; // the same bark, from so far that only its colour is left
   mat.colorNode = mix(green, wood, picture.g).mul(how.z).mul(.86);
   return mat;
 }
@@ -264,7 +267,7 @@ export class Forest {
   private shade: Copies[] = [];
   private far!: Copies;
   private readonly atlas = pictureTexture(foliageAtlas());
-  private readonly strip = pictureTexture(mipChain(portraits(), TREES.length, 1));
+  private readonly strip = pictureTexture(mipChain(portraits(), TREES.length, VIEWS));
   private readonly shapes = TREES.map((o) => ([0, 1, 2] as const).map((d) => treeGeometry(o, d)));
   private reach = { near: 0, mid: 0, shade: 0 };
   private readonly settled = new THREE.Vector3(Infinity, 0, 0);
@@ -281,7 +284,7 @@ export class Forest {
 
   setQuality(q: PlantQuality): void {
     for (const c of [...this.near, ...this.mid, ...this.shade, this.far]) if (c) { this.group.remove(c.mesh); c.dispose(); }
-    const near: [number, number] = [30 * q.reach, 40 * q.reach], mid: [number, number] = [92 * q.reach, 112 * q.reach];
+    const near: [number, number] = [36 * q.reach, 52 * q.reach], mid: [number, number] = [104 * q.reach, 136 * q.reach];
     this.reach = { near: near[1], mid: mid[1], shade: 135 * q.reach };
     const count = TREES.map((_, v) => this.trees.filter((t) => t.variant === v).length);
     const layer = (name: string, d: Detail, material: THREE.Material) => TREES.map((_, v) => {
@@ -296,6 +299,7 @@ export class Forest {
     this.shade = layer('trees-shade', 2, modelMaterial(this.atlas, 2, null, [this.reach.shade * .75, this.reach.shade]));
     const card = new THREE.PlaneGeometry(2, 1).translate(0, .5, 0);
     this.far = new Copies('trees-far', card, pictureMaterial(this.strip, mid), this.trees.length);
+    this.far.mesh.receiveShadow = true; // like the models they follow
     this.group.add(this.far.mesh);
     this.settled.x = Infinity;
   }
