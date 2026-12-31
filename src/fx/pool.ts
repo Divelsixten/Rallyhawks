@@ -39,7 +39,13 @@ const PX = 0, PY = 1, PZ = 2, VX = 3, VY = 4, VZ = 5, QX = 6, QY = 7, QZ = 8, QW
   SPIN = 13, AGE = 14, LIFE = 15, S0 = 16, S1 = 17, STRETCH = 18, R = 19, G = 20, B = 21, OP = 22, EM = 23, EMD = 24,
   DRAG = 25, GRAV = 26, FLOOR = 27, FIN = 28, FOUT = 29, SEED = 30, FIXED = 31, STRIDE = 32;
 
+/** The car, for particles that must go round it: its place on the ground, direction and half length, half width and height (m). */
+export interface Obstacle { at: THREE.Vector3; forward: THREE.Vector3; long: number; wide: number; high: number }
+
 const X_AXIS = new THREE.Vector3(1, 0, 0);
+
+/** Diameter now: it grows fast at first. */
+const sizeAt = (st: Float32Array, o: number) => { const left = 1 - st[o + AGE] / st[o + LIFE]; return st[o + S0] + (st[o + S1] - st[o + S0]) * (1 - left * left); };
 
 export class Pool {
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.Material>;
@@ -49,6 +55,10 @@ export class Pool {
   spawned = 0;
   /** Air the particles drift with (m/s): drag pulls them to this speed instead of to rest. */
   readonly wind = new THREE.Vector3();
+  /** Young particles stream round it instead of through it. */
+  around: Obstacle | null = null;
+  private order: number[] = [];
+  private depth: Float32Array;
   private st: Float32Array;
   private live: Uint8Array;
   private landed: Uint8Array;
@@ -64,6 +74,7 @@ export class Pool {
     this.capacity = capacity;
     this.st = new Float32Array(capacity * STRIDE);
     this.live = new Uint8Array(capacity);
+    this.depth = new Float32Array(capacity);
     this.landed = new Uint8Array(capacity);
     const g = new THREE.InstancedBufferGeometry();
     g.index = geometry.index;
@@ -137,12 +148,21 @@ export class Pool {
     this.mesh.visible = false;
   }
 
-  /** Move every live particle by dt (the original's TickPool), then write and upload the compacted front. */
-  update(dt: number): void {
+  /** Push particle `o` of diameter `size` out of the car, to the side it is on. */
+  private part(o: number, size: number, dt: number): void {
+    const { at, forward: f, long, wide, high } = this.around!, st = this.st;
+    const x = st[o + PX] - at.x, z = st[o + PZ] - at.z, along = x * f.x + z * f.z, across = z * f.x - x * f.z, room = wide + size * 0.42;
+    if (Math.abs(along) > long + size * 0.3 || Math.abs(across) > room || st[o + PY] - at.y > high) return;
+    const side = across < 0 ? -1 : 1, move = side * (room - Math.abs(across)) * Math.min(1, dt * 40);
+    st[o + PX] -= f.z * move; st[o + PZ] += f.x * move;
+  }
+
+  /** Move every live particle by dt (the original's TickPool), then write and upload the compacted front, the farthest from `eye` first. */
+  update(dt: number, eye?: THREE.Vector3): void {
     const st = this.st, live = this.live, landed = this.landed;
     const A = this.a.array as Float32Array, Q = this.q.array as Float32Array, C = this.c.array as Float32Array, E = this.e.array as Float32Array;
-    const W = this.wind;
-    let k = 0;
+    const W = this.wind, order = this.order, depth = this.depth;
+    order.length = 0;
     for (let i = 0; i < this.capacity; i++) {
       if (!live[i]) continue;
       const o = i * STRIDE;
@@ -177,8 +197,15 @@ export class Pool {
         }
       }
       st[o + EM] = Math.max(0, st[o + EM] - st[o + EMD] * dt);
-      const a = age / st[o + LIFE];
-      const size = st[o + S0] + (st[o + S1] - st[o + S0]) * (1 - (1 - a) * (1 - a));
+      if (this.around && age < 1.2) this.part(o, sizeAt(st, o), dt);
+      if (eye) depth[i] = (st[o + PX] - eye.x) ** 2 + (st[o + PY] - eye.y) ** 2 + (st[o + PZ] - eye.z) ** 2;
+      order.push(i);
+    }
+    if (eye) order.sort((p, q) => depth[q] - depth[p]);
+    let k = 0;
+    for (const i of order) {
+      const o = i * STRIDE, a = st[o + AGE] / st[o + LIFE];
+      const size = sizeAt(st, o);
       const fadeIn = Math.min(a / st[o + FIN], 1);
       const fadeOut = 1 - Math.min(Math.max((a - st[o + FOUT]) / (1 - st[o + FOUT]), 0), 1);
       let stretch = st[o + FIXED] ? st[o + STRETCH] : 1;

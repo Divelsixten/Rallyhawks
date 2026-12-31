@@ -91,19 +91,24 @@ export class CarFx {
         // under the trees the ground is moist: earth flies there, dust doesn't
         const dry = surface === 'water' ? 1 : (1 - this.wet[i]) * (1 - ramp(damp, 0.1, 0.65));
         const speed01 = ramp(kmh, S.min_kmh ?? D.min_kmh, D.full_kmh), level = S.slip_only ? speed01 * slip01 : Math.min(1, 0.45 * speed01 + slip01);
+        // one unbroken trail at any speed: how much dust there is shows in how thick it is, not in how many clouds
+        const flowing = S.slip_only ? level : Math.max(level, speed01);
         const cols = this.cols(`dust:${surface}`, S.color);
         // thrown the way the tyre scrapes
         const side = -Math.sign(w.latSlipCms) * ramp(Math.abs(w.latSlipCms), 80, 600), spin = ramp(w.longSlipCms, 100, 800);
-        const tx = (R.x * side - F.x * spin) * D.throw_cms * CM, tz = (R.z * side - F.z * spin) * D.throw_cms * CM;
-        this.veilAcc[i] += S.veil * dry * level * dt;
+        // it leaves the ground behind the tyre, at its outer edge
+        const out = i % 2 ? 1 : -1, rear = i >= 2, back = rear ? 0.34 : 0.2, wide = rear ? 0.04 : 0.17, flow = rear ? 0.5 : 2.2;
+        const at = this.v2.set(cp.x - F.x * back + R.x * out * wide, cp.y, cp.z - F.z * back + R.z * out * wide);
+        const tx = (R.x * side - F.x * spin) * D.throw_cms * CM + R.x * out * flow, tz = (R.z * side - F.z * spin) * D.throw_cms * CM + R.z * out * flow;
+        this.veilAcc[i] += S.veil * dry * flowing * dt;
         while (this.veilAcc[i] >= 1) {
           this.veilAcc[i] -= 1;
-          this.puff(cp, S.opacity * D.veil.opacity / 0.62 * lerp(0.6, 1, slip01), cols, D.veil, D.veil.inherit, V, tx, tz, 25, 0.15);
+          this.puff(at, S.opacity * D.veil.opacity * lerp(0.3, 1, level), cols, D.veil, D.veil.inherit, V, tx, tz, 5, 0.1, rear ? 1 : 0.7);
         }
-        if (i >= 2) this.dustAcc[i] += S.rate * dry * level * dt;
+        if (rear) this.dustAcc[i] += S.rate * dry * flowing * dt;
         while (this.dustAcc[i] >= 1) {
           this.dustAcc[i] -= 1;
-          this.puff(cp, S.opacity * lerp(0.5, 1, level) * lerp(0.6, 1, dry), cols, S, D.inherit, V, tx, tz, 45, 0.09, lerp(0.65, 1, level));
+          this.puff(at, S.opacity * lerp(0.18, 1, level) * lerp(0.6, 1, dry) * rng.range(0.6, 1.15), cols, S, D.inherit, V, tx, tz, 12, 0.03, lerp(0.6, 1, level) * rng.range(0.75, 1.2));
         }
       }
 

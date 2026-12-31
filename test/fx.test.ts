@@ -129,8 +129,11 @@ describe('car effects', () => {
     const v = fakeVehicle(), P = pools(), fx = new CarFx(cfg, P, new SkidMarks(64, mat, 0.025), new Rng(8), 0.19);
     fx.dampAt = () => damp;
     set(v);
+    let thick = 0;
+    const emit = P.dust.emit.bind(P.dust);
+    P.dust.emit = (s) => { thick += s.opacity ?? 1; emit(s); };
     for (let i = 0; i < 60; i++) fx.update(v, 1 / 60, i / 60, false);
-    return { dust: P.dust.spawned, chips: P.chip.spawned };
+    return { thick, dust: P.dust.spawned, chips: P.chip.spawned };
   };
   const slide = (v: Vehicle) => {
     v.velocity.set(100 / 3.6, 0, 0);
@@ -141,8 +144,29 @@ describe('car effects', () => {
     const straight = run((v) => v.velocity.set(100 / 3.6, 0, 0)), drift = run(slide);
     expect(straight.dust).toBeGreaterThan(30);
     expect(straight.chips).toBe(0);
-    expect(drift.dust).toBeGreaterThan(straight.dust * 2);
+    expect(drift.thick).toBeGreaterThan(straight.thick * 2);
     expect(drift.chips).toBeGreaterThan(150);
+  });
+  it('lets the dust go round the car, never through it', () => {
+    for (const sideways of [0, 14]) {
+      const v = fakeVehicle(), P = pools(), fx = new CarFx(cfg, P, new SkidMarks(64, mat, 0.025), new Rng(8), 0.19);
+      v.velocity.set(20, 0, sideways);
+      for (const w of v.wheels) w.latSlipCms = sideways * 100;
+      P.dust.around = { at: v.position, forward: v.forward, long: 2, wide: 0.9, high: 1.4 };
+      let inside = 0, seen = 0;
+      for (let i = 0; i < 120; i++) {
+        v.position.addScaledVector(v.velocity, 1 / 60);
+        for (const w of v.wheels) w.contactPoint.addScaledVector(v.velocity, 1 / 60);
+        fx.update(v, 1 / 60, i / 60, false);
+        P.dust.update(1 / 60);
+        const a = P.dust.mesh.geometry.getAttribute('fx_a').array;
+        for (let k = 0; k < P.dust.alive; k++, seen++) {
+          if (Math.abs(a[4 * k] - v.position.x) < 1.5 && Math.abs(a[4 * k + 2] - v.position.z) < 0.6) inside++;
+        }
+      }
+      expect(seen).toBeGreaterThan(1000);
+      expect(inside / seen).toBeLessThan(0.002);
+    }
   });
   it('raises no dust in the woods or with wet wheels, but earth still flies', () => {
     const woods = run(slide, 1);
@@ -242,6 +266,16 @@ describe('car events', () => {
 });
 
 describe('exhaust', () => {
+  it('blows from all four pipes of the VAZ, two on each side', () => {
+    const car = JSON.parse(readFileSync(new URL('../public/data/cars/vaz2108.json', import.meta.url), 'utf8'));
+    const at: number[][] = [], seen = (p: Pool) => { p.emit = (s) => { at.push([s.x, s.z, s.vz]); }; return p; };
+    const pool = (k: number) => new Pool('p', 64, chipGeometry(), mat, new Rng(k));
+    const ex = new Exhaust(cfg, 'vaz2108', car.exhaust_pos_cm, 4, pool(1), pool(2), seen(pool(3)), new Rng(4));
+    const v = fakeVehicle();
+    for (let i = 0; i < 60; i++) ex.update(v, 1 / 60, v.position, new THREE.Quaternion());
+    expect(new Set(at.map(([x, z]) => `${x.toFixed(2)} ${z.toFixed(2)}`)).size).toBe(4);
+    for (const [, z, vz] of at) expect(Math.sign(vz)).toBe(Math.sign(z)); // outwards
+  });
   it('pops on a quick lift-off at revs and emits backfire events', () => {
     const v = fakeVehicle();
     const flames = new Pool('flame', 256, chipGeometry(), mat, new Rng(10));

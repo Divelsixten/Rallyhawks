@@ -67,6 +67,16 @@ const HASHES: Record<string, string> = typeof __PUBLIC_HASHES__ === 'object' && 
  * redeploy that changes the file changes the URL, so the browser's cached copy (GitHub Pages: 10 minutes) can't be
  * served in its place, and an unchanged file keeps its cache.
  */
+/** The pixels of a picture that holds data, not colours to look at. */
+export async function imagePixels(path: string): Promise<{ data: Uint8Array; width: number; height: number }> {
+  const answer = await fetch(publicUrl(path));
+  if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
+  const image = await createImageBitmap(await answer.blob(), { colorSpaceConversion: 'none' }), { width, height } = image;
+  const pen = new OffscreenCanvas(width, height).getContext('2d')!;
+  pen.drawImage(image, 0, 0);
+  return { data: new Uint8Array(pen.getImageData(0, 0, width, height).data.buffer), width, height };
+}
+
 export function publicUrl(path: string, base: string = import.meta.env.BASE_URL): string {
   const h = HASHES[path];
   return `${base}${path}${h ? `?v=${h}` : ''}`;

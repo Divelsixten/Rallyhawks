@@ -1,6 +1,6 @@
 // Effect materials, ported from the original's FX materials (make_fx_materials.py):
 //
-//   dust   torn clouds facing the camera, lit by sun and sky (also exhaust smoke and spray)
+//   dust   soft clouds facing the camera, lit by sun and sky (also exhaust smoke and spray)
 //   flame  tongues of fire and their glow at the exhaust
 //   solid  chips and flecks: lit, flat-shaded, two-sided, faded by a dither (alpha test, never blended).
 //   glow   sparks: emissive, dithered fade.
@@ -8,10 +8,12 @@
 //   crowd  spectators: the stage's flat material with the per-instance tint on white vertices.
 import * as THREE from 'three/webgpu';
 import {
-  attribute, bool, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cameraWorldMatrix, cos, cross, dot, exp, float, frameId,
+  attribute, bool, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cameraWorldMatrix, cos, cross, dot, float, frameId,
   interleavedGradientNoise, length, max, min, mix, normalize, perspectiveDepthToViewZ, positionGeometry, positionLocal, positionView,
   positionWorld, pow, saturate, screenCoordinate, sin, smoothstep, step, texture, uniform, vec2, vec3, vec4, viewportDepthTexture,
 } from 'three/tsl';
+import { imagePixels } from '../data';
+import { carAxis } from '../world/meadow';
 import { fogU } from '../look/fog';
 import { U } from '../look/uniforms';
 import { grade, srgbToLinear } from '../look/materials';
@@ -62,50 +64,64 @@ const dither = (a: N) => {
 const square = () => (positionGeometry as unknown as V3).xy.mul(2).toVarying('v_fxSquare') as unknown as V2;
 const toWorld = (view: V4) => (cameraWorldMatrix.mul(view) as unknown as V4).xyz as unknown as V3;
 
-/**
- * Dust, smoke and spray (pool "dust"). The puffs only say how much dust there is; its billows are one field of noise
- * in the world that they all share, so they grow together into one cloud. Its sunny side is cream, its shade deep
- * ochre, and a thin haze is left when it ages.
- */
-export function dustMaterial(noise: THREE.Texture, softDepth: boolean): THREE.MeshBasicNodeMaterial {
-  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
-  m.name = `FxDust${softDepth ? '' : 'Hard'}`;
-  const local = positionGeometry as unknown as V3, a = fxA(), state = fxE();
-  m.positionNode = a.xyz.add(toWorld(vec4(local.x.mul(a.w).mul(1.25), 0, 0, 0) as unknown as V4)).add(vec3(0, local.y.add(.32).mul(a.w), 0));
-  const c = fxC().toVarying('v_dustColour') as unknown as V4, e = state.toVarying('v_dustState') as unknown as V4, p = square();
-  const age = e.z as unknown as N, w = positionWorld as unknown as V3;
-  // the screen's own right axis, so that billows keep their shape from every side; puffs apart in depth differ a little
-  const right = cameraWorldMatrix.mul(vec4(1, 0, 0, 0)) as unknown as V4;
-  const spot = vec2(dot(w, right.xyz), w.y).add(vec2(e.w.sub(.5).mul(.9), e.w.mul(7).fract().sub(.5).mul(.9)));
-  const boil = vec2(fxU.now.mul(.05), fxU.now.mul(-.16));
-  const billow = (q: V2): N => {
-    const at = q.add(boil), bend = texture(noise, at.div(13)).rg.sub(.5);
-    const big = texture(noise, at.div(15).add(bend.mul(.1))).r, small = texture(noise, at.div(21).add(bend.mul(.14))).g;
-    return big.sub(.5).mul(1.9).add(small.sub(.5).mul(.95)).add(.5) as unknown as N;
+const ACROSS = 4, DOWN = 2;
+const empty = (): THREE.DataTexture => new THREE.DataTexture(new Uint8Array(4), 1, 1);
+/** Eight clouds (tools/convert/puffs.py). sides: how bright with light from the right, left, top, bottom; rest: from the front, the back, -, coverage. */
+let puffs = { sides: empty(), rest: empty() };
+
+/** Fetch the clouds. Call it before the effects are built; without them there is no dust. */
+export async function loadPuffs(): Promise<void> {
+  const { data, width, height } = await imagePixels('assets/dust.webp'), side = height / 7;
+  const pack = (rows: number[]) => {
+    const to = new Uint8Array(4 * width * side);
+    for (let k = 0; k < width * side; k++) rows.forEach((row, c) => { to[4 * k + c] = data[4 * (k + row * side * width)]; });
+    const map = new THREE.DataTexture(to, width, side, THREE.RGBAFormat, THREE.UnsignedByteType);
+    map.magFilter = THREE.LinearFilter;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.generateMipmaps = true;
+    map.needsUpdate = true;
+    return map;
   };
+  puffs = { sides: pack([1, 2, 3, 4]), rest: pack([5, 6, 0, 0]) };
+}
+
+/** Half the car's length and width, and the height of its floor and roof (m): no dust shows in there. */
+export const BODY = { long: 2, wide: 0.9, low: 0.24, high: 1.4 };
+
+/**
+ * Dust, smoke and spray (pool "dust"): clouds that were modelled as volumes and lit from six sides, turned and lit here
+ * from where the sun stands. Fresh dust is dense, old dust thins from its rim inwards.
+ */
+export function dustMaterial(noise: THREE.Texture): THREE.MeshBasicNodeMaterial {
+  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+  m.name = 'FxDust';
+  const local = positionGeometry as unknown as V3, a = fxA(), state = fxE(), seed = state.w as unknown as N;
+  // every cloud lies on its own side and rolls a little as it goes; it rests on the ground, not in it
+  const turn = seed.mul(37.7).add(state.z.mul(seed.mul(9.7).fract().sub(.5)).mul(1.1)), c0 = cos(turn), s0 = sin(turn);
+  const x = local.x.mul(c0).sub(local.y.mul(s0)), y = local.x.mul(s0).add(local.y.mul(c0)), size = a.w.mul(1.35);
+  m.positionNode = a.xyz.add(vec3(0, a.w.mul(.36), 0)).add(toWorld(vec4(x.mul(size), y.mul(size), 0, 0) as unknown as V4));
+  const c = fxC().toVarying('v_dustColour') as unknown as V4, e = state.toVarying('v_dustState') as unknown as V4, age = e.z as unknown as N, w = positionWorld as unknown as V3;
+
+  const p = square(), tile = seed.mul(61).fract().mul(ACROSS * DOWN).floor(), corner = vec2(tile.mod(ACROSS), tile.div(ACROSS).floor()).toVarying('v_dustTile');
+  const wisp = texture(noise, p.mul(.035).add(vec2(e.w.mul(7), e.w.mul(3).add(age.mul(.06))))).rg.sub(.5); // the cloud changes its shape as it drifts
+  const at = corner.add(p.mul(vec2(.5, -.5)).add(.5).add(wisp.mul(age.mul(.2).add(.05))).clamp(.01, .99)).div(vec2(ACROSS, DOWN));
+  const sides = texture(puffs.sides, at) as unknown as V4, rest = texture(puffs.rest, at) as unknown as V4;
+
   const sun = (cameraViewMatrix.mul(vec4(fogU.toSun, 0)) as unknown as V4).xyz as unknown as V3;
-  const towards = normalize(sun.xy.add(vec2(0, .45))) as unknown as V2;
-  const n = billow(spot as unknown as V2), beside = billow(spot.add(towards.mul(.42)) as unknown as V2);
-  const r2 = dot(p, p), mist = exp(r2.mul(-2.6)).mul(smoothstep(1, .45, r2));
-  // young dust has the hard rim of a billow, old dust is haze
-  const dense = smoothstep(0, mix(float(.34), float(1), age), mist.mul(1.35).sub(float(1).sub(n).mul(mix(float(.72), float(.8), age))));
-  const body = mix(dense, mist.mul(n), age.mul(.55)) as unknown as N;
+  const l = vec3(sun.x.mul(c0).add(sun.y.mul(s0)), sun.y.mul(c0).sub(sun.x.mul(s0)), sun.z).toVarying('v_dustSun') as unknown as V3;
+  const from = l.mul(l), lit = mix(sides.y, sides.x, step(0, l.x)).mul(from.x).add(mix(sides.w, sides.z, step(0, l.y)).mul(from.y)).add(mix(rest.y, rest.x, step(0, l.z)).mul(from.z));
+  const up = mix(sides.w, sides.z, c0.toVarying('v_dustUp').mul(.5).add(.5));
+  // light wanders through dust: its shaded side is never black, and against the sun its rim glows
+  const through = pow(saturate(dot(normalize(w.sub(cameraPosition)), fogU.toSun)), 6).mul(rest.y);
+  const beam = (fxU.sun as unknown as V3).mul(lit.mul(.86).add(.1).add(through.mul(.8))), sky = (fxU.sky as unknown as V3).mul(up.mul(.6).add(.5));
+  m.colorNode = c.rgb.mul(beam.add(sky)).add(c.rgb.mul(e.x));
 
-  // each billow shades the one below it; the top of the cloud and its foot are pale
-  const lit = saturate(n.sub(beside).mul(3.2).add(.4).add(dot(p, towards).mul(.3)));
-  const through = pow(saturate(dot(normalize(w.sub(cameraPosition)), fogU.toSun)), 5);
-  const sky = fxU.sky as unknown as V3, beam = fxU.sun as unknown as V3;
-  const pale = mix(beam, vec3(dot(beam, vec3(.3, .5, .2))), .35), shade = c.rgb.mul(vec3(.82, .5, .27));
-  const bright = c.rgb.mul(sky.add(pale.mul(.52))), dark = shade.mul(sky.mul(1.1).add(beam.mul(.15)));
-  m.colorNode = mix(dark, bright, lit).add(c.rgb.mul(beam).mul(through.mul(float(1.1).sub(body.mul(.7)))).mul(.6)).add(c.rgb.mul(e.x));
-
-  // dust right before the lens is thin: it never hides the car or the road
-  let out = body.mul(c.w).mul(smoothstep(1.2, 9, positionView.z.negate())) as unknown as N;
-  if (softDepth) {
-    const sceneZ = perspectiveDepthToViewZ(viewportDepthTexture(), cameraNear, cameraFar);
-    out = out.mul(saturate(positionView.z.sub(sceneZ).div(fxU.depthFade))) as unknown as N;
-  }
-  m.opacityNode = saturate(out);
+  const thin = age.mul(.42), body = saturate(rest.w.sub(thin).div(float(1).sub(thin)));
+  // never inside the car, soft where it touches the ground, and thin right before the lens
+  const off = w.sub(U.carPos), h = off.y.add(.4), along = off.x.mul(carAxis.x).add(off.z.mul(carAxis.y)).abs(), across = off.z.mul(carAxis.x).sub(off.x.mul(carAxis.y)).abs();
+  const outside = max(max(along.sub(BODY.long), across.sub(BODY.wide)), max(float(BODY.low).sub(h), h.sub(BODY.high)));
+  const sceneZ = perspectiveDepthToViewZ(viewportDepthTexture(), cameraNear, cameraFar);
+  m.opacityNode = saturate(body.mul(c.w).mul(smoothstep(0, .22, outside)).mul(smoothstep(1.2, 8, positionView.z.negate())).mul(saturate(positionView.z.sub(sceneZ).div(fxU.depthFade))));
   return m;
 }
 

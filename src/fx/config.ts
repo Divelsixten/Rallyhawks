@@ -117,12 +117,11 @@ export class Rng {
 
 /** Effect quality per look tier: soft depth on the dust, chip shadows. */
 export interface FxQuality {
-  softDepth: boolean;
   chipShadows: boolean;
 }
 
 export const FX_QUALITY: Record<string, FxQuality> = {
-  high: { softDepth: true, chipShadows: true },
-  medium: { softDepth: true, chipShadows: false },
-  low: { softDepth: false, chipShadows: false },
+  high: { chipShadows: true },
+  medium: { chipShadows: false },
+  low: { chipShadows: false },
 };
