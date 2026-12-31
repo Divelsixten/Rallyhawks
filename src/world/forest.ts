@@ -222,7 +222,7 @@ function modelMaterial(atlas: THREE.DataTexture, detail: Detail, from: [number, 
   const light = varying(part.y) as unknown as N, blow = varying(gust) as unknown as N, sun = varying(glow(at.xyz.add(local) as unknown as V3)) as unknown as N;
   const green = leaves(picture.r as unknown as N, light, varying(part.w.fract()) as unknown as N).mul(sun.mul(light).mul(SUNLIT).add(1)).mul(blow.mul(light).mul(.22).add(.92));
   // moss climbs from the ground, the foot of a birch is dark
-  const low = smoothstep(1.1, .05, varying(local.y).add(grey(photo).mul(is(BIRCH).mul(-1.3).add(1.6)))) as unknown as N;
+  const low = float(1).sub(smoothstep(.05, 1.1, varying(local.y).add(grey(photo).mul(is(BIRCH).mul(-1.3).add(1.6))))) as unknown as N;
   const trunk = mix(photo, mix(vec3(.05, .065, .018).mul(grey(photo).mul(5).add(.35)), photo.mul(vec3(.2, .18, .16)), is(BIRCH)), low.mul(.85));
   const wood = mix(vec3(.075, .055, .038), trunk, step(.5, part.x));
   mat.colorNode = mix(green, wood, part.x.max(picture.g)).mul(how.z);

@@ -82,9 +82,11 @@ export function poppyPatchAt(x: number, z: number): number {
     const dx=x-cx, dz=z-cz;
     return sat(1.05 - ((dx*.85-dz*.53)/sx)**2 - ((dz*.85+dx*.53)/sz)**2);
   };
+  // only some stretches of the steppe have any
+  const region = sat((noise(x/205+3.4,z/205+1.2)-.56)*7);
   const start = Math.max(drift(-184,-276,16,24),drift(-232,-312,13,20),drift(-140,-330,11,16));
   const flecks = noise(wx/17,wz/12)*.44 + noise(x/6,z/6)*.23 - .335;
-  return sat(Math.max(raw,start)+flecks);
+  return sat(Math.max(raw*region,start)+flecks*Math.max(region,sat(start*3)));
 }
 
 interface BakedField {
