@@ -1,5 +1,5 @@
 // Repeatable Rapier runs. No renderer, browser, network or dependency on a local save.
-// node --import tsx tools/check/altai.ts [steady|fast|crests|soil]   one part of the check, all by default
+// node --import tsx tools/check/altai.ts [steady|fast|crests|soil|climbs]   one part of the check, all by default
 import { readFileSync } from 'node:fs';
 import { CircuitClock, outsideTerrain } from '../../src/game/circuit';
 import { Road } from '../../src/sim/road';
@@ -99,6 +99,24 @@ if (part('crests')) {
 console.log('Lap length (m)', rounded(L));
 console.table(pg.course.crests.flatMap(f => [90, 110, 130].map(speed => crest(f, speed))));
 }
+
+// Out of a slow bend and up the longest climbs: the car must gain speed all the way.
+if (part('climbs')) console.table([[404, 604], [2777, 2889], [3293, 3369], [3621, 3729], [6454, 6586]].map(([from, to]) => {
+  const { v, sim } = start(from), pace = paceNotes(8), y = v.position.y;
+  v.launch(35 / 3.6);
+  sim.snap();
+  let time = 0, sum = 0, floored = 0, slowest = 99;
+  for (; time < 40; time += step) {
+    const p = road.project(v.position), want = pace[Math.floor(p.s + v.speedKmh / 3.6 * .35) % pace.length] * 3.6;
+    if (p.s >= to) break;
+    if (want > v.speedKmh + 5) floored += step;
+    sum += v.speedKmh * step;
+    if (time > 1) slowest = Math.min(slowest, v.speedKmh);
+    drive(v, sim, p.s, want);
+  }
+  world.removeRigidBody(v.body);
+  return { from, rise_m: rounded(v.position.y - y), seconds: rounded(time), flat_out_s: rounded(floored), mean_kmh: rounded(sum / time), slowest_kmh: rounded(slowest), top_kmh: rounded(v.speedKmh), gear: v.gear };
+}));
 
 for (const [style, grip] of [['steady', 5], ['fast', 8]] as const) if (part(style)) {
   const pace = paceNotes(grip);

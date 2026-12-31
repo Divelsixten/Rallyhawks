@@ -267,7 +267,9 @@ export class Post {
       this.owned.push(beams);
       const px = postU.invSize.mul(3), c0 = uv() as unknown as V2; // the coarse picture is smoothed once more
       const soft = [[-1, -1], [1, -1], [-1, 1], [1, 1]].reduce((s, [x, y]) => s.add(beams.sample(c0.add(px.mul(vec2(x, y)))).r), float(0) as unknown as N).mul(.25);
-      hdr = hdr.add(postU.shaftColor.mul(soft).mul(postU.shafts)) as V3;
+      // the glow hangs in the air between here and there: what stands close keeps its own colours
+      const air = float(1).sub(exp(viewDepth(depth.r as unknown as N).div(-70)));
+      hdr = hdr.add(postU.shaftColor.mul(soft).mul(air).mul(postU.shafts)) as V3;
     }
 
     // ---- exposure and bloom (threshold in exposed units, like the original)

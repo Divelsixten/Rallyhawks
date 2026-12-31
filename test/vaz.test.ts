@@ -1,7 +1,7 @@
 // How the VAZ drives, on a flat gravel plane without the world.
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { DataTexture, Vector3 } from 'three';
+import { DataTexture, Quaternion, Vector3 } from 'three';
 import { createArcade } from '../src/sim/arcade';
 import { Boulders } from '../src/world/boulders';
 import { Fences } from '../src/world/fences';
@@ -17,9 +17,9 @@ let r: Awaited<ReturnType<typeof initPhysics>>;
 beforeAll(async () => { r = await initPhysics(); });
 
 const DOCS = !!process.env.SHOW;
-function car(kmh = 0, height = .02) {
-  const world = createWorld(r), data = json('cars/vaz2108');
-  world.createCollider(r.ColliderDesc.cuboid(3000, 1, 3000).setTranslation(0, -1, 0));
+function car(kmh = 0, height = .02, grade = 0) {
+  const world = createWorld(r), data = json('cars/vaz2108'), tilt = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.atan(grade)), under = new Vector3(0, -1, 0).applyQuaternion(tilt);
+  world.createCollider(r.ColliderDesc.cuboid(3000, 1, 3000).setTranslation(under.x, under.y, under.z).setRotation(tilt));
   const v = new Vehicle(r, world, loadCarTuning(json('cars_tuning'), data, 'vaz2108'), () => 'gravel', data.wheel_pos_cm);
   v.arcade = createArcade(v);
   const sim = new Simulation(world, v);
@@ -63,6 +63,14 @@ describe('VAZ-2108', () => {
     show('pull', at);
     expect(at[60]).toBeLessThan(2.9);
     expect(at[130] - at[100]).toBeGreaterThan(at[60] * 1.3);
+  });
+
+  it('hardly slows down on a steep climb', () => {
+    const reach = (grade: number) => { const { v, run } = car(0, .02, grade); run(6, { throttle: 1 }); return v.speedKmh; };
+    const flat = reach(0), climb = reach(.25);
+    show('climb', { flat, climb });
+    expect(climb).toBeGreaterThan(flat * .9);
+    expect(climb).toBeLessThan(flat);
   });
 
   it('pulls to 100 km/h briskly and straight', () => {

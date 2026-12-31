@@ -151,7 +151,7 @@ function grassMaterial(g: Ground, atlas: THREE.DataTexture, o: Range): THREE.Mes
   const light = slopeLight(g, centre, lean.mul(t).mul(.16).add(dir.mul(.05)) as unknown as V2);
   const depth = mix(smoothstep(-.12, .8, t).mul(.62).add(.38), float(1), edge.oneMinus().mul(.45).max(o.merge * .5));
   const into = pow(saturate(dot(normalize(vec3(foot.x, ground, foot.y).sub(cameraPosition)), fogU.toSun)), 3).mul(t.sub(.2).max(0));
-  const lit = depth.mul(look.y).mul(light).mul(rnd.z.mul(.28).add(.86)).mul(vec3(.6, .6, .22).mul(into).add(1));
+  const lit = depth.mul(look.y).mul(light).mul(rnd.z.mul(.28).add(.86)).mul(vec3(.5, .42, .1).mul(into).add(1));
   const tint = grassTint(patches), far = canopyTone(kinds, featherCover(kinds, mask.a as unknown as N) as unknown as N, gust).mul(tint).mul(1.12);
   const green = varying(mix(coverTone(kinds).mul(tint).mul(gust.mul(t).mul(.5).add(.82)), far, o.merge).mul(lit));
   const ripe = varying(mix(plumeTone(kinds).mul(gust.mul(.5).add(.72)), far, o.merge * .7).mul(lit));

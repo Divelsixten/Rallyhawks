@@ -63,7 +63,7 @@ export function woodFloor(moss: N, grain: N): V3 {
 }
 
 /** Plumes: pale gold on the feather grass (Stipa), the bright strokes of the steppe, and brown gold on the reed. */
-export const plumeTone = (c: V4): V3 => mix(vec3(.35,.29,.145),vec3(.36,.25,.12),c.w) as V3;
+export const plumeTone = (c: V4): V3 => mix(vec3(.285,.215,.082),vec3(.30,.195,.08),c.w) as V3;
 
 /** Share of the stems that carry plumes, 0..1; hardly any among the poppies. */
 export function featherCover(c: V4, poppy: N) {
@@ -75,7 +75,7 @@ const EARTH = vec3(.165,.128,.084);
 
 /** The closed canopy seen from far away. The far tufts and the bare terrain beyond them share it. */
 export function canopyTone(c: V4, feather: N, gust: N) {
-  return mix(mix(coverTone(c).mul(.76),EARTH,c.x.mul(.22)),plumeTone(c).mul(.78),feather.mul(.42)).mul(gust.mul(.46).add(.72));
+  return mix(mix(coverTone(c).mul(.76),EARTH,c.x.mul(.22)),plumeTone(c).mul(.78),feather.mul(.34)).mul(gust.mul(.46).add(.72));
 }
 
 /** Where poppies stand, 0..1: the baked drifts, broken up by clearings (`patch` = detail.g at 61 m). */
