@@ -13,7 +13,9 @@ import { Deadwood } from './deadwood';
 import { forestAt, plantForest, type Tree } from './forest';
 import { Bridge } from './bridge';
 import { buildLake } from './lake';
+import { Ripples } from './ripples';
 import { buildShore } from './shore';
+import type { Reeds } from './reeds';
 import { terrainMaterial, terrainTone } from './meadow';
 import { buildPanorama } from './panorama';
 import { Village } from './village';
@@ -304,6 +306,11 @@ export interface Playground {
   soil: Soil;
   soils: Soils;
   trees: Tree[];
+  reeds: Reeds;
+  /** The waves the wheels make in the lake. */
+  ripples: Ripples;
+  /** What the lake does not mirror: itself, and the ground that lies too low to see. */
+  dry: THREE.Object3D[];
   deadwood: Deadwood;
   village: Village;
   airfield: Airfield;
@@ -385,14 +392,16 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   tread(baked.maskTex, [...village.worn, ...airfield.worn]);
   const wayside = new Wayside(course, dem.course, heightAt, [main, forks], detail, rapier, world);
   const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
+  const ripples = new Ripples(), lake = buildLake(ground, reach * .75, ripples);
+  const shore = buildShore(heightAt, [main, forks], course.bridge, detail, rapier, world);
   group.add(
     terrain.group,
     ...soilGrounds.map((g) => g.group),
     wayside.group,
     buildPanorama(HALF_WORLD, DEM_RES / PANORAMA_STEP, heightAt, horizon, woods, reach, detail),
     new Bridge(course, heightAt, detail, rapier, world).group,
-    buildShore(heightAt, [main, forks], course.bridge, detail, rapier, world),
-    buildLake(ground, reach * .75),
+    shore.group,
+    lake,
     buildSteppeScenery(course, forest, baked, rapier, world),
   );
 
@@ -408,7 +417,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const spawnPos = new THREE.Vector3(start.x, heightAt(start.x, start.z) + .35, start.z);
   const spawnYawDeg = Math.atan2(start.tz, start.tx) * 180 / Math.PI;
   return {
-    group, boulders, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, deadwood, village, airfield, surfaceAt, heightAt,
+    group, boulders, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,

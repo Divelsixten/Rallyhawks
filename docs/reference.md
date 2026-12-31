@@ -72,6 +72,7 @@ The outer hills follow a coarser survey of the region. The ranges on the skyline
 - `src/world/forest.ts` decides where which tree stands, colours every tree and bough on its own, bends them in the wind (`blown`) and swaps the details through a dither.
 - `covers` in `meadow.ts` says what grows where: grey-green tussocks with bare soil on dry knolls, tall ripe feather grass, lush meadow in the hollows, reed on wet ground. `src/world/grass.ts` draws all four as photographed tufts (`public/assets/grass.webp`, made by `tools/convert/grass.py`), lower beside the road so that bends stay in sight. The terrain takes the same colours in the distance.
 - Near the camera the grass is single curved blades, further out photographed tufts, and short dense grass fills the ground below both. All plants take the light of the ground they stand on (`litLikeGround`); on slopes a tuft's foot follows the slope, it stands between upright and square to it and grows taller, or steep banks would show bare earth with slanted rags. Blades and pictures share the same ripeness and shade so that no line shows where one takes over.
+- Reed (`src/world/reeds.ts`) is modelled, not photographed: clumps of 15 stalks with folded leaves and plumes, in three details (about 2,000, 450 and 90 triangles) that dissolve into each other. The nearest ones cast shadows.
 - Trees come in three steps: full model, lighter model with the same boughs and some of the same sprays, and pictures of the lighter model from eight sides (`portraits`, `VIEWS`; four are drawn, the others are their mirror images). The picture that fits the tree's own turn and the viewer's place is chosen, so its outline stays the same when it takes over. Change all three together.
 - `src/world/herbs.ts` holds the flowering herbs of the steppe and the ferns and fireweed of the woods.
 
@@ -90,6 +91,8 @@ All of them share the gusts of `breeze` in `meadow.ts`.
 - The season is early summer, when the poppies bloom: colours of the grass in `meadow.ts`, of the leaves in `forest.ts`.
 - The chase camera (`KEEP` in `chaseCamera.ts`) never comes nearer than 5 m to the car's middle or lower than 2.1 m above it.
 - `src/world/sky.ts`: a photographed sky (`public/assets/sky.webp`, made by `tools/convert/sky.py` from a Poly Haven HDRI) with its sun turned to the game's. The lake reflects it. The clouds do not move. Another panorama needs its sun near 13 degrees of elevation, like the sun in `conditions.json`.
+- `src/look/mirror.ts` draws shore, trees and car once more from below the lake, into a picture of .33 to .5 of the screen's width (`mirror` in `quality.ts`). It only runs while water lies ahead of the camera, keeps the shadow maps as they are, and leaves out low plants, ground and particles. Without it the lake shows the plain sky.
+- `src/world/ripples.ts` is a wave tank of 16 m around the car. Wheels push water, spray falls back into it, and foam stays in the track. It is for the eye only; the physics does not read it.
 - `src/world/square.ts` builds the monument and the shop on the village square and loads the downloaded models (`public/assets/village.glb`, made by `tools/convert/props.mjs`). The village drives the same if they fail to load; their colliders come from `PROPS`.
 - The square is a fork (`square` in `altai-course.json`) that passes the monument on the short side. `squareEdge` in `path.ts` tells the soil, the terrain and the plants where its open ground lies, so that no verge shows between the two lanes.
 - `src/world/fences.ts`: panels of 2 m, gates and firewood piles. Whatever the car touches breaks at any speed, costs up to 4.5 % of it and stands again when the car is 160 m away. Houses, sheds and the bridge's railing do not break. The crash is mixed from recordings by `tools/convert/fence_sounds.py`.
@@ -915,8 +918,9 @@ The effects are in `src/fx/` and `src/world/crowd.ts`. The values are in
 
 | Pool | Size | Notes |
 |---|---|---|
-| Dust | 3072 | Also exhaust smoke and spray |
+| Dust | 3072 | Also exhaust smoke |
 | Puffs | 512 | Kept for rain splashes |
+| Spray | 1024 | Water off the wheels (`spray.ts`); 60 % of the bursts on low, 80 % on medium |
 | Chips | 1536 | |
 | Sparks | 384 | |
 | Flames | 256 | |
@@ -924,6 +928,12 @@ The effects are in `src/fx/` and `src/world/crowd.ts`. The values are in
 The CPU simulates the particles. Each pool is one instanced draw. Each frame, the live
 particles move to the front of their buffers, and only that part goes to the GPU. When
 a pool is full, its oldest particle starts again.
+
+### Spray
+
+- The front wheels throw up a wall of water on each side, up to about 3 m high at full speed. The rear wheels add less.
+- Each burst is a painted field of fine drops, drawn out along its flight; every fourth one is mist, which hangs longer.
+- Water makes no dust and no chips. Driving in (`splash` event) makes one big burst.
 
 ### Dust
 
