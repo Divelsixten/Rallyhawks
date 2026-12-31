@@ -175,7 +175,7 @@ export class Look {
     const ahead = this.tmp.copy(this.cond.sun.dir).negate().dot(cam.getWorldDirection(new THREE.Vector3()));
     const sunAt = this.tmp.copy(this.cond.sun.dir).multiplyScalar(-1000).add(cam.position).project(cam);
     if (ahead > .05) postU.sunAt.value.set(sunAt.x * .5 + .5, this.sunRow(sunAt.y));
-    postU.shafts.value = .5 * THREE.MathUtils.smoothstep(ahead, .3, .85);
+    postU.shafts.value = .4 * THREE.MathUtils.smoothstep(ahead, .3, .85);
     if (lens) {
       postU.motionBlur.value = lens.motionBlur;
       postU.chroma.value = lens.chroma;

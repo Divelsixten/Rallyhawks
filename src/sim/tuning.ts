@@ -62,6 +62,7 @@ export const ARCADE_DEFAULTS = {
   // sideways speed (m/s²) that a slide sheds beyond the tyres, so the car goes where its nose points, and the share kept as drive
   slide_bite: 0, slide_carry: 0,
   launch_grip: 1, launch_fade_kmh: 60, pull_fade_start_kmh: 70, pull_fade_full_kmh: 120, pull_high_speed_scale: 1,
+  hill_pull: 0, // share of a climb's weight that the engine takes on top of its torque
   auto_recover_s: 3, stuck_speed_kmh: 2, recover_drop_cm: 60, reverse_delay_s: 0.4, reverse_hold_kmh: 3.6,
 };
 export type ArcadeTuning = typeof ARCADE_DEFAULTS;

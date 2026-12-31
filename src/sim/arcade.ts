@@ -242,6 +242,8 @@ export class Arcade implements ArcadeLayer {
         yaw += dir * A.power_yaw_accel * v.powerStrength;
       }
       this.biteSlide(v, dt);
+      // steep climbs would eat the whole engine: on the power it carries most of the car's weight up by itself
+      if (A.hill_pull > 0 && v.gear > 0 && v.forward.y > 0) v.addAccel(v.forward.clone().multiplyScalar(A.hill_pull * 9.81 * v.forward.y * v.throttleInput), dt);
       yaw += v.smoothedSteer * A.lift_yaw_accel * this.lift;
       // the locked differential drags the nose into the bend under power
       if (A.pull_yaw_accel > 0 && v.gear > 0 && v.smoothedSteer * v.bodySlipDeg <= 0) {
