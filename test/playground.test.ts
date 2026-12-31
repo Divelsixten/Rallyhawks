@@ -38,13 +38,13 @@ describe('Altai circuit', () => {
     }
   });
 
-  it('is a 6.2 km lap that breathes between 6 and 14 m, dry but for the ford', () => {
+  it('is a 6.2 km lap that breathes between 6 and 12 m, dry but for the ford', () => {
     expect(pg.lapLengthM).toBeGreaterThan(6100);
     expect(pg.lapLengthM).toBeLessThan(6350);
     const { loop, forks } = pg.course;
     const width = loop.map((s) => 2 * s.half);
     expect(Math.min(...width)).toBeCloseTo(6, 1);
-    expect(Math.max(...width)).toBeCloseTo(14, 1);
+    expect(Math.max(...width)).toBeCloseTo(12, 1);
     const { level: [, [wetFrom, wetTo]] } = loadDem().course, { bridge } = pg.course, main = new Set(loop);
     for (const s of [...loop, ...forks.flat()]) {
       const y = pg.heightAt(s.x, s.z), on = (from: number, to: number) => main.has(s) && s.s > from && s.s < to;
@@ -127,9 +127,25 @@ describe('Altai ground', () => {
     }
   });
 
+  it('has one open square around the monument, without a verge between its two lanes', () => {
+    const { square, loop } = pg.course, at = new THREE.Vector3(), v = {} as never;
+    expect(pg.surfaceAt(v, v, at.set(square.x, pg.heightAt(square.x, square.z), square.z))).toBe('grass');
+    const lap = loop.filter((s) => s.s > square.from + 5 && s.s < square.to - 5);
+    for (const a of lap) {
+      const b = square.path.reduce((p, q) => Math.hypot(q.x - a.x, q.z - a.z) < Math.hypot(p.x - a.x, p.z - a.z) ? q : p);
+      let last = NaN;
+      for (let t = 0; t <= 1; t += .05) {
+        const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t, y = pg.heightAt(x, z);
+        if (Math.hypot(x - square.x, z - square.z) > square.island + 2.5) expect(pg.surfaceAt(v, v, at.set(x, y, z))).toBe('gravel');
+        if (!Number.isNaN(last)) expect(Math.abs(y - last)).toBeLessThan(.35); // nothing to jump over
+        last = y;
+      }
+    }
+  });
+
   it('carries on into each fork, level with the lap\'s own map', () => {
     const [main, ...forks] = pg.soils.maps;
-    expect(forks.length).toBe(2);
+    expect(forks.length).toBe(3);
     forks.forEach((fork, n) => {
       let inFork = 0, joined = 0;
       for (const p of pg.course.forks[n]) {
@@ -139,11 +155,11 @@ describe('Altai ground', () => {
         if (!at) continue; // its very ends, on the road
         const margin = fork.track.margin(at.s, at.l);
         fork.need(Math.floor(at.s / fork.track.step / ROWS));
-        if (margin > 3) { expect(fork.track.weight(at.s, at.l)).toBeCloseTo(1); inFork++; }
+        if (margin > 2.1) { expect(fork.track.weight(at.s, at.l)).toBeCloseTo(1); inFork++; }
         if (margin < .3) expect(Math.abs(fork.h[fork.index(at.s, at.l)])).toBeLessThan(.012);
       }
       expect(joined).toBeGreaterThan(8);
-      expect(inFork).toBeGreaterThan(35);
+      expect(inFork).toBeGreaterThan(pg.course.forks[n].length > 60 ? 35 : 5); // the lane round the monument is short, its tracks fade in slowly
     });
   }, 30_000); // makes every tile of both
 

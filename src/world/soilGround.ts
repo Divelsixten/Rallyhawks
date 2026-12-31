@@ -119,7 +119,7 @@ function ribbon(track: Track, base: Height, tile: number, step: number, wide: nu
       slopes[2 * q + 1] = (base(x, z + e) - base(x, z - e)) / (2 * e);
     }
     for (let i = 0; i <= nl; i++, k++) {
-      const l = i * wide * CELL - HALF, x = f.x - f.tz * l, z = f.z + f.tx * l, edge = track.edge(s, l);
+      const l = i * wide * CELL - HALF, x = f.x - f.tz * l, z = f.z + f.tx * l, edge = track.rim(s, l);
       position.set([x, base(x, z), z], 3 * k);
       uv.set([(l + HALF) / (2 * HALF), (slot + row) / all], 2 * k);
       const q = Math.min((l + HALF) / SLOPE, lots - 1.001), a = Math.floor(q), t = q - a;
@@ -128,7 +128,7 @@ function ribbon(track: Track, base: Height, tile: number, step: number, wide: nu
       along.set([f.tx, 0, f.tz], 3 * k);
       // where a fork goes on into its own map the soil keeps its look up to the rim
       spot.set([i === 0 || i === nl ? rim : low, Math.min(Math.abs(l), 5.5 + 2 * Math.max(0, edge)), track.margin(s, l), earth], 4 * k);
-      way.set([s, l, edge], 3 * k);
+      way.set([s, l, track.verge(s, l)], 3 * k);
     }
   };
   // the rim dives under the terrain

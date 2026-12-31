@@ -9,6 +9,7 @@ import type { Tree } from './forest';
 import { Fences, type FenceKind } from './fences';
 import { house, porch, shed, type HouseSpec } from './houses';
 import { CLOTH, Mesher, PAINT, TIN, WOOD, type Rgb } from './mesher';
+import { loadProps, pedestal, PEDESTAL, PROPS, shop, type Prop, type Spot } from './square';
 import { mulberry32 } from './relief';
 import { WATER_Y } from './terrain';
 import { chimneySmoke, villageMaterial } from './villageLook';
@@ -27,21 +28,25 @@ export class Village {
   /** Where feet and wheels keep the grass down: discs of radius r, strength k 0..1. */
   readonly worn: { x: number; z: number; r: number; k: number }[] = [];
   readonly trees: Tree[] = [];
+  /** Where the downloaded models stand. */
+  readonly spots: Spot[] = [];
   private readonly lots: { near: THREE.Mesh; far: THREE.Mesh; x: number; z: number }[] = [];
   private readonly settled = new THREE.Vector3(Infinity, 0, 0);
   private reach = 80;
   private readonly fences: Fences;
 
-  constructor(course: Course, height: (x: number, z: number) => number, roads: PathIndex[], detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
+  constructor(course: Course, height: (x: number, z: number) => number, roads: PathIndex[], private readonly detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
     this.group.name = 'village';
-    const r = mulberry32(911), { loop, length, village: [from, to] } = course, wood = villageMaterial(detail), tops: THREE.Vector3[] = [];
+    const r = mulberry32(911), { loop, length, village: [from, to], square } = course, wood = villageMaterial(detail), tops: THREE.Vector3[] = [];
     const fences = this.fences = new Fences(detail, rapier, world);
     const some = <T>(list: readonly T[]) => list[Math.floor(r() * list.length)], turn = new THREE.Quaternion(), yAxis = new THREE.Vector3(0, 1, 0);
-    const at = (s: number) => {
-      const u = s / length * loop.length, i = Math.floor(u), t = u - i, a = loop[i], b = loop[(i + 1) % loop.length], q = (k: 'x' | 'z' | 'tx' | 'tz' | 'half') => a[k] + (b[k] - a[k]) * t;
+    // along the square the left side of the street is the lane behind the monument
+    const at = (s: number, side = 1) => {
+      const round = side < 0 && s > square.from && s < square.to, path = round ? square.path : loop, last = path.length - 1;
+      const u = round ? (24 + (s - square.from) / (square.to - square.from) * (path[last].s - 48)) / path[last].s * last : s / length * loop.length, i = Math.floor(u), t = u - i, a = path[i], b = path[(i + 1) % path.length], q = (k: 'x' | 'z' | 'tx' | 'tz' | 'half') => a[k] + (b[k] - a[k]) * t;
       return { x: q('x'), z: q('z'), tx: q('tx'), tz: q('tz'), half: q('half') };
     };
-    const beside = (s: number, lateral: number): [number, number] => { const f = at(s); return [f.x - f.tz * lateral, f.z + f.tx * lateral]; };
+    const beside = (s: number, lateral: number): [number, number] => { const f = at(s, lateral); return [f.x - f.tz * lateral, f.z + f.tx * lateral]; };
     const free = (x: number, z: number, radius: number, gap = 1.5) => roads.every((q) => { const n = q.nearest(x, z); return n.dist - n.half > radius + gap; });
     const taken = this.built, clash = (x: number, z: number, radius: number) => taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + radius);
     const solid = (x: number, y: number, z: number, yaw: number, a: number, b: number, c: number) => world.createCollider(rapier.ColliderDesc.cuboid(a / 2, b / 2, c / 2).setTranslation(x, y + b / 2, z).setRotation(turn.setFromAxisAngle(yAxis, yaw)));
@@ -108,17 +113,59 @@ export class Village {
       return { w: 7.6 + r() * 2.8, d: 6 + r() * 1.3, h: 2.35 + r() * .35, wall, roof: r() < .66 ? 'slate' : 'tin', tint: some(wall === 'log' ? LOGS : wall === 'plaster' ? LIME : BOARDS), trim: some(TRIMS) };
     };
 
+    /** One of the models, if there is room for it. */
+    const stand = (prop: Prop, x: number, z: number, yaw: number): boolean => {
+      const [a, h, c] = PROPS[prop], long = a / 2 * .72, dx = Math.cos(yaw), dz = -Math.sin(yaw);
+      if (!place(x, z, yaw, a, h, c, () => {})) return false;
+      const front = height(x + dx * long, z + dz * long), back = height(x - dx * long, z - dz * long), right = height(x - dz * c * .4, z + dx * c * .4), left = height(x + dz * c * .4, z - dx * c * .4);
+      this.spots.push({ prop, x, y: (front + back) / 2, z, yaw, pitch: Math.atan2(front - back, 2 * long), roll: Math.atan2(left - right, c * .8) });
+      return true;
+    };
+
+    // the monument looks at those who come from the forest
+    {
+      const { x, z } = square, enter = at(square.from + 10), yaw = Math.atan2(enter.x - x, enter.z - z), y = height(x, z), iron: Rgb = [1, 1, 1], ring = 15, wide = 5;
+      taken.push({ x, z, r: 6 });
+      m.ground = y;
+      m.at(x, y, z, yaw, () => {
+        pedestal(m, .5);
+        for (const a of [.75, -.75]) m.at(Math.sin(a) * 3.8, 0, Math.cos(a) * 3.8, a + Math.PI, () => bench(m));
+      });
+      solid(x, y - .5, z, yaw, 3.2, 1, 3.2);
+      solid(x, y, z, yaw, 1.9, 5.7, 1.9);
+      this.spots.push({ prop: 'lenin', x, y: y + PEDESTAL - .05, z, yaw: yaw - Math.PI / 2, pitch: 0, roll: 0 });
+      const post = (i: number): [number, number] => { const a = yaw + (i + .5) / ring * Math.PI * 2; return [x + Math.sin(a) * wide, z + Math.cos(a) * wide]; };
+      for (let i = 0; i < ring - 1; i++) fences.add('iron', post(i), post(i + 1), height, iron, r); // the gap is the way in
+      this.worn.push({ x: x + Math.sin(yaw) * 3, z: z + Math.cos(yaw) * 3, r: 3.4, k: .9 });
+    }
+    // on the outer side: the bus stop, the shop and whoever stops there
+    const [sq0, sq1] = [square.from + 33, square.to - 3], middle = (sq0 + sq1) / 2 - 1;
+    {
+      const f = at(middle), ox = -f.tz, oz = f.tx, inward = Math.atan2(-ox, -oz), [x, z] = beside(middle, f.half + 13);
+      place(x, z, inward, 10.5, 5, 6.4, (d) => { shop(m, 10.5, 6.4, d + .2); });
+      for (let i = -2; i <= 2; i++) this.worn.push({ x: x - ox * 7 + f.tx * i * 6, z: z - oz * 7 + f.tz * i * 6, r: 6, k: .95 });
+      const beyond = (s: number, out: number, turned: number, prop: Prop) => { const g = at(s); return stand(prop, ...beside(s, g.half + out), Math.atan2(-g.tz, g.tx) + turned); };
+      beyond(sq0 + 6, 4.4, 0, 'busstop');
+      for (const i of [-3, 0, 3]) { const [bx, bz] = beside(sq0 + 6 + i, at(sq0 + 6).half + 3); this.worn.push({ x: bx, z: bz, r: 3.6, k: .9 }); }
+      beyond(sq1 - 4, 5.2, Math.PI + .06, 'kamaz');
+    }
+    /** Vehicles behind the gates, one in every few yards. */
+    const parked: (Prop | null)[] = ['niva', null, 'uaz', null, null, 'moskvich', null, 'mtz', null, 'niva', null, null];
+
+    let lot = 0;
     for (const side of [-1, 1]) for (let s0 = from + 5; s0 < to - 18;) {
-      const long = 20 + r() * 7, s1 = s0 + long, base = style(), front = r() < .58 ? 'gable' : 'long' as const, face = front === 'gable' ? base.d : base.w, deepness = front === 'gable' ? base.w : base.d;
+      const room = side > 0 && s0 < sq1 ? sq0 - s0 : 99;
+      if (room < 17) { s0 = sq1 + 2; continue; }
+      const long = Math.min(20 + r() * 7, room), s1 = s0 + long, base = style(), front = r() < .58 ? 'gable' : 'long' as const, face = front === 'gable' ? base.d : base.w, deepness = front === 'gable' ? base.w : base.d;
       // the yard, its gate and the porch lie on the side the house turns its back to: behind +z for a gable house, -x otherwise
-      const f = at(s0 + long / 2), ox = -f.tz * side, oz = f.tx * side; // away from the road
+      const f = at(s0 + long / 2, side), ox = -f.tz * side, oz = f.tx * side; // away from the road
       const back = front === 'gable' ? [oz, -ox] : [oz, -ox], toward = back[0] * f.tx + back[1] * f.tz > 0 ? 1 : -1;
-      const sh = toward > 0 ? s0 + face / 2 + .8 : s1 - face / 2 - .8, line = (s: number) => at(s).half + VERGE;
-      const set = r() < .42 ? .35 : 1.6 + r() * 2.8, [hx, hz] = beside(sh, side * (line(sh) + set + deepness / 2)), g = at(sh), gx = -g.tz * side, gz = g.tx * side;
+      const sh = toward > 0 ? s0 + face / 2 + .8 : s1 - face / 2 - .8, line = (s: number) => at(s, side).half + VERGE;
+      const set = r() < .42 ? .35 : 1.6 + r() * 2.8, [hx, hz] = beside(sh, side * (line(sh) + set + deepness / 2)), g = at(sh, side), gx = -g.tz * side, gz = g.tx * side;
       const yaw = dwelling(hx, hz, -gx, -gz, { ...base, front, fine: true, porch: front === 'gable' ? 'back' : 'left' });
       const paint = r() < .5 ? base.trim : ([.62, .6, .55] as Rgb), kind: FenceKind = r() < .55 ? 'picket' : r() < .7 ? 'tall' : 'rail';
       const lane = sh + toward * (face / 2 + 2.6); // middle of the gate
-      const facing = (s: number) => { const q = at(s); return Math.atan2(q.tz * side, -q.tx * side); }; // +z looks at the road
+      const facing = (s: number) => { const q = at(s, side); return Math.atan2(q.tz * side, -q.tx * side); }; // +z looks at the road
 
       // the gate
       const [ax, az] = beside(lane, side * line(lane));
@@ -137,10 +184,13 @@ export class Village {
 
       const yard = (s: number, l: number): [number, number, number] => [...beside(s, side * (line(s) + l)), facing(s)];
       const put = (s: number, l: number, turned: number, a: number, h: number, c: number, build: (deep: number) => void) => { const [x, z, y] = yard(s, l); return place(x, z, y + turned, a, h, c, build); };
+      const prop = yaw !== null ? parked[lot++ % parked.length] : null;
+      if (prop) for (const l of [5, 6.5, 8.5, 11]) { const [x, z, y] = yard(lane + toward * .4, l); if (stand(prop, x, z, y + (r() < .6 ? -Math.PI / 2 : Math.PI / 2) + (r() - .5) * .25)) break; }
       const open = lane, behind = set + deepness;
       put(open + toward * 1.5, 13 + r() * 6, r() < .4 ? Math.PI / 2 * -toward : 0, 5 + r() * 2.5, 2.7, 3.6 + r(), (d) => shed(m, 5.6, 3.8, 2.6 + r() * .4, some(['slate', 'tin']), d));
       put(sh, behind + 9 + r() * 3, r() * .3, 1.2, 2.1, 1.3, (d) => shed(m, 1.15, 1.25, 2.1, 'tin', d));
-      if (r() < .75) put(lane + toward * 3.4, 4 + r() * 3, Math.PI / 2, 2.6, 1.3, .7, () => m.either(() => firewood(m), () => m.box(0, .6, 0, 2.6, 1.2, .5, WOOD, [.55, .47, .38], 'z')));
+      const pile = 4 + r() * 3;
+      if (r() < .75 && put(lane + toward * 3.4, pile, Math.PI / 2, 2.2, .5, .8, () => {})) fences.add('logs', beside(lane + toward * 3.4, side * (line(lane) + pile - 1)), beside(lane + toward * 3.4, side * (line(lane) + pile + 1)), height, [1, 1, 1], r);
       if (r() < .3) put(lane + toward * 4.6, 3.4, 0, 1.5, 1.1, 1.5, () => well(m, paint));
       if (r() < .55) put(sh - toward * face * .1, -.55 + (flush0 ? 0 : -.1), 0, 1.7, .5, .5, () => bench(m));
       if (r() < .5) put(lane + toward * 2.5, 9.5, .3, 5, .4, .4, () => m.either(() => laundry(m)));
@@ -153,7 +203,7 @@ export class Village {
     }
     // a second row, only seen between the first
     for (const side of [-1, 1]) for (let s = from + 12; s < to - 10; s += 17 + r() * 14) {
-      const f = at(s), out = f.half + 36 + r() * 26, [x, z] = beside(s, side * out), a = Math.atan2(f.tx, -f.tz) + (r() - .5) * .5;
+      const f = at(s, side), out = f.half + 36 + r() * 26, [x, z] = beside(s, side * out), a = Math.atan2(f.tx, -f.tz) + (r() - .5) * .5;
       dwelling(x, z, -Math.sin(a) * side, Math.cos(a) * side, { ...style(), front: r() < .5 ? 'gable' : 'long', fine: false, porch: 'back' });
       if (m.pos.length > 60_000) flush();
       for (let i = 0; i < 2; i++) tree(x + (r() - .5) * 26, z + (r() - .5) * 26);
@@ -161,6 +211,9 @@ export class Village {
     flush();
     this.group.add(...fences.meshes(), chimneySmoke(tops, detail));
   }
+
+  /** Adds the downloaded models; the village drives the same without them. */
+  async furnish(): Promise<void> { this.group.add(await loadProps(this.spots, this.detail)); }
 
   /** Fence panels that lie on the ground. */
   get broken(): number { return this.fences.broken; }
@@ -224,15 +277,6 @@ function hen(m: Mesher): void {
   for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < n; i++) m.quad(at(j, i), at(j, i + 1), at(j + 1, i + 1), at(j + 1, i), [[0, 0], [0, .1], [.1, .1], [.1, 0]], CLOTH, j === rings.length - 2 ? [.5, .33, .1] : c, 2, [out(i), out(i + 1), out(i + 1), out(i)]);
   m.box(rings[5][0], rings[5][1] + .045, 0, .07, .04, .012, CLOTH, red);
   for (const z of [-.04, .04]) m.box(0, .08, z, .012, .16, .012, CLOTH, [.5, .33, .1], 'y');
-}
-
-function firewood(m: Mesher): void {
-  const r = m.r;
-  for (let j = 0; j < 7; j++) for (let i = 0; i < 14; i++) {
-    const q = .075 + r() * .03;
-    m.at((i - 6.5 + (j % 2) * .5) * .18, .09 + j * .165, (r() - .5) * .06, Math.PI / 2, () => m.log(-.24, .24, 0, 0, q, WOOD, r() < .5 ? [.62, .5, .36] : [.5, .44, .38], 6));
-  }
-  m.at(0, 1.32, 0, 0, () => m.box(0, 0, 0, 2.9, .025, .9, TIN, RAW), .1);
 }
 
 function well(m: Mesher, paint: Rgb): void {
