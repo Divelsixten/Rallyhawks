@@ -145,7 +145,9 @@ export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataText
   const under = smoothstep(.25,.75,wood.add(dirt.g.sub(.5).mul(.6)));
   const kinds = covers(dry as unknown as N,texture(detail,p.div(97)) as unknown as V4,positionWorld.y as unknown as N);
   const earth = EARTH.mul(stone.b.mul(.5).add(stone.a.mul(.5)).add(dirt.r.mul(.3)).add(.3)), bare = kinds.x.mul(smoothstep(.3,.6,stone.g.mul(.5).add(dirt.g.mul(.5))).mul(.4).add(.3));
-  const litter = mix(mix(meadowBase(dry).mul(tint).mul(glints.add(.62)),earth,bare),needles,under);
+  const shaded = coverTone(kinds).mul(.42).add(plumeTone(kinds).mul(.12));
+  const litter = mix(mix(mix(meadowBase(dry),shaded,.75).mul(tint).mul(glints.mul(.5).add(.8)),earth,bare.mul(.5)),needles,under);
+  // seen from afar the ground is the canopy; between the plants close by it is what lies in their shade, in the same colours
   const canopy = mix(canopyTone(kinds,featherCover(kinds,m.a as unknown as N) as unknown as N,light as unknown as N).mul(tint).mul(glints.add(1)),needles.mul(1.1),under.mul(.6));
   const grass = mix(litter,canopy,smoothstep(26,95,eye.div(plantReach)));
   const patch = poppyCover(m.a.add(strand.g.sub(.5).mul(.2)),texture(detail,p.div(61)).g);
