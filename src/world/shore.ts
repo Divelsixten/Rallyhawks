@@ -7,26 +7,33 @@ import { material } from './deadwood';
 import { mulberry32, noise } from './relief';
 import { stone } from './roadFloor';
 import { HALF_WORLD, WATER_Y } from './terrain';
-import { WIND, gustAt, type N, type V2, type V3 } from './vegetation';
+import { WIND, gustAt, upNormal, type N, type V2, type V3 } from './vegetation';
 
 const CELL = 90; // m: reeds are culled in squares
 
-/** A clump of reed: arching blades and a few stems with brown plumes. aBend: 0 at the foot, 1 at the tip. */
+/** A clump of reed: arching blades and stems with golden plumes. aBend: 0 at the foot, 1 at the tip. */
 function reed(r: () => number): THREE.BufferGeometry {
   const p: number[] = [], c: number[] = [], bend: number[] = [], index: number[] = [];
   const strip = (x: number, z: number, h: number, w: number, lean: number, plume: boolean) => {
     const a = r() * 6.283, ux = Math.cos(a), uz = Math.sin(a), first = p.length / 3, dry = r();
-    const rows = plume ? [[0, .5, 0], [.76, .4, .1], [.8, 2.6, .12], [1, .3, .34]] : [[0, 1, 0], [.45, .95, .16], [.8, .6, .6], [1, 0, 1]];
+    const rows = plume ? [[0, .5, 0], [.5, .45, .06], [.75, .35, .14], [.96, .2, .27]] : [[0, 1, 0], [.45, .95, .16], [.8, .6, .6], [1, 0, 1]];
     for (const [t, wide, over] of rows) for (const side of [-1, 1]) {
       p.push(x + ux * lean * over - uz * side * w * wide, h * (t - (plume ? 0 : .12 * over)), z + uz * lean * over + ux * side * w * wide);
       bend.push(t);
-      const brown = plume && t > .77, k = .4 + .6 * t;
-      c.push(...(brown ? [.2, .125, .08] : [.17 + .2 * dry * k, .19 + .11 * k, .06 + .04 * dry]));
+      const k = .4 + .6 * t;
+      c.push(.13 + .15 * dry * k, .14 + .09 * k, .045 + .035 * dry);
     }
     for (let i = 0; i < 3; i++) { const k = first + 2 * i; index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+    // a loose tassel: slender tufts off the upper stem, all hanging over to one side
+    if (plume) for (let b = 0; b < 13; b++) {
+      const f = b / 12, t = .76 + .2 * f, over = lean * (.14 + .13 * f), long = (.3 - .12 * f) * (.7 + r() * .6), turn = a + (r() - .5) * 2.6 * (1 - f * .6), vx = Math.cos(turn), vz = Math.sin(turn), wide = .007 + r() * .006, k = p.length / 3, tone = .8 + r() * .45;
+      const at = (q: number, side: number, rise: number) => { p.push(x + ux * over + vx * long * q - vz * side * wide, h * t + long * rise, z + uz * over + vz * long * q + vx * side * wide); bend.push(t + .1 * q); c.push(.33 * tone, .245 * tone, .125 * tone); };
+      at(0, 0, 0); at(.42, -1, .3); at(.42, 1, .3); at(.95, 0, .12);
+      index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+    }
   };
   for (let i = 0; i < 24; i++) {
-    const a = r() * 6.283, d = Math.sqrt(r()) * .5, plume = i % 8 === 0;
+    const a = r() * 6.283, d = Math.sqrt(r()) * .5, plume = i % 4 === 0;
     strip(Math.cos(a) * d, Math.sin(a) * d, (plume ? 1.9 : 1.2) + r() * .55, plume ? .011 : .013 + r() * .008, .3 + r() * .5, plume);
   }
   const g = new THREE.BufferGeometry(), up = new Float32Array(p.length);
@@ -73,6 +80,7 @@ export function buildShore(height: (x: number, z: number) => number, roads: Path
   const leaf = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide, vertexColors: true });
   const bend = attribute('aBend', 'float') as unknown as N, here = vec2(positionLocal.x, positionLocal.z) as unknown as V2;
   const gust = gustAt(here, positionLocal.x.mul(.7) as unknown as N), push = WIND.mul(gust.mul(.42).add(.05)).mul(bend.mul(bend));
+  leaf.normalNode = upNormal; // both sides alike
   leaf.positionNode = (positionLocal as unknown as V3).add(vec3(push.x, push.x.abs().mul(-.25), push.y));
   const shape = reed(r), tone = new THREE.Color();
   for (const list of reeds.values()) {

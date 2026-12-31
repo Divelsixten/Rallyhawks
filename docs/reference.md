@@ -54,7 +54,7 @@ The outer hills follow a coarser survey of the region. The ranges on the skyline
 - `src/world/foliage.ts` holds the atlas of twigs and leaves and the four barks. Spruce twigs and bark are photographs (`public/assets/twigs.webp`, `bark.webp`, made by `tools/convert/foliage.py`), larch and birch leaves are painted at load time; if the photographs are missing, painted twigs and plain bark take their place. Its mip levels keep their coverage, so crowns do not thin out with distance.
 - `src/world/trees.ts` models spruce, larch, birch and snags from seeds in three details (close, middle, shadow) and draws a picture of each for the distance.
 - `src/world/forest.ts` decides where which tree stands, colours every tree and bough on its own, bends them in the wind (`blown`) and swaps the details through a dither.
-- `src/world/grass.ts` grows leaves, feather grass and ears; `grassPatches` in `meadow.ts` lays out the blue, russet and fresh green patches for the plants and the terrain alike.
+- `covers` in `meadow.ts` says what grows where: grey-green tussocks with bare soil on dry knolls, tall ripe feather grass, lush meadow in the hollows, reed on wet ground. `src/world/grass.ts` draws all four as photographed tufts (`public/assets/grass.webp`, made by `tools/convert/grass.py`), lower beside the road so that bends stay in sight. The terrain takes the same colours in the distance.
 - `src/world/herbs.ts` holds the flowering herbs of the steppe and the ferns and fireweed of the woods.
 
 - `src/world/deadwood.ts` lays fallen trunks, stumps and mossy boulders between the trees, with colliders near the road.

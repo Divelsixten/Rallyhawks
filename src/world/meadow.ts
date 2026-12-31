@@ -1,6 +1,6 @@
 // The same air mass moves the instanced plants and the colour on distant slopes.
 import * as THREE from 'three/webgpu';
-import { cameraPosition, dot, float, uniform, length, mix, positionWorld, saturate, sin, smoothstep, texture, time, vec2, vec3 } from 'three/tsl';
+import { cameraPosition, dot, float, uniform, length, mix, positionWorld, saturate, sin, smoothstep, texture, time, vec2, vec3, vec4 } from 'three/tsl';
 import { buildCoverMap } from './relief';
 import { U } from '../look/uniforms';
 
@@ -27,9 +27,22 @@ export function meadowBase(dry: N) {
   return mix(vec3(.05,.078,.028),vec3(.115,.118,.046),dry);
 }
 
-/** Leaves in early summer, when the poppies bloom: lush in the hollows, olive on the dry crests. */
-export function strawTone(dry: N) {
-  return mix(vec3(.098,.162,.044),vec3(.205,.226,.074),dry);
+/**
+ * What grows where, 0..1 each and together 1: x short grey-green tussocks with bare soil between them on dry knolls,
+ * y tall ripe feather grass, z lush green hollows, w reed on wet ground. `field` is the detail map at 97 m, `y` the height above the lake.
+ */
+export function covers(dry: N, field: V4, y: N): V4 {
+  const v = dry.add(field.r.sub(.5).mul(.8)), knoll = smoothstep(.64,.82,v), dryish = smoothstep(.36,.54,v);
+  const land = smoothstep(.6,1.9,y.add(field.g.sub(.5).mul(3.5))).max(smoothstep(.46,.56,field.r));
+  return vec4(knoll.mul(land),dryish.sub(knoll).max(0).mul(land),float(1).sub(dryish).mul(land),float(1).sub(land)) as V4;
+}
+
+/** One value for each kind of cover, blended. */
+export const perCover = (c: V4, knoll: number, gold: number, lush: number, reed: number): N => dot(c,vec4(knoll,gold,lush,reed)) as N;
+
+/** Leaves in early summer. */
+export function coverTone(c: V4): V3 {
+  return vec3(.2,.212,.125).mul(c.x).add(vec3(.3,.25,.1).mul(c.y)).add(vec3(.15,.2,.05).mul(c.z)).add(vec3(.158,.19,.06).mul(c.w)) as V3;
 }
 
 /** 0..1 each: patches of blue fescue, brome in ear, fresh couch grass. `s` is the detail map at 43 m, `own` a plant's own offset. */
@@ -49,17 +62,20 @@ export function woodFloor(moss: N, grain: N): V3 {
   return mix(vec3(.105,.066,.038),vec3(.085,.105,.032),moss).mul(grain) as V3;
 }
 
-/** Pale feather-grass plumes (Stipa), the bright strokes of the steppe. */
-export const PLUME = vec3(.36,.345,.2);
+/** Plumes: pale gold on the feather grass (Stipa), the bright strokes of the steppe, and brown gold on the reed. */
+export const plumeTone = (c: V4): V3 => mix(vec3(.35,.29,.145),vec3(.36,.25,.12),c.w) as V3;
 
-/** Where feather grass stands, 0..1: broad drifts, a few stems everywhere, hardly any among the poppies or in the damp woods. */
-export function featherCover(drift: N, poppy: N, dry: N) {
-  return smoothstep(.44,.66,drift).mul(.66).add(.06).mul(float(1).sub(poppy.mul(.9))).mul(smoothstep(.22,.42,dry));
+/** Share of the stems that carry plumes, 0..1; hardly any among the poppies. */
+export function featherCover(c: V4, poppy: N) {
+  return perCover(c,.12,.78,.02,.75).mul(float(1).sub(poppy.mul(.9)));
 }
 
+/** Bare earth between the tussocks. */
+const EARTH = vec3(.165,.128,.084);
+
 /** The closed canopy seen from far away. The far tufts and the bare terrain beyond them share it. */
-export function canopyTone(dry: N, feather: N, gust: N) {
-  return mix(strawTone(dry).mul(.74),PLUME.mul(.78),feather.mul(.42)).mul(gust.mul(.46).add(.72));
+export function canopyTone(c: V4, feather: N, gust: N) {
+  return mix(mix(coverTone(c).mul(.76),EARTH,c.x.mul(.22)),plumeTone(c).mul(.78),feather.mul(.42)).mul(gust.mul(.46).add(.72));
 }
 
 /** Where poppies stand, 0..1: the baked drifts, broken up by clearings (`patch` = detail.g at 61 m). */
@@ -127,8 +143,10 @@ export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataText
   const moss = smoothstep(.42,.62,dirt.r.mul(.6).add(dirt.g.mul(.4)));
   const needles = woodFloor(moss as unknown as N,stone.b.mul(.75).add(stone.a.mul(.55)).add(.35) as unknown as N);
   const under = smoothstep(.25,.75,wood.add(dirt.g.sub(.5).mul(.6)));
-  const litter = mix(meadowBase(dry).mul(tint).mul(glints.add(.62)),needles,under);
-  const canopy = mix(canopyTone(dry,featherCover(drift.r,m.a,m.b),light).mul(tint).mul(glints.add(1)),needles.mul(1.1),under.mul(.6));
+  const kinds = covers(dry as unknown as N,texture(detail,p.div(97)) as unknown as V4,positionWorld.y as unknown as N);
+  const earth = EARTH.mul(stone.b.mul(.5).add(stone.a.mul(.5)).add(dirt.r.mul(.3)).add(.3)), bare = kinds.x.mul(smoothstep(.3,.6,stone.g.mul(.5).add(dirt.g.mul(.5))).mul(.4).add(.3));
+  const litter = mix(mix(meadowBase(dry).mul(tint).mul(glints.add(.62)),earth,bare),needles,under);
+  const canopy = mix(canopyTone(kinds,featherCover(kinds,m.a as unknown as N) as unknown as N,light as unknown as N).mul(tint).mul(glints.add(1)),needles.mul(1.1),under.mul(.6));
   const grass = mix(litter,canopy,smoothstep(26,95,eye.div(plantReach)));
   const patch = poppyCover(m.a.add(strand.g.sub(.5).mul(.2)),texture(detail,p.div(61)).g);
   const haze = smoothstep(.22,.76,stone.g.mul(.45).add(strand.g.mul(.25)).add(drift.g.mul(.3)));
