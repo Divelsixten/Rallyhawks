@@ -5,6 +5,7 @@ import * as THREE from 'three/webgpu';
 import { load, loadCar, publicUrl, type CameraData } from './data';
 import { BodyLean } from './car/bodyLean';
 import { loadCarModel } from './car/carModel';
+import { Instruments } from './car/instruments';
 import { Passenger } from './car/passenger';
 import { ChaseCamera, type CarState } from './camera/chaseCamera';
 import { Controls } from './input/controls';
@@ -85,6 +86,8 @@ async function main() {
   const lean = new BodyLean();
   const passenger = model.seat ? await Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)) : null;
   if (passenger) model.board(passenger.root);
+  const instruments = model.seat ? new Instruments() : null;
+  if (instruments) model.board(instruments.root);
   const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, CAR_ID);
   const vehicle = new Vehicle(rapier, world, tuning, playground.surfaceAt, car.wheel_pos_cm);
   vehicle.soil = playground.soils;
@@ -240,6 +243,7 @@ async function main() {
     camState.accel!.right = sideways * held;
     passenger?.update(dt, vehicle.accelFwd * held, sideways * held, chase.inside && mouse.yaw > .6 && mouse.yaw < 1.9);
     passenger?.tablet.update(dt, sim.renderPos.x, sim.renderPos.z);
+    instruments?.update(dt, { kmh: vehicle.speedKmh, rpm: vehicle.rpm, load: vehicle.input.throttle, gear: vehicle.gear, lap: clock.elapsed }, chase.inside);
     model.root.updateMatrixWorld(true);
     postU.toCar.value.copy(model.root.matrixWorld).invert();
 
