@@ -237,7 +237,7 @@ function buildSteppeScenery(course: Course, soil: [number, number], baked: Baked
     mesh.count++;
   };
   const batch = (name:string, geometry:THREE.BufferGeometry, count:number, shadows=true) => {
-    const material = new THREE.MeshStandardNodeMaterial({roughness:.98,flatShading:true});
+    const material = new THREE.MeshLambertNodeMaterial({flatShading:true});
     const mesh = new THREE.InstancedMesh(geometry,material,count);
     mesh.name = name;
     mesh.count = 0;

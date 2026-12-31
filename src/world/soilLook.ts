@@ -2,7 +2,7 @@
 import * as THREE from 'three/webgpu';
 import {
   attribute, cameraPosition, cameraViewMatrix, dot, float, fract, length, max, mix, normalize, positionGeometry, positionWorld,
-  saturate, sin, smoothstep, texture, time, uniform, uv, vec2, vec3, vec4,
+  saturate, sin, smoothstep, specularColor, specularColorBlended, specularF90, texture, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { fogU } from '../look/fog';
 import { carShade } from './meadow';
@@ -73,8 +73,19 @@ export const soilMaterial = (soil: Soil, detail: THREE.DataTexture, plain: V3) =
 /** The road beyond: the same earth in its usual state, without the map. Steps aside where `shown` is. */
 export const farMaterial = (soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown) => ground(soil, detail, plain, shown);
 
+/** Only damp earth shines. Dry ground has no sheen at all: against the low sun it would lie over everything as a pale veil. */
+class Earth extends THREE.MeshStandardNodeMaterial {
+  wet: N = float(0) as unknown as N;
+  setupSpecular(): void {
+    const f0 = this.wet.mul(.04);
+    (specularColor as unknown as V3).assign(vec3(f0));
+    (specularColorBlended as unknown as V3).assign(vec3(f0));
+    (specularF90 as unknown as N).assign(this.wet);
+  }
+}
+
 function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown | null): THREE.MeshStandardNodeMaterial {
-  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
+  const mat = new Earth({ metalness: 0 });
   const at = uv() as unknown as V2, map = soil.texture, { track } = soil;
   const step = vec2(1 / map.image.width, 1 / map.image.height);
   // skirts hang below the ground to hide the seams between levels of detail
@@ -196,6 +207,7 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown |
   else if (!track.closed) mat.maskNode = shows;
   const shared = track.fade > 1 ? smoothstep(.2, 2.1, spot.z) as unknown as N : float(1);
   mat.colorNode = mix(plain, tone, own.mul(shared)).mul(float(1).sub(carShade(p)));
-  mat.roughnessNode = mix(float(1), float(.66), damp.mul(own).mul(earth));
+  mat.wet = damp.mul(own).mul(earth) as unknown as N;
+  mat.roughnessNode = mix(float(1), float(.66), mat.wet);
   return mat;
 }

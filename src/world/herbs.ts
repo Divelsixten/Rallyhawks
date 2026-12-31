@@ -148,8 +148,8 @@ function patchGeometry(close: boolean, wood: boolean): THREE.BufferGeometry {
   return geo;
 }
 
-function herbMaterial(g: Ground, atlas: THREE.DataTexture, spacing: number, from: [number, number] | null, to: [number, number]): THREE.MeshStandardNodeMaterial {
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
+function herbMaterial(g: Ground, atlas: THREE.DataTexture, spacing: number, from: [number, number] | null, to: [number, number]): THREE.MeshLambertNodeMaterial {
+  const mat = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide }); // no sheen: against the low sun it lies over the blades as one flat veil
   const own = attribute('aCell', 'vec4') as unknown as V4, tint = attribute('aColour', 'vec3') as unknown as V3, local = positionGeometry as unknown as V3;
   const cell = worldCell(own.xy as unknown as V2), rnd = cellRandom(cell.add(own.z.mul(77)).add(1290) as unknown as V2).toVar();
   const centre = cell.add(.5).add(rnd.xy.sub(.5).mul(.95)).mul(spacing).toVar() as unknown as V2;

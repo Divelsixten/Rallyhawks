@@ -220,8 +220,8 @@ function turned(v: V3, yaw: N, tilt: N): V3 {
   return vec3(a.x.mul(cos(yaw)).add(a.z.mul(sin(yaw))), a.y, a.z.mul(cos(yaw)).sub(a.x.mul(sin(yaw)))) as V3;
 }
 
-function stoneMaterial(soil: Soil): THREE.MeshStandardNodeMaterial {
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: .95, metalness: 0 });
+function stoneMaterial(soil: Soil): THREE.MeshLambertNodeMaterial {
+  const mat = new THREE.MeshLambertNodeMaterial();
   const local = positionGeometry as unknown as V3, place = root(), where = lie(), tone = kind();
   const lift = soilAt(soil, where.xy as unknown as V2).r as unknown as N;
   const shape = turned(local.mul(place.w) as unknown as V3, where.w as unknown as N, tone.y as unknown as N).toVar() as unknown as V3;

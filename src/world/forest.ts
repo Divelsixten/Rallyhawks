@@ -4,7 +4,7 @@
 import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {
-  atan, attribute, cameraPosition, cameraViewMatrix, cos, cross, dot, float, interleavedGradientNoise, length, mix, normalLocal, normalize, positionGeometry,
+  atan, attribute, cameraPosition, cameraViewMatrix, cos, cross, dot, float, hash, interleavedGradientNoise, length, mix, normalLocal, normalize, positionGeometry,
   pow, saturate, screenCoordinate, sin, smoothstep, step, texture, time, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { fogU } from '../look/fog';
@@ -86,6 +86,9 @@ export function plantForest(height: Height, roads: PathIndex[], rng: () => numbe
   return trees;
 }
 
+/** The low sun throws the middle of a tree's shadow this far (m); its distance decides whether the shadow is drawn. */
+const THROW = 25;
+
 /** Per tree: aAt = foot and yaw, aHow = scale, height scale, tone, lean, aKind = kind, picture, half width and height of its frame (m). */
 const FLOATS = { aAt: 4, aHow: 4, aKind: 4 } as const;
 type Slots = Record<keyof typeof FLOATS, THREE.InstancedBufferAttribute>;
@@ -136,8 +139,8 @@ const at = attribute('aAt', 'vec4') as unknown as V4, how = attribute('aHow', 'v
 const own = at.x.mul(.731).add(at.z.mul(.417)).fract() as unknown as N;
 const is = (k: number): N => step(.5, float(1).sub(kind.x.sub(k).abs())) as N;
 
-/** How far the wind carries a point of the tree: the trunk bends from the root, boughs bob and twigs rustle. `flex`, `phase`: see aPart. */
-function blown(local: V3, gust: N, flex: N, phase: N): V3 {
+/** How far the wind carries a point of the tree: the trunk bends from the root, boughs bob and twigs rustle (not in the shadows: their maps are too coarse, it would only flicker). `flex`, `phase`: see aPart. */
+function blown(local: V3, gust: N, flex: N, phase: N, calm = false): V3 {
   const t = time.mul(U.wind), beat = own.mul(6.283), p = phase.mul(6.283).add(beat);
   // the trunk swings slowly around the push of the gust; slim birches give way more, dead wood hardly
   const supple = is(BIRCH).mul(.75).add(1).sub(is(SNAG).mul(.8));
@@ -151,7 +154,7 @@ function blown(local: V3, gust: N, flex: N, phase: N): V3 {
   ).mul(shiver);
   const drag = WIND.mul(gust.mul(.28));
   return vec3(bend.x, dot(bend, bend).mul(-.06), bend.y)
-    .add(vec3(drag.x, bob.sub(gust.mul(.06)), drag.y).add(rustle).mul(flex)) as V3;
+    .add(vec3(drag.x, bob.mul(calm ? .4 : 1).sub(gust.mul(.06)), drag.y).add(calm ? vec3(0) : rustle).mul(flex)) as V3;
 }
 const max0 = (v: unknown): N => (v as N).max(0) as N;
 
@@ -201,12 +204,14 @@ function modelMaterial(atlas: THREE.DataTexture, detail: Detail, from: [number, 
   const local = about((positionGeometry as unknown as V3).mul(vec3(how.x, how.y, how.x)) as V3).toVar() as unknown as V3;
   const gust = gustAt(at.xz as unknown as V2, own.mul(2) as unknown as N).toVar() as unknown as N;
   const stand = vec3(cos(at.w), 0, sin(at.w)).mul(local.y.max(0).mul(how.w));
-  const placed = at.xyz.add(local).add(stand).add(blown(local, gust, part.z.mul(how.x) as unknown as N, part.w as unknown as N)) as unknown as V3;
+  const placed = at.xyz.add(local).add(stand).add(blown(local, gust, part.z.mul(how.x) as unknown as N, part.w as unknown as N, detail === 2)) as unknown as V3;
   const picture = texture(atlas, uv()), solid = picture.a.greaterThan(.5).or(part.x.greaterThan(.5));
   if (detail === 2) {
     mat.positionNode = vec3(0, -1e5, 0); // only ever seen by the sun
     mat.castShadowPositionNode = placed;
-    mat.maskShadowNode = solid;
+    // far shadows gather leaf by leaf instead of popping up
+    const grain = hash(uv().mul(48).floor().dot(vec2(1, 57)).add(own.mul(977)));
+    mat.maskShadowNode = solid.and(grain.greaterThan(smoothstep(to[0], to[1], length(at.xz.sub(normalize(fogU.toSun.xz).mul(THROW)).sub(U.camPos.xz)))));
     return mat;
   }
   mat.positionNode = placed;
@@ -277,7 +282,7 @@ export class Forest {
   setQuality(q: PlantQuality): void {
     for (const c of [...this.near, ...this.mid, ...this.shade, this.far]) if (c) { this.group.remove(c.mesh); c.dispose(); }
     const near: [number, number] = [30 * q.reach, 40 * q.reach], mid: [number, number] = [92 * q.reach, 112 * q.reach];
-    this.reach = { near: near[1], mid: mid[1], shade: 105 * q.reach };
+    this.reach = { near: near[1], mid: mid[1], shade: 135 * q.reach };
     const count = TREES.map((_, v) => this.trees.filter((t) => t.variant === v).length);
     const layer = (name: string, d: Detail, material: THREE.Material) => TREES.map((_, v) => {
       const c = new Copies(name, this.shapes[v][d], material, count[v]);
@@ -288,7 +293,7 @@ export class Forest {
     });
     this.near = layer('trees-near', 0, modelMaterial(this.atlas, 0, null, near));
     this.mid = layer('trees-mid', 1, modelMaterial(this.atlas, 1, near, mid));
-    this.shade = layer('trees-shade', 2, modelMaterial(this.atlas, 2, null, mid));
+    this.shade = layer('trees-shade', 2, modelMaterial(this.atlas, 2, null, [this.reach.shade * .75, this.reach.shade]));
     const card = new THREE.PlaneGeometry(2, 1).translate(0, .5, 0);
     this.far = new Copies('trees-far', card, pictureMaterial(this.strip, mid), this.trees.length);
     this.group.add(this.far.mesh);
@@ -301,10 +306,11 @@ export class Forest {
     const from = (t: Tree) => Math.hypot(t.x - eye.x, t.z - eye.z);
     if (!(Math.hypot(this.settled.x - eye.x, this.settled.z - eye.z) < SLACK)) {
       this.settled.copy(eye);
-      const near = this.trees.filter((t) => from(t) < Math.max(reach.mid, reach.shade) + SLACK);
+      const near = this.trees.filter((t) => from(t) < Math.max(reach.mid, reach.shade + THROW) + SLACK);
+      const sun = fogU.toSun.value, k = THROW / Math.hypot(sun.x, sun.z), shadow = (t: Tree) => Math.hypot(t.x - sun.x * k - eye.x, t.z - sun.z * k - eye.z);
       this.around = near;
       this.far.fill(this.trees.filter((t) => from(t) > reach.mid * .8 - SLACK));
-      this.shade.forEach((c, v) => c.fill(near.filter((t) => t.variant === v && from(t) < reach.shade)));
+      this.shade.forEach((c, v) => c.fill(near.filter((t) => t.variant === v && shadow(t) < reach.shade + SLACK)));
     }
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);

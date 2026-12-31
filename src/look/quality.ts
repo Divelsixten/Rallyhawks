@@ -16,7 +16,7 @@ export interface Quality extends PostQuality {
 
 export const QUALITY: Record<string, Quality> = {
   high: {
-    ao: 0.5, aoSamples: 12, dofTaps: 12, shaftTaps: 20, bloom: true, msaa: 4, cascades: 3, nightCascades: 1, headlightShadows: false,
+    ao: 0.5, aoSamples: 12, dofTaps: 12, shaftTaps: 20, bloom: true, msaa: 4, cascades: 2, nightCascades: 1, headlightShadows: false,
     shadowMap: 2048, shadowFar: 170, scale: 1, postFog: false, plants: { spacing: 1, reach: 1 },
   },
   medium: {
