@@ -33,7 +33,7 @@ export class SoilGround {
     this.material = soilMaterial(soil, detail, plain);
     const far = farMaterial(soil, detail, plain, this.shown), { track } = soil;
     for (let t = 0; t < track.tiles; t += GROUP) {
-      const parts = Array.from({ length: Math.min(GROUP, track.tiles - t) }, (_, i) => t + i).filter((i) => !track.bare(i)).map((i) => ribbon(track, base, i, 25, 20));
+      const parts = Array.from({ length: Math.min(GROUP, track.tiles - t) }, (_, i) => t + i).filter((i) => !track.bare(i)).map((i) => ribbon(track, base, i, 25, 20, undefined, track.slabs && (i + 1) * ROWS * track.step > track.slabs.from && i * ROWS * track.step < track.slabs.to ? .06 : 0));
       const mesh = new THREE.Mesh(mergeGeometries(parts), far);
       mesh.receiveShadow = true;
       this.group.add(mesh);
@@ -104,7 +104,7 @@ export class SoilGround {
 }
 
 /** One tile of plain road surface; the vertex shader adds the soil. Skirts close the seams between levels. */
-function ribbon(track: Track, base: Height, tile: number, step: number, wide: number, index?: THREE.BufferAttribute): THREE.BufferGeometry {
+function ribbon(track: Track, base: Height, tile: number, step: number, wide: number, index?: THREE.BufferAttribute, sunk = 0): THREE.BufferGeometry {
   const nl = Math.round(NL / wide), ns = ROWS / step | 0, rows = ns + (ROWS % step ? 2 : 1);
   const n = nl + 1, count = n * (rows + 2), first = tile * ROWS, slot = tile % track.ring * ROWS, all = track.ring * ROWS;
   const position = new Float32Array(3 * count), up = new Float32Array(3 * count), along = new Float32Array(3 * count), spot = new Float32Array(4 * count), way = new Float32Array(3 * count), uv = new Float32Array(2 * count);
@@ -132,7 +132,7 @@ function ribbon(track: Track, base: Height, tile: number, step: number, wide: nu
     }
   };
   // the rim dives under the terrain
-  for (let j = 0; j < rows; j++) add(j, 0, .1);
+  for (let j = 0; j < rows; j++) add(j, sunk, .1);
   add(0, .12, .12);
   add(rows - 1, .12, .12);
   const geo = new THREE.BufferGeometry();

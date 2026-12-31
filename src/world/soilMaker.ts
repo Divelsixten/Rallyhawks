@@ -1,7 +1,7 @@
 // Makes the ground of a road before the first start, tile by tile: laid, worn in by yesterday's rally, weathered and
 // strewn with stones and plants. Every tile depends on nothing but the road, so the worker, the main thread and
 // all clients get the same one.
-import { blend, hash as lattice, mulberry32, noise, sat } from './numbers';
+import { blend, cellHash, hash as lattice, mulberry32, noise, sat } from './numbers';
 import { CELL, HALF, NL, ROWS, Track, type Frame } from './soilTrack';
 
 /** How the ground gives way. The one place to tune its feel (metres unless noted). */
@@ -31,11 +31,6 @@ export type Lots = Record<string, Float32Array>;
 export const LOT = 8;
 export interface Tile extends Layers { tile: number; lots: Lots }
 
-export const cellHash = (n: number) => {
-  let h = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d);
-  h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
-  return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
-};
 const bell = (d: number, w: number) => Math.exp(-((d / w) ** 2));
 
 const APRON = 15; // rows before and after a tile that are made with it, so that neighbours agree
@@ -66,6 +61,7 @@ export class SoilMaker {
     this.weather();
     this.drive(50, 3, .9, .4);
     this.flood();
+    this.pave();
     const lots = this.strew(tile), cut = (a: Float32Array) => a.slice(APRON * NL, (APRON + ROWS) * NL);
     return { tile, h: cut(this.h), fresh: cut(this.fresh), pack: cut(this.pack), cover: cut(this.cover), floor: cut(this.floor), lots };
   }
@@ -262,6 +258,41 @@ export class SoilMaker {
     }
   }
 
+  /** Under the airstrip the earth lies below the slabs, except where it has blown over them or a slab is gone. */
+  private pave(): void {
+    const { track, h, floor, fresh, pack, cover } = this, { slabs } = track;
+    if (!slabs) return;
+    for (let j = 0; j < J; j++) {
+      const s = (this.first + j + .5) * track.step;
+      if (s < slabs.from || s >= slabs.to) continue;
+      const { x, z, tx, tz } = track.frame(s, this.f);
+      for (let i = 0; i < NL; i++) {
+        const l = (i + .5) * CELL - HALF, k = i + j * NL, top = slabs.top(s, l);
+        if (Math.abs(l) > 6) continue;
+        const u = x - tz * l, v = z + tx * l, drift = slabs.drift(s, l, u, v);
+        cover[k] = 0;
+        fresh[k] = 0;
+        if (slabs.at(s, l)?.loose) { // hollow
+          h[k] = floor[k] = -.13;
+          pack[k] = .6;
+        } else if (top < 0) { // a joint or a hole
+          h[k] = blend(slabs.joint(s, l) < .1 ? .012 : -.03, Math.min(h[k] * .6 - .008, .03), sat(Math.abs(h[k]) * 6 + drift));
+          floor[k] = Math.min(h[k], -.05);
+          pack[k] = .5;
+          cover[k] = noise(u / 1.9 + 3, v / 1.9) > .4 ? .8 : .2;
+        } else {
+          h[k] = drift > .02 ? top - .03 + drift * (.035 + .03 * noise(u / .35, v / .35)) : -.05;
+          floor[k] = -.05;
+          pack[k] = .55 - drift * .3;
+          if (slabs.joint(s, l) < .1) { // earth fills the joints; what grows here has its roots in them
+            cover[k] = 1;
+            h[k] = Math.max(h[k], top - .014);
+          }
+        }
+      }
+    }
+  }
+
   /** Rock or root: the soil cannot sink below `top` (m over the plain road) here, and lies against it. */
   private harden(s: number, l: number, radius: number, top: number): void {
     const { h, floor, first } = this, { step } = this.track, n = Math.ceil(radius / CELL) + 1, i0 = Math.floor((l + HALF) / CELL), j0 = Math.floor(s / step) - first;
@@ -287,7 +318,7 @@ export class SoilMaker {
         const s = from + clear + r() * (long - 2 * clear), l = (r() * 2 - 1) * (HALF - .7), keep = r();
         if (Track.across(l) < .5 || (!track.closed && track.weight(s, l) < .5)) continue;
         const k = at(s, l), earth = track.earth(s);
-        if (keep >= chance(s, l, k, earth)) continue;
+        if (keep >= chance(s, l, k, earth) || (track.slabs && Math.abs(l) < 6.1 && h[k] < track.slabs.top(s, l))) continue;
         const q = [s, l, size(), 0, r() * 6.283, (r() - .5) * .5, r(), earth];
         more(q, k, earth);
         out.push(...q);
@@ -330,6 +361,18 @@ export class SoilMaker {
     };
     plant(green, (e) => e);
     plant(dry, (e) => 1 - e);
+    if (track.slabs) { // grass and herbs in the joints
+      const { slabs } = track, out: Record<string, number[]> = { straw: [], sage: [] };
+      for (let i = 0; i < 420; i++) {
+        const lengthwise = r() < .62, c = Math.floor(r() * 7), l = (lengthwise ? (c - 3) * 2 : (c + r() - 3) * 2) + (r() - .5) * .05;
+        const s = lengthwise ? from + r() * long : slabs.from + (Math.round((from + r() * long - slabs.from) / 6 - (c % 2) / 2) + (c % 2) / 2) * 6 + (r() - .5) * .05, keep = r();
+        if (s < Math.max(from, slabs.from) + .02 || s > Math.min(from + long, slabs.to) - .02 || Math.abs(l) > 6.05) continue;
+        if (slabs.at(s + .06, l + .06)?.loose || slabs.at(s - .06, l - .06)?.loose) continue;
+        const lanes = 1 - .75 * bell(Math.abs(l) - .8, .7);
+        if (keep < (.12 + drift(s, l, 2.3, 37)) * lanes) out[r() < .07 ? 'sage' : 'straw'].push(s, l, 1 + r() * 1.1, .01, r() * 6.283, (r() - .5) * .2, .78 + r() * .45, 1);
+      }
+      for (const [name, list] of Object.entries(out)) if (list.length) lots[name] = Float32Array.from([...(lots[name] ?? []), ...list]);
+    }
     sow('litter', 120, (_s, _l, k, e) => (.75 - pack[k] * .8) * e, () => .9 + r() * .8, (q) => { q[5] = 0; q[6] = .75 + r() * .6; q[7] = 0; });
 
     // here and there a root creeps across the road; the wheels feel it

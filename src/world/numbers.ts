@@ -27,3 +27,10 @@ export function noise(x: number, z: number, mask = -1) {
   return blend(blend(hash(i & mask, j & mask), hash((i + 1) & mask, j & mask), a),
     blend(hash(i & mask, (j + 1) & mask), hash((i + 1) & mask, (j + 1) & mask), a), b);
 }
+
+/** 0..1 from one whole number. */
+export const cellHash = (n: number) => {
+  let h = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d);
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+  return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
+};

@@ -42,6 +42,8 @@ export interface SoilHit {
   drag: number;
   /** 1 = damp forest floor, 0 = dry gravel. */
   earth: number;
+  /** What lies there instead of the road's own surface. */
+  surface?: Surface;
   /** Slope across the road of what wheels have worn into it (rise per metre), and the way it falls (x, z). */
   rut: number;
   rutX: number;
@@ -601,7 +603,7 @@ export class Vehicle {
       w.compression = d.raise - e;
       w.contactPoint.copy(top).addScaledVector(down, distance);
       w.normal.set(normal.x, normal.y, normal.z);
-      w.surface = this.surfaceAt(hit?.collider ?? null, (hit as { featureId?: number } | null)?.featureId, w.contactPoint);
+      w.surface = soft?.surface ?? this.surfaceAt(hit?.collider ?? null, (hit as { featureId?: number } | null)?.featureId, w.contactPoint);
       this.wheelsInContact++;
     }
     // snow: ice under the wheels on the road surfaces (UE UpdateIce)
