@@ -128,7 +128,7 @@ export class SoilMaker {
           const wood = big[i] * .075 + mid[i] * .035 + small * .016 + verge * .05 - hole[i] * .07 * (1 - verge) + .03 * bell(l, .5);
           const heap = bell(edge[i] + .3 + mid[i] * .5, .38) * (.35 + (mid[i] + big[i]) * .9);
           const stone = big[i] * .06 + mid[i] * .026 + small * .02 + verge * .035 - hole[i] * .045 * (1 - verge) + .028 * bell(l - wander * .5, .42) + .075 * Math.max(0, heap)
-            + wave * .013 * brakes * (1 - verge) * sat(.9 + big[i] * 1.6) - runs * .085 * bell(l - gully - mid[i] * .25, .1 + .05 * runs) * (1 - verge * .6);
+            + wave * .013 * brakes * (1 - verge) * sat(.9 + big[i] * 1.6) - runs * .07 * bell(l - gully - mid[i] * .12, .15 + .08 * runs) * (1 - verge * .6);
           h[k] = w * blend(stone, wood, earth);
           // shallower towards the rim, where the terrain mesh comes back up
           floor[k] = -deep * w * blend(1, .55, verge) * (1 - .6 * sat((Math.abs(l) - 4.4) / 1.4)) + Math.min(0, h[k]) * .3;

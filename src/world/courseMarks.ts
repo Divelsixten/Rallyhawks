@@ -96,9 +96,10 @@ export function courseMarks({ loop, crests, village, bridge }: Course, ground: G
 
   // One reflective face per marker. Each stripe points into the actual bend.
   const v = new THREE.Vector3();
-  for (let i=6; i<loop.length; i+=6) {
+  for (let i=6; i<loop.length; i+=2) {
     const s=loop[i];
-    if (onBridge(s)) continue;
+    // a sharp bend has a whole row of them
+    if (onBridge(s) || (i%6 && Math.abs(s.curvature)<.03)) continue;
     if (Math.abs(s.curvature)<.0085 || (s.s>village[0]-15 && s.s<village[1]+15) || crests.some(crest => Math.abs(crest-s.s)<7)) continue;
     const turn = Math.sign(s.curvature);
     station(s,-turn*(s.half+1.84),turn*.21);

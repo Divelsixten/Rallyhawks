@@ -38,9 +38,9 @@ describe('Altai circuit', () => {
     }
   });
 
-  it('is a 6.2 km lap that breathes between 6 and 12 m, dry but for the ford', () => {
-    expect(pg.lapLengthM).toBeGreaterThan(6100);
-    expect(pg.lapLengthM).toBeLessThan(6350);
+  it('is a 6.8 km lap that breathes between 6 and 12 m, dry but for the ford', () => {
+    expect(pg.lapLengthM).toBeGreaterThan(6650);
+    expect(pg.lapLengthM).toBeLessThan(6850);
     const { loop, forks } = pg.course;
     const width = loop.map((s) => 2 * s.half);
     expect(Math.min(...width)).toBeCloseTo(6, 1);

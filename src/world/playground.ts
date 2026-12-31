@@ -17,11 +17,11 @@ import { buildShore } from './shore';
 import { terrainMaterial, terrainTone } from './meadow';
 import { buildPanorama } from './panorama';
 import { Village } from './village';
-import { blend, buildDetailMap, ease, mulberry32, noise, sat } from './relief';
+import { blend, buildDetailMap, hills, ease, mulberry32, noise, sat } from './relief';
 import { BODY_SINK, Soil, Soils, insideAt, sinkAt } from './soil';
 import { SoilGround } from './soilGround';
 import { HALF as SOIL_HALF } from './soilTrack';
-import { buildWayside } from './wayside';
+import { Wayside } from './wayside';
 import { DEM_RES, HALF_WORLD, HEIGHT_RES, TerrainMesh, WATER_Y, WORLD_SIZE, gridNormals, gridToWorld, heightOn, heightfieldCollider } from './terrain';
 
 export { DEM_RES, HALF_WORLD, HEIGHT_RES, WATER_Y, WORLD_SIZE } from './terrain';
@@ -125,12 +125,15 @@ function dataTexture(data: Uint8Array, filter: THREE.MagnificationTextureFilter)
 
 /** Carve the roads into the survey and bake the masks: r road, g signed road distance, b dryness, a poppies. */
 function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks: PathIndex, { forks: paths, bridge, square }: Course, { cutting, forest, village, forks: ways }: CourseData): BakedField {
-  // Graders and wheels have worn the open road into the steppe: earth banks of changing height line it.
+  // Graders and wheels have worn the open road into the steppe: earth banks of changing height line it. A bend has pushed
+  // its earth outwards: a high wall there shows it from afar and catches a car, and the inside stays low.
   const bank = (x: number, z: number, h: number, road: Nearest, fork: Nearest) => {
     const d = road.dist - road.half, shut = (a: number, b: number) => 1 - sat((road.s - a) / 30) * sat((b - road.s) / 30);
     if (d < .9 || d > 13) return 0;
-    const open = shut(forest[0] - 30, forest[1] + 30) * shut(village[0] - 30, village[1] + 30) * sat((fork.dist - fork.half - 1) / 5) * sat((h - WATER_Y - 1) / 1.5) * (1 + 1.3 * (1 - shut(cutting[0], cutting[1])));
-    return open * ease(sat((d - .9) / 2.6)) * ease(sat((13 - d) / 8)) * (.2 + 1.15 * sat(noise(x / 34 + road.side * 7, z / 34) * 2 - .55));
+    const open = shut(forest[0] - 30, forest[1] + 30) * shut(village[0] - 30, village[1] + 30) * sat((fork.dist - fork.half - 1) / 5) * sat((h - WATER_Y - 1) / 1.5) * (1 + .8 * (1 - shut(cutting[0], cutting[1])));
+    const sharp = sat(Math.abs(road.bend) / .045), outer = road.side * road.bend < 0;
+    const high = (.4 + 1.2 * sat(noise(x / 34 + road.side * 7, z / 34) * 2 - .55)) * (outer ? 1 : 1 - .65 * sharp) + (outer ? 1.15 * sharp : 0);
+    return open * ease(sat((d - .9) / 3)) * ease(sat((13 - d) / 8)) * high;
   };
   const n = HEIGHT_RES, woods = paths.map((p) => new PathIndex([p], false));
   const grid = new Float32Array(n * n), bed = new Float32Array(n * n), body = new Float32Array(n * n), edge = new Float32Array(n * n), inside = new Float32Array(n * n), shaded = new Float32Array(n * n);
@@ -350,7 +353,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const group = new THREE.Group();
   group.name = 'kazakh-altai';
 
-  const valley = (x: number, z: number) => sampleDem(dem.valley, dem.meta.valley, x, z);
+  const valley = (x: number, z: number) => { const h = sampleDem(dem.valley, dem.meta.valley, x, z); return h + hills(x, z, h, dem.course.calm, HALF_WORLD); };
   const course = buildCourse(dem.course, valley);
   const main = new PathIndex([course.loop], true), forks = new PathIndex(course.forks, false);
   const baked = bakeField(valley, main, forks, course, dem.course);
@@ -380,11 +383,12 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const village = new Village(course, heightAt, [main, forks], detail, rapier, world);
   const airfield = new Airfield(soil.track, heightAt, detail, rapier, world);
   tread(baked.maskTex, [...village.worn, ...airfield.worn]);
+  const wayside = new Wayside(course, dem.course, heightAt, [main, forks], detail, rapier, world);
   const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
   group.add(
     terrain.group,
     ...soilGrounds.map((g) => g.group),
-    buildWayside(course, dem.course.wires, heightAt, [main, forks], rapier, world),
+    wayside.group,
     buildPanorama(HALF_WORLD, DEM_RES / PANORAMA_STEP, heightAt, horizon, woods, reach, detail),
     new Bridge(course, heightAt, detail, rapier, world).group,
     buildShore(heightAt, [main, forks], course.bridge, detail, rapier, world),
@@ -412,9 +416,11 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     update: (camera) => {
       terrain.update(camera.position);
       for (const g of soilGrounds) g.update(camera.position);
+      wayside.update(camera.position);
     },
     collide: (car, dt) => {
       village.collide(car, dt);
+      wayside.collide(car, dt);
       boulders.update(car, dt);
       const v = car.body.linvel(), up = soil.hop(car.wheels, v, dt);
       if (up) car.body.setLinvel({ x: v.x, y: Math.max(v.y, 0) + up, z: v.z }, true);
