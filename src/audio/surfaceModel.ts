@@ -6,6 +6,8 @@ import { ramp, type MixJson } from './mix';
 export interface SurfaceWheel {
   inContact: boolean;
   surface: string;
+  /** 1 = damp forest floor, 0 = dry gravel, -1 = neither. */
+  soilEarth?: number;
   latSlipCms: number;
   longSlipCms: number;
 }
@@ -13,6 +15,8 @@ export interface SurfaceWheel {
 export interface SurfaceMix {
   rollGravel: number;
   rollTarmac: number;
+  /** How soft the loose ground is, 0..1: it muffles the gravel loops and brings up a rumble. */
+  soft: number;
   pitchGravel: number;
   pitchTarmac: number;
   skidGravel: number;
@@ -43,10 +47,13 @@ export function surfaceMix(mix: MixJson, wheels: readonly SurfaceWheel[], kmh: n
   let pitchT = 0;
   let skidG = 0;
   let skidT = 0;
+  let soft = 0;
   for (const w of wheels) {
     if (!w.inContact) continue;
     const d = surfaceDef(mix, w.surface);
     const tarmac = d.loop === 'tarmac';
+    const earth = Math.max(0, w.soilEarth ?? 0);
+    soft += earth * 0.25;
     const vol = d.volume * 0.25;
     const slip = ramp(Math.abs(w.latSlipCms) + Math.max(0, Math.abs(w.longSlipCms) - 150), sk.start_cms, sk.full_cms) * d.skid * 0.25;
     if (tarmac) {
@@ -55,7 +62,7 @@ export function surfaceMix(mix: MixJson, wheels: readonly SurfaceWheel[], kmh: n
       skidT += slip;
     } else {
       rollG += vol;
-      pitchG += d.pitch * vol;
+      pitchG += d.pitch * (1 - 0.3 * earth) * vol;
       skidG += slip;
     }
   }
@@ -65,6 +72,7 @@ export function surfaceMix(mix: MixJson, wheels: readonly SurfaceWheel[], kmh: n
   return {
     rollGravel: rollG * speed01,
     rollTarmac: rollT * speed01,
+    soft,
     pitchGravel: pitch(pitchG, rollG),
     pitchTarmac: pitch(pitchT, rollT),
     skidGravel: sk.volume * skidG * skidSpeed,

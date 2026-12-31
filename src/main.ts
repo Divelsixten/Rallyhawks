@@ -25,6 +25,8 @@ import { CarEvents, mainSurface } from './game/carEvents';
 import { events as fxEvents } from './game/events';
 import { createRenderer, dofOptions, gpuName, lookOverrides, type DofJson } from './boot';
 import { attachCircuit } from './game/circuit';
+import { GroundFeel } from './game/groundFeel';
+import { SURFACE_ROUGHNESS } from './camera/cameraRig';
 import { buildPlayground, type DemMeta, type SteppeDem } from './world/playground';
 import type { CourseData } from './world/course';
 import { carAxis } from './world/meadow';
@@ -96,6 +98,7 @@ async function main() {
   fxEvents.on('landing', (e) => chase.triggerLanding(e.strength));
   fxEvents.on('impact', (e) => chase.triggerImpact(Math.min(e.speed / 60, 1.5)));
 
+  fxEvents.on('thump', (e) => chase.triggerImpact(.15 + .3 * e.strength));
   fxEvents.on('breakable', (e) => { if (e.sound === 'stone') chase.triggerImpact(.2); });
 
   let lastAirPeak = 0;
@@ -104,6 +107,11 @@ async function main() {
     chase.snap();
     lastAirPeak = airHoldTimer = 0;
   });
+  const feel = new GroundFeel(), watch = sim.onStep;
+  sim.onStep = (dt) => {
+    watch?.(dt);
+    feel.step(vehicle.wheels, vehicle.speedKmh, dt);
+  };
 
   const gpu = gpuName(renderer);
   const pixels = innerWidth * innerHeight * renderer.getPixelRatio() ** 2;
@@ -137,6 +145,7 @@ async function main() {
     position: sim.renderPos,
     forward: new THREE.Vector3(1, 0, 0),
     velocity: vehicle.velocity,
+    ground: feel,
   };
 
   // Warm shaders once before hiding the boot screen
@@ -225,6 +234,8 @@ async function main() {
     camState.rpmNorm = vehicle.t.maxRpm > 0 ? vehicle.rpm / vehicle.t.maxRpm : 0;
     camState.slip = Math.min(maxSlip, 1.5);
     camState.surface = mainSurface(vehicle);
+    // on living soil the wheels themselves shake the camera
+    camState.roughness = SURFACE_ROUGHNESS[camState.surface] * (1 - .85 * feel.share);
     camState.inWater = playground.waterAt(vehicle.position) !== null;
     wading.value += ((camState.inWater ? Math.min(vehicle.speedKmh / 80, 1) : 0) - wading.value) * Math.min(1, dt * 6);
     camState.wheelsInContact = vehicle.wheelsInContact;

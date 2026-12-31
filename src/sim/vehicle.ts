@@ -42,6 +42,10 @@ export interface SoilHit {
   drag: number;
   /** 1 = damp forest floor, 0 = dry gravel. */
   earth: number;
+  /** Slope across the road of what wheels have worn into it (rise per metre), and the way it falls (x, z). */
+  rut: number;
+  rutX: number;
+  rutZ: number;
 }
 
 /** Ground that gives way (world/soil.ts). Where it lies, wheels feel it instead of the colliders. */
@@ -87,6 +91,9 @@ export interface WheelState {
   soilDrag: number;
   /** On living soil: 1 = damp forest floor, 0 = dry gravel; otherwise -1. */
   soilEarth: number;
+  /** Sideways push of a rut's flank (share of the load, world x and z). */
+  rutX: number;
+  rutZ: number;
 }
 
 /** Hooks the arcade layers (slice 3) provide; each runs at the point UE's RallyCar::Tick does. */
@@ -112,6 +119,8 @@ const AIR_DENSITY = 1.225;
  * friction x axle friction land on the measured UE numbers (tarmac ~1.1 g, gravel ~0.95 g).
  */
 export const TYRE = {
+  /** How much of a rut's slope pulls the wheel into it, on gravel and in the forest; what a sliding tyre gains in forest floor and loses on gravel. */
+  rutGravel: .12, rutForest: .45, plough: .25, float: .12,
   gripScale: 0.82,
   /** Longitudinal peak over the lateral one (traction and braking at the peak; a locked wheel slides at 1). */
   longPeak: 1,
@@ -310,7 +319,7 @@ export class Vehicle {
       this.wheels.push({
         inContact: false, surface: 'none', contactPoint: new Vector3(), normal: new Vector3(0, 1, 0),
         compression: 0, load: 0, omega: 0, angle: 0, latSlipCms: 0, longSlipCms: 0, spinCms: 0, slipAngleDeg: 0,
-        groundSpeedCms: 0, soilGrip: 1, soilDrag: 0, soilEarth: -1, arcadeGrip: 1,
+        groundSpeedCms: 0, soilGrip: 1, soilDrag: 0, soilEarth: -1, rutX: 0, rutZ: 0, arcadeGrip: 1,
       });
     }
 
@@ -574,6 +583,9 @@ export class Vehicle {
       w.soilGrip = soft?.grip ?? 1;
       w.soilDrag = soft?.drag ?? 0;
       w.soilEarth = soft?.earth ?? -1;
+      const pull = soft ? clamp(soft.rut, -.4, .4) * lerp(TYRE.rutGravel, TYRE.rutForest, soft.earth) : 0;
+      w.rutX = soft ? soft.rutX * pull : 0;
+      w.rutZ = soft ? soft.rutZ * pull : 0;
       if (!hit && !soft) {
         w.inContact = false;
         w.surface = 'none';
@@ -940,6 +952,8 @@ export class Vehicle {
       // Chaos ApplyInput: the handbrake replaces the wheel's brake torque while it is held
       if (handbrake > 0 && !d.front && d.axle.handbrake_torque > 0) brakeT = handbrake * d.axle.handbrake_torque;
       if (w.inContact) brakeT += TYRE.rollingResistance * (1 + w.soilDrag) * w.load * R;
+      // sliding sideways, a tyre pushes forest floor ahead of it, but rides on the stones of dry gravel
+      const slide = w.soilEarth < 0 ? 1 : 1 + lerp(-TYRE.float, TYRE.plough, w.soilEarth) * clamp((Math.abs(w.latSlipCms) - 150) / 450, 0, 1);
 
       if (!w.inContact) {
         // free wheel: drive and brakes only
@@ -975,8 +989,8 @@ export class Vehicle {
       // Blend dynamic suspension compression load with explicit accel/cornering weight transfer + load sensitivity
       const blendedLoad = w.load * 0.65 + this.dynLoads[i] * 0.35;
       const fz = applyLoadSensitivity(lerp(d.staticLoad, blendedLoad, d.axle.wheel_load_ratio), d.staticLoad);
-      const fMax = muLat * Math.max(0, fz);
-      const fMaxLong = muLong * Math.max(0, fz) * TYRE.longPeak;
+      const fMax = muLat * slide * Math.max(0, fz);
+      const fMaxLong = muLong * slide * Math.max(0, fz) * TYRE.longPeak;
 
       // longitudinal: semi-implicit wheel spin against a linear tyre, then the combined-slip limit
       const vRef = Math.max(Math.abs(vLong), TYRE.slipRefSpeed);
@@ -1051,6 +1065,8 @@ export class Vehicle {
       this.fx.copy(this.up).multiplyScalar(w.load)
         .addScaledVector(this.fwdW, F.fx)
         .addScaledVector(this.rightW, F.fy);
+      this.fx.x += w.rutX * w.load;
+      this.fx.z += w.rutZ * w.load;
       this.soil?.work(i, w, this.fwdW, w.load / d.staticLoad, dt);
       body.addForceAtPoint(this.fx, this.centre, true);
     }
