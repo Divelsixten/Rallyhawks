@@ -114,7 +114,7 @@ export class SoilMaker {
   private lay(): void {
     const { track, h, floor, pack, cover } = this;
     const bigs = this.slowly((_s, _l, x, z) => noise(x / 2.1, z / 2.1 + 50) - .5), mids = this.slowly((_s, _l, x, z) => noise(x / .6 + 13, z / .6 + 90) - .5);
-    const holes = this.slowly((_s, _l, x, z) => sat(noise(x / 1.4 + 7, z / 1.4 + 11) * 5.2 - 4.25)), edges = this.slowly((s, l) => track.edge(s, l));
+    const holes = this.slowly((_s, _l, x, z) => sat(noise(x / 1.4 + 7, z / 1.4 + 11) * 5.2 - 4.25)), edges = this.slowly((s, l) => track.verge(s, l));
     const margins = track.closed ? null : this.slowly((s, l) => track.margin(s, l));
     const across = Float32Array.from({ length: NL }, (_, i) => Track.across((i + .5) * CELL - HALF));
     for (let j = 0; j < J; j++) {
@@ -297,12 +297,12 @@ export class SoilMaker {
     const { h, pack, cover, fresh } = this;
 
     // big ones beside the road, with a body to hit; some of them shoulder the edge
-    sow('rock', 7, (s, l, _k, e) => track.edge(s, l) > .75 ? (.1 + drift(s, l, 4, 3) * .6) * blend(.45, 1, e) : 0, () => .14 + r() ** 2 * .4, (q) => {
+    sow('rock', 7, (s, l, _k, e) => track.verge(s, l) > .75 ? (.1 + drift(s, l, 4, 3) * .6) * blend(.45, 1, e) : 0, () => .14 + r() ** 2 * .4, (q) => {
       q[3] = q[2] * .12;
       this.harden(q[0], q[1], q[2] * .95, q[2] * .1);
     }, .5);
     // half-buried cobbles: the soil lies against them and the wheels climb them
-    sow('cobble', track.wet(from) + track.wet(from + long) > 0 ? 420 : 68, (s, l, k, e) => track.wet(s) > r() ? .25 + drift(s, l, 1.6, 9) * .75 : (track.wet(s) ? .16 : 1) * (.12 + drift(s, l, 1.6, 9) * .7) * (track.edge(s, l) < 0 ? blend(.4, .55, e) : 1) * (1 - pack[k] * .5), () => .036 + r() ** 2 * .075, (q, k) => {
+    sow('cobble', track.wet(from) + track.wet(from + long) > 0 ? 420 : 68, (s, l, k, e) => track.wet(s) > r() ? .25 + drift(s, l, 1.6, 9) * .75 : (track.wet(s) ? .16 : 1) * (.12 + drift(s, l, 1.6, 9) * .7) * (track.verge(s, l) < 0 ? blend(.4, .55, e) : 1) * (1 - pack[k] * .5), () => .036 + r() ** 2 * .075, (q, k) => {
       q[3] = Math.max(h[k], -.06) + q[2] * .1;
       this.harden(q[0], q[1], q[2] * .9, q[3]);
       q[3] = q[2] * .02;
@@ -311,7 +311,7 @@ export class SoilMaker {
     // loose stones, swept out of the tracks and gathered along their ridges
     sow('small', 2380, (s, l, k, e) => (1 - .9 * track.wet(s)) * (blend(.3, .14, e) + .86 * drift(s, l, .9, 21)) * sat(1.35 - pack[k] * 1.1) * (.35 + sat(h[k] * blend(18, 12, e) + .5)) * (1 - cover[k] * .7), () => .011 + r() ** 2.6 * .032, (q) => { q[3] = .001 + r() * .004; });
 
-    const edge = (s: number, l: number) => track.edge(s, l), green: Record<string, [tries: number, size: number, chance: (s: number, l: number) => number]> = {
+    const edge = (s: number, l: number) => track.verge(s, l), green: Record<string, [tries: number, size: number, chance: (s: number, l: number) => number]> = {
       grass: [1050, 1.25, (s, l) => .25 + drift(s, l, 1.3, 31) * .75],
       clover: [210, 1.35, (s, l) => drift(s, l, 1.5, 41) * (edge(s, l) < 1.8 ? 1 : .4)],
       plantain: [58, 1.3, (s, l) => edge(s, l) < 1.3 ? .15 + drift(s, l, 1.8, 51) : .05],

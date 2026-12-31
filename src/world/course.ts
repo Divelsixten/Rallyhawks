@@ -2,10 +2,10 @@
 // Width breathes along the lap, crests are sculpted into the road, and two rough forks cut corners.
 import * as THREE from 'three/webgpu';
 import { ease, sat } from './numbers';
-import type { Station } from './path';
+import type { Square, Station } from './path';
 import { snapToTiles } from './soilTrack';
 
-export { PathIndex, type Nearest, type Station } from './path';
+export { PathIndex, squareEdge, type Nearest, type Station } from './path';
 
 export interface CourseData {
   /** Centreline control points, x and z in world metres, in driving order. */
@@ -28,7 +28,9 @@ export interface CourseData {
   wires: [number, number, number][];
   birches: [number, number, number][];
   /** Rough alternatives that leave the road at `from` and rejoin it at `to`. */
-  forks: { name: string; from: number; to: number; via: [number, number][]; width: number }[];
+  forks: { name: string; from: number; to: number; via: [number, number][]; width: number; /** Level with the road instead of over its own bumps. */ flat?: boolean }[];
+  /** The village square with the monument: x, z, radius, radius of the grass around it. */
+  square: [number, number, number, number];
 }
 
 export interface Course {
@@ -37,6 +39,8 @@ export interface Course {
   length: number;
   crests: number[];
   village: [number, number];
+  /** The fork that passes the monument on its other side, and where it leaves and rejoins the lap. */
+  square: Square & { path: Station[]; from: number; to: number };
   bridge: [number, number];
 }
 
@@ -109,11 +113,14 @@ export function buildCourse(data: CourseData, ground: Height): Course {
     const heights = own.map((h, i) => {
       const s = i * SPACING, rest = (m - 1 - i) * SPACING;
       const free = ease(sat((Math.min(s, rest) - 24) / 36));
+      if (f.flat) return ends[1].y + (ends[2].y - ends[1].y) * sat((s - 24) / ((m - 1) * SPACING - 48));
       const road = s < rest ? ends[1].y : ends[2].y;
       const bumps = Math.sin(s * .42) * .13 + Math.sin(s * .23 + 1) * .16;
       return road + (h + bumps - road) * free;
     });
     return stations(path.xz, heights, () => f.width / 2, path.length / (m - 1), false);
   });
-  return { loop, forks, length, crests: data.crests.map(([s]) => s), village: data.village, bridge: snapToTiles(data.bridge, length) };
+  const [x, z, r, island] = data.square, round = data.forks.findIndex((f) => f.name === 'square'), { from, to } = data.forks[round];
+  const lens = [...loop.filter((q) => q.s >= from && q.s <= to), ...forks[round].slice(6, -6).reverse()].map((q): [number, number] => [q.x, q.z]);
+  return { square: { x, z, r, island, lens, path: forks[round], from, to }, loop, forks, length, crests: data.crests.map(([s]) => s), village: data.village, bridge: snapToTiles(data.bridge, length) };
 }

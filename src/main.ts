@@ -71,7 +71,8 @@ async function main() {
   const playground = buildPlayground(dem, rapier, world);
   scene.add(playground.group);
 
-  const model = await loadCarModel(car);
+  // a village without its parked cars is no reason not to drive
+  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e))]);
   scene.add(model.root);
   const lean = new BodyLean();
   const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, CAR_ID);

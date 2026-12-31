@@ -1,3 +1,12 @@
 # Credits
 
 - **VAZ-2108 Rally**, 3D model by [matthew0451](https://sketchfab.com/matthew0451), [Sketchfab](https://sketchfab.com/3d-models/vaz-2108-rally-4b78b2265ed2493d847c7f368a6b4e5b), licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). Changes: parts grouped, textures and geometry compressed for the web (`tools/convert/car.mjs`). Not for commercial use; the repository's own licence does not cover this model.
+
+In the village (`public/assets/village.glb`), all licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: scaled, turned, simplified, only the colour textures kept, compressed (`tools/convert/props.mjs`):
+
+- **[Kamaz 5330](https://sketchfab.com/3d-models/kamaz-5330-e86a62f4b8c84e03b2c6e32c51474bc7)** by [Brout](https://sketchfab.com/davidbroutian)
+- **[Uaz 452](https://sketchfab.com/3d-models/uaz-452-94397cdca6044e6c9cb0caaf01156a84)** and **[Moskvich 407](https://sketchfab.com/3d-models/moskvich-407-58235af9848f44dab826bca9ab1bc084)** by [mamont nikita](https://sketchfab.com/mamontnikita62)
+- **[Good Old Niva](https://sketchfab.com/3d-models/good-old-niva-93fc33be25e34b44b205c5b962d66e61)** by [Livagof](https://sketchfab.com/Livagof)
+- **[MTZ_80](https://sketchfab.com/3d-models/mtz-80-7c3414834e2945519d122eb6a06a2c8d)** by [T 150](https://sketchfab.com/babicevstasik)
+- **[Old Soviet Bus Stop](https://sketchfab.com/3d-models/old-soviet-bus-stop-fe4d132434c24e1c8447a6d1190e8c6d)** by [GameDev Nick](https://sketchfab.com/GameDevNick)
+- **[Bust of Vladimir Lenin](https://sketchfab.com/3d-models/bust-of-vladimir-lenin-d0458baa2ad6484c9c70b6fc49193107)** by [EvilCPU](https://sketchfab.com/happyastronaut6151)

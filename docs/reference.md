@@ -63,7 +63,9 @@ All of them share the gusts of `breeze` in `meadow.ts`.
 - `src/world/village.ts` lays out lots along both sides of the street from one seed: house, gate, fence, shed, privy, garden, small things, trees. A second, plainer row stands behind. `worn` lists where grass is trodden down (`tread` in `playground.ts` draws it into the mask).
 - `src/world/houses.ts` builds a house from a `HouseSpec`: log, plaster or board walls, slate or tin roof, carved window frames. `src/world/mesher.ts` collects the faces; `either(close, far)` gives a part a simple form for the distance. Each lot is one mesh and changes form at 80 m times the tier's `reach`.
 - `src/world/villageLook.ts` holds the one material (kind of surface per face, attribute `aSurf`) and the chimney smoke.
-- `src/world/fences.ts`: panels of 2 m. Above 5 m/s across it, a panel breaks, costs 4.5 % of the speed and stands again when the car is 160 m away. Houses, gates and sheds do not break.
+- `src/world/square.ts` builds the monument and the shop on the village square and loads the downloaded models (`public/assets/village.glb`, made by `tools/convert/props.mjs`). The village drives the same if they fail to load; their colliders come from `PROPS`.
+- The square is a fork (`square` in `altai-course.json`) that passes the monument on the short side. `squareEdge` in `path.ts` tells the soil, the terrain and the plants where its open ground lies, so that no verge shows between the two lanes.
+- `src/world/fences.ts`: panels of 2 m, and firewood piles. Above 5 m/s across it, a panel breaks, costs 4.5 % of the speed and stands again when the car is 160 m away. Houses, gates and sheds do not break.
 
 ## Clock and recovery
 

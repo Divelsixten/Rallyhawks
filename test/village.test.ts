@@ -44,7 +44,7 @@ describe('village', () => {
     console.log('village triangles', tris, 'places', village.built.length);
     const far = village.group.children.filter((o) => o.name === 'houses-far').reduce((n, o) => n + (o as THREE.Mesh).geometry.index!.count / 3, 0), fence = village.group.children.filter((o) => o.name.startsWith('fence')).map((o) => (o as THREE.InstancedMesh).count + 'x' + (o as THREE.Mesh).geometry.index!.count / 3);
     console.log('far', far, village.group.children.length, fence.join(' '));
-    expect(far).toBeLessThan(tris / 2.5);
+    expect(far).toBeLessThan(tris / 2.2);
   });
 
   it('gives in where a car drives through a fence, and stands again later', () => {

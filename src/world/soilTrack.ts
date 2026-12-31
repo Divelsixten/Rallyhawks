@@ -1,5 +1,5 @@
 // Road coordinates: s along a road (m), l across it (m, + = right). Shared by the soil's maker and its users.
-import { PathIndex, type Station } from './path';
+import { PathIndex, squareEdge, type Square, type Station } from './path';
 import { blend, ease, sat } from './numbers';
 
 /** Cell size across the road (along it, `Track.step` is within 3 % of it), and half the width the soil covers (m). */
@@ -33,6 +33,8 @@ export interface TrackData {
   ford?: [number, number];
   /** Roads that join this one. */
   forks: Station[][];
+  /** Open ground beside the road, driven all over. */
+  square?: Square;
   /** The lap an open road branches off from. Its soil lies wherever the lap's does not. */
   road?: Station[];
 }
@@ -51,6 +53,8 @@ export class Track {
   readonly step: number;
   readonly frames: Frame[] = [];
   private readonly road: PathIndex | null;
+  /** A lane across the square has no edge where it leaves the road: its tracks run out this many times more slowly. */
+  readonly fade: number;
   private readonly every: number;
   private readonly box = [Infinity, Infinity, -Infinity, -Infinity];
 
@@ -60,6 +64,8 @@ export class Track {
     this.length = lap ?? q[n - 1].s;
     this.tiles = this.closed ? lapTiles(this.length) : Math.min(RING, Math.round(this.length / ROWS / CELL));
     this.ring = Math.min(RING, this.tiles);
+    const mid = q[n >> 1];
+    this.fade = !this.closed && data.square && squareEdge(data.square, mid.x, mid.z) < 0 ? 5 : 1;
     this.ns = this.tiles * ROWS;
     this.step = this.length / this.ns;
     this.road = data.road ? new PathIndex([data.road], true) : null;
@@ -132,9 +138,27 @@ export class Track {
     return f && g ? Math.min(out, Math.abs(l - blend(f.l, g.l, t)) - f.half) : out;
   }
 
+  /** Metres outside this road alone: on the square its soil fades into the common ground, a fork elsewhere takes over at the rim. */
+  rim(s: number, l: number): number {
+    const own = this.edge(s, l), q = this.data.square;
+    if (!q) return own;
+    const f = this.frame(s, this.f);
+    return Math.hypot(f.x - q.x, f.z - q.z) < 95 ? Math.abs(l) - f.half : own;
+  }
+
+  /** The same, but the village square belongs to the driven ground. */
+  verge(s: number, l: number): number {
+    const own = this.edge(s, l), q = this.data.square;
+    if (!q) return own;
+    const [x, z] = this.world(s, l);
+    return Math.abs(x - q.x) > 80 || Math.abs(z - q.z) > 60 ? own : Math.min(own, squareEdge(q, x, z));
+  }
+
   /** Metres from the soil of the road a fork joins; negative inside it. */
   margin(s: number, l: number): number {
-    return this.road ? Math.min(20, this.road.nearest(...this.world(s, l)).dist - HALF) : 20;
+    if (!this.road) return 20;
+    const d = this.road.nearest(...this.world(s, l)).dist - HALF;
+    return Math.min(20, d > 0 ? d / this.fade : d);
   }
 
   /** 1 inside the map, easing to 0 towards its rim, where it must meet the plain ground. */

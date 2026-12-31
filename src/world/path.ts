@@ -27,6 +27,20 @@ export interface Nearest {
   s: number;
 }
 
+/** Open trodden ground between a road and the lane that leaves it, around an island of grass. */
+export interface Square { x: number; z: number; r: number; island: number; /** Outline of what the two enclose. */ lens: [number, number][] }
+
+/** Metres outside the square's open ground, the island counts as outside; negative on it. */
+export function squareEdge(q: Square, x: number, z: number): number {
+  const d = Math.hypot(x - q.x, z - q.z);
+  let inside = false;
+  if (d < 90) for (let i = 0, j = q.lens.length - 1; i < q.lens.length; j = i++) {
+    const [ax, az] = q.lens[i], [bx, bz] = q.lens[j];
+    if (az > z !== bz > z && x < (bx - ax) * (z - az) / (bz - az) + ax) inside = !inside;
+  }
+  return Math.max(q.island - d, inside ? -3 : Math.max(-3, d - q.r));
+}
+
 /** Finds the nearest piece of a path, up to CELL metres away. */
 export class PathIndex {
   private static readonly CELL = 40;

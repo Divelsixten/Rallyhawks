@@ -4,12 +4,13 @@ import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { events } from '../game/events';
 import type { Vehicle } from '../sim/vehicle';
-import { Mesher, PAINT, WOOD, type Rgb } from './mesher';
+import { Mesher, PAINT, TIN, WOOD, type Rgb } from './mesher';
 import { mulberry32 } from './relief';
 import { villageMaterial } from './villageLook';
 
-export type FenceKind = 'picket' | 'tall' | 'rail';
-const HEIGHT: Record<FenceKind, number> = { picket: 1.1, tall: 1.75, rail: 1.15 };
+export type FenceKind = 'picket' | 'tall' | 'rail' | 'iron' | 'logs';
+const HEIGHT: Record<FenceKind, number> = { picket: 1.1, tall: 1.75, rail: 1.15, iron: .75, logs: 1.2 };
+const PITCH: Record<FenceKind, number> = { picket: 1.1, tall: .85, rail: 1.1, iron: 1.9, logs: .7 };
 /** m/s towards the panel that breaks it; share of the speed that is left. */
 const BREAK = 5, KEPT = .955;
 const AGAIN = 160; // m
@@ -36,6 +37,18 @@ function panel(kind: FenceKind, r: () => number): THREE.BufferGeometry {
       const h = 1.6 + r() * .16;
       m.at(-.92 + i * .167, 0, .02, 0, () => m.box(0, h / 2, 0, .15, h, .025, WOOD, raw(), 'y', 'b'), 0, (r() - .5) * .035);
     }
+  } else if (kind === 'iron') {
+    const dark = (): Rgb => { const k = .3 + r() * .1; return [k, k, k * .95]; };
+    m.box(-1, .4, 0, .09, .95, .09, PAINT, [.6, .6, .58], 'y');
+    for (const y of [.18, .6]) m.box(0, y, 0, 2, .035, .035, TIN, dark());
+    for (let i = 0; i < 9; i++) m.at(-.8 + i * .2, .4, 0, 0, () => m.box(0, 0, 0, .025, .66 + (i % 2) * .08, .025, TIN, dark(), 'y'), 0, (r() - .5) * .06);
+  } else if (kind === 'logs') {
+    // firewood under a sheet of tin, sawn ends to both sides
+    for (let j = 0; j < 7; j++) for (let i = 0; i < 11; i++) {
+      const q = .075 + r() * .02;
+      m.at((i - 5 + (j % 2) * .5) * .175, .09 + j * .155, (r() - .5) * .06, Math.PI / 2, () => m.log(-.24, .24, 0, 0, q, WOOD, r() < .5 ? [.62, .5, .36] : [.5, .44, .38], 5));
+    }
+    m.at(0, 1.22, 0, 0, () => m.box(0, 0, 0, 2.2, .025, .85, TIN, [.5, .5, .5]), .1);
   } else {
     post(1.15);
     for (const y of [.35, .68, 1.02]) m.at(0, y + (r() - .5) * .06, .05, 0, () => m.log(-1.08, 1.08, 0, 0, .045 + r() * .015, WOOD, raw(), 6), 0, (r() - .5) * .05);
@@ -67,17 +80,17 @@ export class Fences {
   add(kind: FenceKind, a: [number, number], b: [number, number], height: (x: number, z: number) => number, paint: Rgb, r: () => number): void {
     const ya = height(...a), yb = height(...b), dx = b[0] - a[0], dz = b[1] - a[1], long = Math.hypot(dx, dz), x = (a[0] + b[0]) / 2, z = (a[1] + b[1]) / 2, y = (ya + yb) / 2, ux = dx / long, uz = dz / long;
     // the panel follows the slope by shearing, so that its pales stay upright; old ones lean
-    const lean = (r() - .5) * .14, k = long / 2;
+    const lean = kind === 'logs' ? 0 : (r() - .5) * .14, k = long / 2;
     const matrix = new THREE.Matrix4().set(ux * k, uz * lean, -uz, x, (yb - ya) / 2, 1, 0, y, uz * k, -ux * lean, ux, z, 0, 0, 0, 1);
     const h = HEIGHT[kind], q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(-uz, ux));
-    const solid = this.world.createCollider(this.rapier.ColliderDesc.cuboid(long / 2, h / 2 + .15, .06).setTranslation(x, y + h / 2, z).setRotation(q));
+    const solid = this.world.createCollider(this.rapier.ColliderDesc.cuboid(long / 2, h / 2 + .15, kind === 'logs' ? .25 : .06).setTranslation(x, y + h / 2, z).setRotation(q));
     this.panels.push({ kind, matrix, paint, x, y, z, ux, uz, solid, index: -1, down: false });
   }
 
   /** One draw per kind of fence. */
   meshes(): THREE.Object3D[] {
     const r = mulberry32(77), out: THREE.Object3D[] = [this.flying];
-    for (const kind of ['picket', 'tall', 'rail'] as const) {
+    for (const kind of ['picket', 'tall', 'rail', 'iron', 'logs'] as const) {
       const list = this.panels.filter((p) => p.kind === kind), shapes = 3;
       this.drawn.set(kind, Array.from({ length: shapes }, (_, k) => {
         const own = list.filter((_, i) => i % shapes === k), g = panel(kind, r), mesh = new THREE.InstancedMesh(g, this.material, Math.max(1, own.length));
@@ -125,7 +138,7 @@ export class Fences {
       const slow = car.body.linvel();
       car.body.setLinvel({ x: slow.x * KEPT, y: slow.y, z: slow.z * KEPT }, true);
       this.burst(p, v);
-      events.emit('breakable', { pos: this.near.set(p.x, p.y + .5, p.z).clone(), mesh: p.kind, category: 'fence', reaction: 'fly', speed: car.speedKmh, sound: 'wood', volume: Math.min(1, .45 + speed / 25), pitch: p.kind === 'tall' ? .85 : 1.1 });
+      events.emit('breakable', { pos: this.near.set(p.x, p.y + .5, p.z).clone(), mesh: p.kind, category: 'fence', reaction: 'fly', speed: car.speedKmh, sound: 'wood', volume: Math.min(1, .45 + speed / 25), pitch: PITCH[p.kind] });
     }
     this.fly(dt);
   }

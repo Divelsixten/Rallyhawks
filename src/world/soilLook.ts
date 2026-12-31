@@ -194,7 +194,8 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown |
   const shows = spot.z.greaterThan(-.4); // elsewhere lies the map of the road this fork joins
   if (shown) mat.maskNode = shows.and(apart.greaterThanEqual(shown.half));
   else if (!track.closed) mat.maskNode = shows;
-  mat.colorNode = mix(plain, tone, own).mul(float(1).sub(carShade(p)));
+  const shared = track.fade > 1 ? smoothstep(.2, 2.1, spot.z) as unknown as N : float(1);
+  mat.colorNode = mix(plain, tone, own.mul(shared)).mul(float(1).sub(carShade(p)));
   mat.roughnessNode = mix(float(1), float(.66), damp.mul(own).mul(earth));
   return mat;
 }
