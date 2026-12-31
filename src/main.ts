@@ -234,7 +234,7 @@ async function main() {
 
     model.root.position.copy(sim.renderPos);
     model.root.quaternion.copy(sim.renderRot);
-    model.pose(vehicle.wheelAngleDeg * (Math.PI / 180), vehicle.wheels, vehicle.torqueSteer);
+    model.pose(vehicle.wheelAngleDeg * (Math.PI / 180), vehicle.wheels, vehicle.torqueSteer + vehicle.rutSteer);
     // sideways the body feels the bend itself, speed times turning
     const held = vehicle.wheelsInContact / 4, sideways = vehicle.forwardSpeed * vehicle.yawRateDeg * (Math.PI / 180) + vehicle.accelLat;
     lean.step(dt, vehicle.accelFwd * held, sideways * held, vehicle.gear);
@@ -264,7 +264,7 @@ async function main() {
     wading.value += ((camState.inWater ? Math.min(vehicle.speedKmh / 80, 1) : 0) - wading.value) * Math.min(1, dt * 6);
     camState.wheelsInContact = vehicle.wheelsInContact;
     camState.throttle = vehicle.input.throttle;
-    camState.tug = vehicle.torqueSteer;
+    camState.tug = vehicle.torqueSteer + vehicle.rutSteer;
     camState.brake = vehicle.input.brake;
     camState.yawRateDeg = vehicle.yawRateDeg;
     camState.bodySlipDeg = vehicle.bodySlipDeg;
