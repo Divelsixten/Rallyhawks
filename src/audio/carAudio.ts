@@ -8,11 +8,14 @@ import type { Vehicle } from '../sim/vehicle';
 import { events } from '../game/events';
 import { Blowoff, EngineSound, limiterEnv, turboWhistle, type EngineLayerSpec } from './engineModel';
 import { RallyAudio } from './rallyAudio';
+import { softClip } from './rallyModel';
 import { surfaceMix } from './surfaceModel';
 import type { AudioSystem, Loop } from './system';
 import { Vector3 } from 'three';
 
 const CURVE_POINTS = 24;
+/** The rolling itself, against the stones and the engine; its hiss above this pitch only tires the ear. */
+const ROLL = 3.2, ROLL_HZ = 1500;
 
 export class CarAudio {
   readonly engine: EngineSound;
@@ -25,6 +28,9 @@ export class CarAudio {
   private readonly roll: { gravel: Loop; tarmac: Loop; skidGravel: Loop; skidTarmac: Loop };
   /** Forest floor swallows the bright part of the gravel loops. */
   private readonly muffle: BiquadFilterNode;
+  private readonly round: WaveShaperNode;
+  private readonly even: DynamicsCompressorNode;
+  private readonly dull: BiquadFilterNode;
   private limiterOrigin = -1;
   private scheduledUntil = 0;
   private popsSeen = 0;
@@ -66,7 +72,16 @@ export class CarAudio {
     this.muffle = ctx.createBiquadFilter();
     this.muffle.type = 'lowpass';
     this.muffle.frequency.value = 18000;
-    this.muffle.connect(sys.groups.surface);
+    // the recordings crackle: single grains stand 25 dB out of the rolling and hurt. Round them off, then take the edge away.
+    const round = this.round = ctx.createWaveShaper(), even = this.even = ctx.createDynamicsCompressor(), dull = this.dull = ctx.createBiquadFilter();
+    round.curve = softClip(.3);
+    even.threshold.value = -30;
+    even.ratio.value = 6;
+    even.attack.value = .002;
+    even.release.value = .15;
+    dull.type = 'lowpass';
+    dull.frequency.value = 2200;
+    this.muffle.connect(round).connect(even).connect(dull).connect(sys.groups.surface);
     const m = sys.mix;
     this.roll = {
       gravel: sys.loop(m.surfaces.gravel_loop, 'surface', { out: this.muffle }),
@@ -112,8 +127,8 @@ export class CarAudio {
 
     // tyres
     const s = surfaceMix(sys.mix, v.wheels, v.speedKmh);
-    this.muffle.frequency.setTargetAtTime(18000 * (650 / 18000) ** s.soft, sys.ctx.currentTime, 0.08);
-    this.roll.gravel.set(s.rollGravel * this.dryScale, s.pitchGravel, dt);
+    this.muffle.frequency.setTargetAtTime(ROLL_HZ * (650 / ROLL_HZ) ** s.soft, sys.ctx.currentTime, 0.08);
+    this.roll.gravel.set(s.rollGravel * ROLL * this.dryScale, s.pitchGravel, dt);
     this.roll.tarmac.set(s.rollTarmac * this.dryScale, s.pitchTarmac, dt);
     this.roll.skidGravel.set(s.skidGravel, s.skidPitchGravel, dt);
     this.roll.skidTarmac.set(s.skidTarmac, s.skidPitchTarmac, dt);
@@ -183,6 +198,7 @@ export class CarAudio {
     this.rally.dispose();
     this.detune.stop();
     this.bus.disconnect();
+    for (const n of [this.muffle, this.round, this.even, this.dull]) n.disconnect();
   }
 }
 

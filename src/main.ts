@@ -8,6 +8,7 @@ import { loadCarModel } from './car/carModel';
 import { Passenger } from './car/passenger';
 import { ChaseCamera, type CarState } from './camera/chaseCamera';
 import { Controls } from './input/controls';
+import { MouseLook } from './input/mouseLook';
 import { FrameHud } from './hud/frameHud';
 import { PlaygroundHud } from './hud/playgroundHud';
 import { createWorld, initPhysics } from './sim/physics';
@@ -167,6 +168,8 @@ async function main() {
   look.render();
 
   const controls = new Controls();
+  const mouse = new MouseLook().attach(renderer.domElement);
+  camState.free = mouse;
   const pgHud = new PlaygroundHud(document.body);
   const debugHud = new FrameHud(document.body, backend);
   void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params, () => chase.inside).catch(() => {});
@@ -235,7 +238,7 @@ async function main() {
     model.lean(lean.roll, lean.pitch);
     camState.accel!.ahead = vehicle.accelFwd * held;
     camState.accel!.right = sideways * held;
-    passenger?.update(dt, vehicle.accelFwd * held, sideways * held);
+    passenger?.update(dt, vehicle.accelFwd * held, sideways * held, chase.inside && mouse.yaw > .6 && mouse.yaw < 1.9);
     passenger?.tablet.update(dt, sim.renderPos.x, sim.renderPos.z);
     model.root.updateMatrixWorld(true);
     postU.toCar.value.copy(model.root.matrixWorld).invert();
@@ -263,6 +266,7 @@ async function main() {
     camState.bodySlipDeg = vehicle.bodySlipDeg;
 
     carAxis.value.set(camState.forward.x,camState.forward.z).normalize();
+    mouse.update(dt, vehicle.speedKmh);
     chase.update(dt, camState);
     playground.update(chase.camera);
     playground.upload(renderer);

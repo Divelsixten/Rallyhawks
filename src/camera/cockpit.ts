@@ -14,6 +14,8 @@ export interface HeadInput {
   /** From the nose to the way the car really goes (deg, + = right). */
   drift: number;
   yawRateDeg: number;
+  /** Where the driver turns his head himself (rad, + = right / up). */
+  free?: { yaw: number; pitch: number };
   rig: Pick<RigOutput, 'rigOffsetY' | 'pitchRad' | 'yawRad' | 'rollRad'>;
 }
 
@@ -35,8 +37,8 @@ export class Head {
     const nod = smoothDamp(s.nod.value, ahead * .0034, s.nod, .14, dt);
     const awake = clamp((i.speedKmh - 12) / 28, 0, 1);
     const look = smoothDamp(s.look.value, clamp(i.drift * .55 + i.yawRateDeg * .15, -26, 26) * RAD * awake, s.look, .2, dt);
-    this.yaw = look + i.rig.yawRad * .6;
-    this.pitch = nod + i.rig.pitchRad * .5;
+    this.yaw = look + (i.free?.yaw ?? 0) + i.rig.yawRad * .6;
+    this.pitch = nod + (i.free?.pitch ?? 0) + i.rig.pitchRad * .5;
     this.roll = -right * .0016 + i.rig.rollRad * .5;
   }
 }

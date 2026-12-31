@@ -1,4 +1,4 @@
-import { enginePush } from '../src/audio/rallyModel';
+import { enginePush, softClip, stoneKnock } from '../src/audio/rallyModel';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { CALIBRATION_DB, attenuate, crossfade, dbToLin, finalGain, groupGain, musicDuckTarget, stepDuck, voiceGain, type MixJson } from '../src/audio/mix';
@@ -355,4 +355,20 @@ describe('the engine under load', () => {
     expect(enginePush(3700, 1).boom).toBeGreaterThan(enginePush(3700, 0).boom * 4);
     expect(enginePush(3700, 1).boom).toBeGreaterThan(enginePush(7000, 1).boom);
   });
+});
+
+describe('stones under the floor', () => {
+  it('sound dull, and the deeper and louder the bigger they are', () => {
+    const small = stoneKnock(0), big = stoneKnock(1);
+    expect(small.tone).toBeLessThan(1000);
+    expect(big.tone).toBeLessThan(small.tone / 2);
+    expect(big.level).toBeGreaterThan(small.level * 3);
+  });
+});
+
+it('rounds off single loud grains and leaves the rolling as it is', () => {
+  const c = softClip(.3, 2001);
+  expect(Math.max(...c)).toBeLessThanOrEqual(.3);
+  expect(c[1050]).toBeCloseTo(.05, 2);
+  expect(c[1000]).toBeCloseTo(0, 6);
 });

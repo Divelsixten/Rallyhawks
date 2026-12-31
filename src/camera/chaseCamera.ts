@@ -46,6 +46,8 @@ export interface CarState {
   yawRateDeg?: number;
   inWater?: boolean;
   bodySlipDeg?: number;
+  /** Looking round with the mouse (rad, + = right / up). */
+  free?: { yaw: number; pitch: number };
   /** Acceleration (m/s²) ahead and to the right, as felt in the car. */
   accel?: { ahead: number; right: number };
 }
@@ -226,23 +228,27 @@ export class ChaseCamera {
     const a = this.alpha;
     // Dynamic arm: subtle base pull-back at speed + spring-damper acceleration lag / braking catch-up
     const arm = Math.max(4, p.arm_m * (1 + c.speed_arm_scale * a) + rigOut.armLagM);
-    const pitch = ((p.pitch_deg + c.speed_pitch_add_deg * a) * Math.PI) / 180;
+    // looking round, the camera circles the car itself instead of the point ahead of it
+    const round = car.free?.yaw ?? 0, tilt = car.free?.pitch ?? 0, about = Math.min(1, Math.abs(round) / 1.2);
+    const pitch = Math.min(Math.max(((p.pitch_deg + c.speed_pitch_add_deg * a) * Math.PI) / 180 + tilt, -1.25), Math.max(.05, tilt * .3));
+    const aim = this.tmp2.set(hx, 0, hz).multiplyScalar(-p.pivot_ahead_m * about).add(this.aim);
+    const vx = Math.cos(this.heading + round), vz = Math.sin(this.heading + round);
     const cp = Math.cos(pitch);
 
     // Camera sits back along the look direction with downward landing jolt & suspension breathing
     this.camera.position.set(
-      this.aim.x - hx * cp * arm,
-      this.aim.y - Math.sin(pitch) * arm + rigOut.rigOffsetY,
-      this.aim.z - hz * cp * arm,
+      aim.x - vx * cp * arm,
+      aim.y - Math.sin(pitch) * arm + rigOut.rigOffsetY,
+      aim.z - vz * cp * arm,
     );
     if (isChase) {
-      const at = this.camera.position, back = (car.position.x - at.x) * hx + (car.position.z - at.z) * hz, more = soft(back, KEEP.back, .7) - back;
-      at.x -= hx * more;
-      at.z -= hz * more;
-      at.y = car.position.y + soft(at.y - car.position.y, KEEP.up, .4);
+      const at = this.camera.position, back = (car.position.x - at.x) * vx + (car.position.z - at.z) * vz, more = soft(back, KEEP.back, .7) - back;
+      at.x -= vx * more;
+      at.z -= vz * more;
+      at.y = car.position.y + soft(at.y - car.position.y, KEEP.up - Math.max(0, tilt) * 2, .4);
       if (this.groundAt) { const g = this.groundAt(at.x, at.z); at.y = g + soft(at.y - g, KEEP.ground, .3); }
     }
-    this.camera.lookAt(this.aim);
+    this.camera.lookAt(aim);
     // Leave some clear sky above the ridge line without lowering the camera over crests.
     if (isChase) this.camera.rotateX(.057);
 
@@ -255,7 +261,7 @@ export class ChaseCamera {
     if (this.inside && this.seat) {
       const f = car.forward, v = car.velocity, along = f.x * v.x + f.z * v.z;
       this.cockpit.place(dt, this.camera, this.seat, {
-        ahead: car.accel?.ahead ?? 0, right: car.accel?.right ?? 0, speedKmh, yawRateDeg: car.yawRateDeg ?? 0, rig: rigOut,
+        ahead: car.accel?.ahead ?? 0, right: car.accel?.right ?? 0, speedKmh, yawRateDeg: car.yawRateDeg ?? 0, rig: rigOut, free: car.free,
         drift: along > 1 ? Math.atan2(f.x * v.z - f.z * v.x, along) * 180 / Math.PI : 0,
       });
     }
