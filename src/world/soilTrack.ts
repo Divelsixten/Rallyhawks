@@ -1,6 +1,7 @@
 // Road coordinates: s along a road (m), l across it (m, + = right). Shared by the soil's maker and its users.
 import { PathIndex, squareEdge, type Square, type Station } from './path';
 import { blend, ease, sat } from './numbers';
+import { Slabs } from './slabs';
 
 /** Cell size across the road (along it, `Track.step` is within 3 % of it), and half the width the soil covers (m). */
 export const CELL = .04;
@@ -31,6 +32,8 @@ export interface TrackData {
   bridge?: [number, number];
   /** Under water between these distances: a bed of river stones instead of a road. */
   ford?: [number, number];
+  /** Under the slabs of the airstrip between these distances. */
+  airstrip?: [number, number];
   /** Roads that join this one. */
   forks: Station[][];
   /** Open ground beside the road, driven all over. */
@@ -52,6 +55,7 @@ export class Track {
   readonly ns: number;
   readonly step: number;
   readonly frames: Frame[] = [];
+  readonly slabs: Slabs | null;
   private readonly road: PathIndex | null;
   /** A lane across the square has no edge where it leaves the road: its tracks run out this many times more slowly. */
   readonly fade: number;
@@ -61,6 +65,7 @@ export class Track {
   constructor(readonly data: TrackData) {
     const { stations: q, lap } = data, n = q.length;
     this.closed = lap !== undefined;
+    this.slabs = data.airstrip ? new Slabs(data.airstrip) : null;
     this.length = lap ?? q[n - 1].s;
     this.tiles = this.closed ? lapTiles(this.length) : Math.min(RING, Math.round(this.length / ROWS / CELL));
     this.ring = Math.min(RING, this.tiles);

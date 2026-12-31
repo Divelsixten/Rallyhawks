@@ -29,6 +29,8 @@ export interface CourseData {
   birches: [number, number, number][];
   /** Rough alternatives that leave the road at `from` and rejoin it at `to`. */
   forks: { name: string; from: number; to: number; via: [number, number][]; width: number; /** Level with the road instead of over its own bumps. */ flat?: boolean }[];
+  /** A strip of old concrete slabs instead of gravel, between two lap distances; the road is straight and 12 m wide there. */
+  airstrip: [number, number];
   /** The village square with the monument: x, z, radius, radius of the grass around it. */
   square: [number, number, number, number];
 }
@@ -42,6 +44,7 @@ export interface Course {
   /** The fork that passes the monument on its other side, and where it leaves and rejoins the lap. */
   square: Square & { path: Station[]; from: number; to: number };
   bridge: [number, number];
+  airstrip: [number, number];
 }
 
 type Height = (x: number, z: number) => number;
@@ -122,5 +125,5 @@ export function buildCourse(data: CourseData, ground: Height): Course {
   });
   const [x, z, r, island] = data.square, round = data.forks.findIndex((f) => f.name === 'square'), { from, to } = data.forks[round];
   const lens = [...loop.filter((q) => q.s >= from && q.s <= to), ...forks[round].slice(6, -6).reverse()].map((q): [number, number] => [q.x, q.z]);
-  return { square: { x, z, r, island, lens, path: forks[round], from, to }, loop, forks, length, crests: data.crests.map(([s]) => s), village: data.village, bridge: snapToTiles(data.bridge, length) };
+  return { square: { x, z, r, island, lens, path: forks[round], from, to }, loop, forks, length, airstrip: data.airstrip, crests: data.crests.map(([s]) => s), village: data.village, bridge: snapToTiles(data.bridge, length) };
 }

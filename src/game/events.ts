@@ -40,7 +40,7 @@ export interface GameEvents {
    * suspension), `kmh` = the hit's velocity change, `stage` 0 clean .. 3 fire, 4 terminal. */
   damage: { part: string; amount: number; total: number; parts: number[]; kmh: number; terminal: boolean; stage: number };
   /** The ground knocks against the car; `strength` 0..1. */
-  thump: { strength: number };
+  thump: { strength: number; /** The joint between two concrete slabs, or a loose slab that comes down. */ from?: 'joint' | 'slab' };
   // stage flow (src/game/stageRun.ts)
   /** A countdown digit appears (3, 2, 1). */
   countdown: { n: number };

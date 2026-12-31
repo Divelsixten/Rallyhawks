@@ -102,7 +102,7 @@ export class RallyAudio {
       if (ctx.currentTime - this.broke < .07) return;
       this.broke = ctx.currentTime;
       knock(e.sound === 'stone' ? this.thuds : this.boards, e.volume * .8, e.pitch);
-    }), events.on('thump', (e) => knock(this.thuds, .2 + .5 * e.strength, .62))];
+    }), events.on('thump', (e) => e.from === 'joint' ? knock(this.thuds, .1 + .3 * e.strength, 1.3) : e.from === 'slab' ? knock(this.thuds, .25 + .6 * e.strength, .48) : knock(this.thuds, .2 + .5 * e.strength, .62))];
     this.silence = () => off.forEach((f) => f());
   }
 

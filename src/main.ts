@@ -98,8 +98,8 @@ async function main() {
   fxEvents.on('landing', (e) => chase.triggerLanding(e.strength));
   fxEvents.on('impact', (e) => chase.triggerImpact(Math.min(e.speed / 60, 1.5)));
 
-  fxEvents.on('thump', (e) => chase.triggerImpact(.15 + .3 * e.strength));
-  fxEvents.on('breakable', (e) => { if (e.sound === 'stone') chase.triggerImpact(.2); });
+  fxEvents.on('thump', (e) => { if (!e.from) chase.triggerImpact(.15 + .3 * e.strength); });
+  fxEvents.on('breakable', (e) => { if (e.sound === 'stone' ) chase.triggerImpact(.2); });
 
   let lastAirPeak = 0;
   let airHoldTimer = 0;
@@ -128,7 +128,7 @@ async function main() {
   });
   look.setCondition('afternoon');
 
-  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants), playground.deadwood, playground.village];
+  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants), playground.deadwood, playground.village, playground.airfield];
   scene.add(...plants.map((p) => p.group));
 
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, playground.detail, { enabled: params.get('fx') !== '0', dampAt: playground.woodsAt });

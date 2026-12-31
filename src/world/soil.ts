@@ -4,8 +4,8 @@
 // what wheels changed is kept and laid over it again.
 import * as THREE from 'three/webgpu';
 import type { SoilContact, SoilHit, WheelState } from '../sim/vehicle';
-import { blend, sat } from './numbers';
-import { cellHash as hash, EARTH, encode, LAYERS, PATCH, REACH, SoilMaker, SPREAD, TYRE_HALF, type Layers, type Tile } from './soilMaker';
+import { blend, cellHash as hash, sat } from './numbers';
+import { EARTH, encode, LAYERS, PATCH, REACH, SoilMaker, SPREAD, TYRE_HALF, type Layers, type Tile } from './soilMaker';
 import { CELL, HALF, NL, ROWS, Track, type Frame, type Spot, type TrackData } from './soilTrack';
 
 /** The terrain mesh below is lowered by SINK, the body's ground by BODY_SINK, within COVER of the centreline. */
@@ -161,8 +161,9 @@ export class Soil implements SoilContact, Layers {
 
   /** The height a tyre feels: it bridges what is smaller than its contact patch. */
   private felt(s: number, l: number): number {
+    const { slabs } = this.track, near = slabs && s > slabs.from - .2 && s < slabs.to + .2 ? slabs : null, lift = (u: number, v: number) => near ? Math.max(this.lift(u, v), near.felt(u, v)) : this.lift(u, v);
     let sum = 0;
-    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) sum += this.lift(s + a * .12, l + b * .065) * (a && b ? 1 : a || b ? 2 : 4);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) sum += lift(s + a * .12, l + b * .065) * (a && b ? 1 : a || b ? 2 : 4);
     return sum / 16;
   }
 
@@ -202,15 +203,36 @@ export class Soil implements SoilContact, Layers {
     this.hit.grip = blend(1, blend(packed, slippery, loose), inside);
     this.hit.drag = loose * blend(EARTH.dragGravel, EARTH.drag, earth) * inside;
     this.hit.earth = earth;
+    this.hit.surface = undefined;
     this.hit.rut = side * inside;
     this.hit.rutX = f.tz;
     this.hit.rutZ = -f.tx;
+    if (this.track.slabs && this.track.slabs.felt(s, l) > this.lift(s, l) - .006) { // concrete, a little dusty
+      this.hit.surface = 'tarmac';
+      this.hit.earth = -1;
+      this.hit.grip = .92;
+      this.hit.drag = this.hit.rut = 0;
+    }
     return this.hit;
   }
 
   /** One physics step of one wheel on (or off) the soil. */
+  /** Upward speed a loose slab gives a car this step (m/s). */
+  hop(wheels: readonly WheelState[], v: { x: number; z: number }, dt: number): number {
+    const { slabs } = this.track;
+    let up = 0;
+    if (slabs) for (const w of wheels.slice(0, 2)) {
+      const at = w.inContact && w.surface === 'tarmac' ? this.find(w.contactPoint.x, w.contactPoint.z) : null;
+      if (!at) continue;
+      const f = this.track.frame(at.s), along = v.x * f.tx + v.z * f.tz;
+      up += slabs.hop(at.s, at.l, along * dt, Math.abs(along)) / 2;
+    }
+    return up;
+  }
+
   work(i: number, w: WheelState, forward: THREE.Vector3, loadShare: number, dt: number): void {
-    const at = w.inContact ? this.find(w.contactPoint.x, w.contactPoint.z) : null, last = this.last[i], { track } = this;
+    const spot = w.inContact ? this.find(w.contactPoint.x, w.contactPoint.z) : null, at = w.surface === 'tarmac' ? null : spot, last = this.last[i], { track } = this;
+    if (spot && !at) track.slabs?.press(spot.s, spot.l, w.load);
     if (!at) {
       this.last[i] = null;
       return;

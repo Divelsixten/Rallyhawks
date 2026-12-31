@@ -6,6 +6,7 @@ import { Road } from '../sim/road';
 import type { Surface } from '../sim/tuning';
 import type { SurfaceQuery, Vehicle } from '../sim/vehicle';
 import { PathIndex, squareEdge, buildCourse, type Course, type CourseData, type Nearest } from './course';
+import { Airfield } from './airfield';
 import { Boulders } from './boulders';
 import { courseMarks } from './courseMarks';
 import { Deadwood } from './deadwood';
@@ -319,6 +320,7 @@ export interface Playground {
   trees: Tree[];
   deadwood: Deadwood;
   village: Village;
+  airfield: Airfield;
   lapLengthM: number;
   surfaceAt: SurfaceQuery;
   /** 0..1: under trees. */
@@ -373,7 +375,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   world.createCollider(heightfieldCollider(rapier, baked.body));
   const wild: [number, number] = [-Infinity, Infinity], { forest } = dem.course;
   const { x, z, r, island, lens } = course.square, square = { x, z, r, island, lens };
-  const soil = new Soil({ square, stations: course.loop, lap: course.length, forest, forks: course.forks, bridge: course.bridge, ford: [dem.course.level[1][0], dem.course.level[1][1]] }, heightAt);
+  const soil = new Soil({ square, stations: course.loop, lap: course.length, forest, forks: course.forks, bridge: course.bridge, airstrip: course.airstrip, ford: [dem.course.level[1][0], dem.course.level[1][1]] }, heightAt);
   const soils = new Soils([soil, ...course.forks.map((stations, i) => new Soil({
     square, stations, forest: dem.course.forks[i].from > forest[0] && dem.course.forks[i].to < forest[1] ? wild : [0, -99], forks: [], road: course.loop,
   }, heightAt))]);
@@ -393,7 +395,8 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const soilGrounds = soils.maps.map((map) => new SoilGround(map, heightAt, plain, detail, boulders));
   const deadwood = new Deadwood(heightAt, [main, forks], detail, rapier, world, boulders);
   const village = new Village(course, heightAt, [main, forks], detail, rapier, world);
-  tread(baked.maskTex, village.worn);
+  const airfield = new Airfield(soil.track, heightAt, detail, rapier, world);
+  tread(baked.maskTex, [...village.worn, ...airfield.worn]);
   const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
   group.add(
     terrain.group,
@@ -418,7 +421,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const spawnPos = new THREE.Vector3(start.x, heightAt(start.x, start.z) + .35, start.z);
   const spawnYawDeg = Math.atan2(start.tz, start.tx) * 180 / Math.PI;
   return {
-    group, boulders, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, deadwood, village, surfaceAt, heightAt,
+    group, boulders, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, deadwood, village, airfield, surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
@@ -430,6 +433,9 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     collide: (car, dt) => {
       village.collide(car, dt);
       boulders.update(car, dt);
+      const v = car.body.linvel(), up = soil.hop(car.wheels, v, dt);
+      if (up) car.body.setLinvel({ x: v.x, y: Math.max(v.y, 0) + up, z: v.z }, true);
+      soil.track.slabs?.step(dt);
     },
     upload: (renderer) => soils.upload(renderer),
   };
