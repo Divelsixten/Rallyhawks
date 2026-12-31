@@ -84,11 +84,16 @@ export function sealLoop(d: Float32Array, a: number, b: number, k = 256): void {
 
 const SMOOTH = 0.015; // s: time constant of per-frame gain and rate changes (no zipper noise)
 
+const OPEN_HZ = 20000;
+
 export class AudioSystem {
   readonly ctx: AudioContext;
   readonly master: GainNode;
   /** A safety limiter after the master: only peaks above -2 dBFS (backfires over a loud mix) touch it. */
   readonly out: DynamicsCompressorNode;
+  inside = false;
+  private readonly walls: BiquadFilterNode;
+  private readonly hum: BiquadFilterNode;
   readonly groups = {} as Record<Group, GainNode>;
   readonly buffers = new Map<string, AudioBuffer>();
   readonly volumes: UserVolumes;
@@ -109,7 +114,16 @@ export class AudioSystem {
     this.out.ratio.value = 20;
     this.out.attack.value = 0.001;
     this.out.release.value = 0.1;
-    this.master.connect(this.out).connect(this.ctx.destination);
+    // from the driver's seat: the roof and the glass swallow the bright part, and the tin box hums along
+    this.walls = this.ctx.createBiquadFilter();
+    this.walls.type = 'lowpass';
+    this.walls.frequency.value = OPEN_HZ;
+    this.hum = this.ctx.createBiquadFilter();
+    this.hum.type = 'peaking';
+    this.hum.frequency.value = 125;
+    this.hum.Q.value = .8;
+    this.hum.gain.value = 0;
+    this.master.connect(this.walls).connect(this.hum).connect(this.out).connect(this.ctx.destination);
     for (const g of GROUPS) {
       const n = this.ctx.createGain();
       n.connect(this.master);
@@ -127,6 +141,15 @@ export class AudioSystem {
         this.onUnlock?.();
       }
     });
+  }
+
+  /** Heard from inside the car. */
+  setInside(on: boolean): void {
+    if (on === this.inside) return;
+    this.inside = on;
+    const now = this.ctx.currentTime;
+    this.walls.frequency.setTargetAtTime(on ? 2300 : OPEN_HZ, now, .04);
+    this.hum.gain.setTargetAtTime(on ? 6 : 0, now, .04);
   }
 
   get running(): boolean {

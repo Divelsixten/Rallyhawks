@@ -25,11 +25,19 @@ export interface CarModel {
   pose(steer: number, wheels: { angle: number; compression: number }[], tug?: number): void;
   /** Lean the body on its wheels (rad): roll + = to the right, pitch + = nose up. */
   lean(roll: number, pitch: number): void;
+  /** The driver's eyes, if the car has a cabin (`eye_cm`: ahead, right, up). */
+  seat: THREE.Object3D | null;
+  /** Put something into the cabin, placed in the car's own coordinates. */
+  board(o: THREE.Object3D): void;
+  /** Seen from inside, the cabin is shaded by its roof. */
+  setInside(on: boolean): void;
 }
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 /** Turns of the steering wheel per turn of the front wheels. */
 const STEERING_RATIO = 9;
+/** What the driver has around him, and how much light the roof lets through to it. */
+const CABIN = /^(salon_\d|carcass_inner|tubes|stickers)$/, SHADE = .62;
 /** Parts of a textured car that close its outline in the shadow maps; the rest would only cost triangles. */
 const CASTS = /^(carcass_2108R|carcass_2|outer|wheels)$/;
 
@@ -76,6 +84,13 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     o.position.y -= LOW;
   }
   frame.add(shell);
+  const { eye_cm: eye } = car as unknown as { eye_cm?: number[] }, seat = eye ? new THREE.Object3D() : null;
+  const cabin: THREE.MeshStandardMaterial[] = [];
+  if (seat) {
+    seat.position.set(eye![0] / 100, eye![2] / 100 - LOW, eye![1] / 100);
+    shell.add(seat);
+    gltf.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m && CABIN.test(m.name) && !cabin.includes(m)) cabin.push(m); });
+  }
 
   let livery = car.liveries[0];
   let grime = 0;
@@ -102,6 +117,12 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       dirtColor.set(dirt);
       model.setLivery(livery);
     },
+    seat,
+    board(o) {
+      o.position.y -= LOW;
+      shell.add(o);
+    },
+    setInside(on) { for (const m of cabin) m.color.setScalar(on ? SHADE : 1); },
     lean(roll, pitch) { shell.rotation.set(roll, 0, pitch); },
     pose(steer, state, tug = 0) {
       WHEELS.forEach((k, i) => {

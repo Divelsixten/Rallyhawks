@@ -33,6 +33,9 @@ Its values are the `vaz2108` block in `public/data/cars_tuning.json`: 880 kg, fr
 - `src/car/bodyLean.ts` rolls and pitches the visible body above the wheels. It does not touch the physics.
 - With both pedals down the front brakes hold back (`left_foot_share`), the gear stays in.
 - It shoots away from rest and flattens out in the middle: the driven tyres bite harder up to 80 km/h (`launch_grip`), and the engine gives less from 50 to 105 km/h (`pull_high_speed_scale`). 0–60 km/h takes about 2.5 s.
+- **From the driver's seat** (key C, preset `cockpit`): `src/camera/cockpit.ts` hangs the head on springs at `eye_cm` of the car file. It dives under braking, leans in bends, calms the horizon and looks where the car goes. The cabin is darker, the lens stays clean, and the sound is muffled with louder stones and rattles (`AudioSystem.setInside`).
+- The co-driver (`src/car/passenger.ts`) sets himself down on the seat by his real outline, wobbles with the car, glances at the driver, blinks, and holds a tablet with the lap and the car on it (`src/car/tablet.ts`).
+- The motion blur leaves everything inside the car's box alone (`postU.toCar`).
 - On a climb the engine carries 80 % of the car's weight up on top of its torque (`hill_pull`), so a steep hill feels nearly like the flat. `tools/check/altai.ts climbs` measures the five longest climbs.
 - The engine tugs at the steering over uneven ground (`torque_steer`): under half a degree at the wheels, up to 60 km/h and fading out by 120, more visible at the steering wheel than felt.
 - `src/audio/rallyModel.ts` and `rallyAudio.ts` add gear whine, stones on the floor and a rougher engine, all made in code.

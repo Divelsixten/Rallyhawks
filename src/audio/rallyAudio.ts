@@ -4,7 +4,7 @@ import type { Vehicle } from '../sim/vehicle';
 import { gearWhine, rasp, stoneHit, stoneRate, woodBreak, stoneThud } from './rallyModel';
 import type { AudioSystem } from './system';
 
-const WHINE = .05, STONE = .34, HITS = 10, RUSH = .32, RUMBLE = .7, MUD = .3;
+const WHINE = .05, STONE = .34, STONE_INSIDE = .8, HITS = 10, RUSH = .32, RUMBLE = .7, MUD = .3;
 
 export class RallyAudio {
   /** Put the engine through this. */
@@ -103,6 +103,11 @@ export class RallyAudio {
       this.broke = ctx.currentTime;
       knock(e.sound === 'stone' ? this.thuds : this.boards, e.volume * .8, e.pitch);
     }), events.on('thump', (e) => e.from === 'joint' ? knock(this.thuds, .1 + .3 * e.strength, 1.3) : e.from === 'slab' ? knock(this.thuds, .25 + .6 * e.strength, .48) : knock(this.thuds, .2 + .5 * e.strength, .62))];
+    // loose things in the cabin rattle on after a hard landing
+    off.push(events.on('landing', (e) => {
+      if (!sys.inside) return;
+      for (let i = 0; i < 6; i++) setTimeout(() => knock(this.hits, .5 * e.strength * .72 ** i, 1.5 + Math.random()), 30 + i * 55 + Math.random() * 25);
+    }));
     this.silence = () => off.forEach((f) => f());
   }
 
@@ -140,7 +145,7 @@ export class RallyAudio {
     const { ctx, groups } = this.sys, src = ctx.createBufferSource(), g = ctx.createGain(), pan = ctx.createStereoPanner();
     src.buffer = this.hits[Math.floor(Math.random() * HITS)];
     src.playbackRate.value = .7 + Math.random() * .8;
-    g.gain.value = STONE * force * (.12 + Math.random() ** 3);
+    g.gain.value = (this.sys.inside ? STONE_INSIDE : STONE) * force * (.12 + Math.random() ** 3);
     pan.pan.value = (Math.random() - .5) * .9;
     src.connect(g).connect(pan).connect(groups.surface);
     this.playing++;

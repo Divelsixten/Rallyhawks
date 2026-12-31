@@ -24,6 +24,7 @@ import { createLensDirtTexture } from './lensDirt';
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
 type V3 = THREE.Node<'vec3'>;
+type V4 = THREE.Node<'vec4'>;
 
 export interface PostQuality {
   /** GTAO: 0 = off, else the resolution scale (0.5 = half). */
@@ -68,6 +69,10 @@ export const postU = {
   invSize: uniform(new THREE.Vector2(1 / 1920, 1 / 1080)),
   near: uniform(0.5),
   far: uniform(4000),
+  /** Depth from which a pixel is sky. */
+  skyDepth: uniform(.999992),
+  /** World to car, for the box round the car that the motion blur leaves alone. */
+  toCar: uniform(new THREE.Matrix4()),
   // the scene camera, for world positions from depth (post fog)
   projInverse: uniform(new THREE.Matrix4()),
   camWorld: uniform(new THREE.Matrix4()),
@@ -172,24 +177,26 @@ export class Post {
     // ---- car-protected radial motion blur & top-speed chromatic aberration (HDR linear, zero extra RT)
     const dirtTex = createLensDirtTexture(256);
     this.owned.push(dirtTex);
+    const worldAt = (at: V2) => postU.camWorld.mul(vec4(getViewPosition(at, depth.sample(at).r, postU.projInverse) as unknown as V3, 1));
+    /** 1 where the pixel shows the car (its box, from just above the ground), else 0. */
+    const isCar = (at: V2): N => {
+      const out = abs((postU.toCar.mul(worldAt(at)) as unknown as V4).xyz.sub(vec3(0, .86, 0))).sub(vec3(2.2, .8, 1.02));
+      return step(max(out.x, max(out.y, out.z)), 0) as unknown as N;
+    };
     const lensSample = Fn(() => {
       const cUv = uv() as unknown as V2;
       const toEdge = cUv.sub(postU.carScreenPos);
-      // Scale distance by aspect ratio so the safe sharp zone around the car is circular
+      // streaks run outwards from the car; the car itself stays sharp and never smears into them
       const distAspect = length(vec2(toEdge.x.mul(postU.aspect), toEdge.y));
-      // Mask out the player car completely (sharp inside radius ~0.16, full trackside streak past ~0.46)
-      const radialMask = smoothstep(0.16, 0.46, distAspect);
-      const blurLen = postU.motionBlur.mul(radialMask).mul(0.022);
-      const blurDir = toEdge.mul(blurLen);
-
-      // 6-tap directional gather radiating outward from the car
-      const s0 = colour.sample(clamp(cUv.add(blurDir.mul(0.18)), 0, 1)).rgb;
-      const s1 = colour.sample(clamp(cUv.add(blurDir.mul(0.42)), 0, 1)).rgb;
-      const s2 = colour.sample(clamp(cUv.add(blurDir.mul(0.68)), 0, 1)).rgb;
-      const s3 = colour.sample(clamp(cUv.sub(blurDir.mul(0.22)), 0, 1)).rgb;
-      const s4 = colour.sample(clamp(cUv.sub(blurDir.mul(0.48)), 0, 1)).rgb;
-      const centre = colour.sample(cUv).rgb;
-      let col = centre.mul(0.28).add(s0.mul(0.18)).add(s1.mul(0.16)).add(s2.mul(0.12)).add(s3.mul(0.14)).add(s4.mul(0.12)) as V3;
+      const free = float(1).sub(isCar(cUv)).toVar();
+      const blurDir = toEdge.mul(postU.motionBlur.mul(smoothstep(0.16, 0.46, distAspect)).mul(0.022).mul(free)).toVar();
+      const sum = colour.sample(cUv).rgb.mul(0.28).toVar(), weight = float(0.28).toVar();
+      for (const [along, share] of [[.18, .18], [.42, .16], [.68, .12], [-.22, .14], [-.48, .12]]) {
+        const at = clamp(cUv.add(blurDir.mul(along)), 0, 1) as unknown as V2, w = float(share).mul(float(1).sub(isCar(at).mul(free)));
+        sum.addAssign(colour.sample(at).rgb.mul(w));
+        weight.addAssign(w);
+      }
+      let col = sum.div(weight) as unknown as V3;
 
       // Subtle optical chromatic aberration radiating from frame center at top speed
       const centerVec = cUv.sub(0.5);
@@ -197,7 +204,7 @@ export class Post {
       const caShift = centerVec.mul(postU.chroma.mul(caDist).mul(0.0085));
       const rCh = colour.sample(clamp(cUv.add(caShift), 0, 1)).r;
       const bCh = colour.sample(clamp(cUv.sub(caShift), 0, 1)).b;
-      const caMix = saturate(postU.chroma.mul(1.2));
+      const caMix = saturate(postU.chroma.mul(1.2)).mul(free);
       col = vec3(mix(col.r, rCh, caMix.mul(0.65)), col.g, mix(col.b, bCh, caMix.mul(0.65))) as V3;
       return col;
     });
@@ -234,7 +241,7 @@ export class Post {
       const view = getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3;
       const world = postU.camWorld.mul(vec4(view, 1)).xyz as unknown as V3;
       // The sky dome leaves depth at the clear value and already includes atmospheric scattering.
-      hdr = mix(fogPixel(hdr, world, postU.camPos as unknown as V3),hdr,step(.999992, depth.r)) as V3;
+      hdr = mix(fogPixel(hdr, world, postU.camPos as unknown as V3),hdr,step(postU.skyDepth, depth.r)) as V3;
     }
 
     // ---- ambient occlusion (strong, 2.5 m)
@@ -259,7 +266,7 @@ export class Post {
         for (let i = 0; i < shaftTaps; i++) {
           const q = at.add(step1.mul(start.add(i))), inside = step(0, q.x).mul(step(q.x, 1)).mul(step(0, q.y)).mul(step(q.y, 1));
           const near1 = exp(length(q.sub(postU.sunAt).mul(vec2(postU.aspect, 1))).mul(-3.2));
-          sum.addAssign(step(.99999, depth.sample(clamp(q, 0, 1)).r).mul(near1).mul(inside).mul(1 - .5 * i / shaftTaps));
+          sum.addAssign(step(postU.skyDepth, depth.sample(clamp(q, 0, 1)).r).mul(near1).mul(inside).mul(1 - .5 * i / shaftTaps));
         }
         return vec4(sum.div(shaftTaps), 0, 0, 1);
       });
@@ -341,6 +348,7 @@ export class Post {
     postU.camPos.value.setFromMatrixPosition(cam.matrixWorld);
     postU.near.value = cam.near;
     postU.far.value = cam.far;
+    postU.skyDepth.value = 1 - 1.6e-5 * cam.near;
     postU.aspect.value = width / height;
     postU.invSize.value.set(1 / width, 1 / height);
     // focus at the car's view depth (+0.6 m up) plus 2 m, 12 m in clear weather; f-stop

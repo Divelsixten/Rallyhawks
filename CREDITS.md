@@ -18,3 +18,5 @@ In the village (`public/assets/village.glb`), all licensed under [CC BY 4.0](htt
 - **[MTZ_80](https://sketchfab.com/3d-models/mtz-80-7c3414834e2945519d122eb6a06a2c8d)** by [T 150](https://sketchfab.com/babicevstasik)
 - **[Old Soviet Bus Stop](https://sketchfab.com/3d-models/old-soviet-bus-stop-fe4d132434c24e1c8447a6d1190e8c6d)** by [GameDev Nick](https://sketchfab.com/GameDevNick)
 - **[Bust of Vladimir Lenin](https://sketchfab.com/3d-models/bust-of-vladimir-lenin-d0458baa2ad6484c9c70b6fc49193107)** by [EvilCPU](https://sketchfab.com/happyastronaut6151)
+
+The co-driver (`public/assets/passenger.glb`) is **[Tung Sahur Game 3D model (Roblox)](https://sketchfab.com/3d-models/tung-sahur-game-3d-model-roblox-4cb52341b3bb4a59bd951e4e6b0ae0e6)** by [Alex CGW](https://sketchfab.com/alex.cgwarrior), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: the stick, the animation and all textures but the colour removed, compressed (`tools/convert/passenger.mjs`); seated and moved by the game (`src/car/passenger.ts`).

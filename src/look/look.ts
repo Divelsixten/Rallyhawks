@@ -188,7 +188,7 @@ export class Look {
       postU.lensDirt.value = 0;
     }
     const viewDepth = this.tmp.copy(carPos).setY(carPos.y + 0.6).sub(cam.position).dot(cam.getWorldDirection(new THREE.Vector3()));
-    const gameplayScale = lens?.isChase ? 0.14 : 0.45;
+    const gameplayScale = lens?.inside ? 0 : lens?.isChase ? 0.14 : 0.45;
     this.post.update(width, height, viewDepth, {
       ...this.opts.dof,
       clear: true,
