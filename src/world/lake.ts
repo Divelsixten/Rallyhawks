@@ -10,6 +10,7 @@ import { U } from '../look/uniforms';
 import { breeze, carAxis } from './meadow';
 import { HALF_WORLD, WATER_Y } from './terrain';
 import { groundHeight, type Ground, type N, type V2, type V3 } from './vegetation';
+import { skyAt } from './sky';
 
 /** How fast the car ploughs through the water: 0 = standing or ashore, 1 = 80 km/h. */
 export const wading = uniform(0);
@@ -36,7 +37,7 @@ export function buildLake(g: Ground, radius: number): THREE.Mesh {
   const bounce = reflect(view, normal) as unknown as V3;
 
   const up = max(bounce.y, 0);
-  const sky = mix(vec3(.42, .42, .38), vec3(.13, .27, .39), smoothstep(0, .24, up));
+  const sky = mix(vec3(.42, .42, .38), skyAt(normalize(vec3(bounce.x, up, bounce.z)) as unknown as V3).mul(.62), smoothstep(0, .2, up));
   const facing = saturate(dot(view.negate(), normal));
   const mirror = pow(float(1).sub(facing), 4).mul(.72).add(.05);
   const gust = smoothstep(-.8, .95, breeze(p as unknown as V2, a.r as unknown as N));
