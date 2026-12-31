@@ -176,6 +176,8 @@ export class Look {
     });
   }
 
+  freezeShadows = (on: boolean): void => this.shadows.freeze(on);
+
   /** Screen rows count from the top. */
   private sunRow(ndcY: number): number {
     return .5 - ndcY * .5;

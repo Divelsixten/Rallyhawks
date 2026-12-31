@@ -119,6 +119,9 @@ export class SunShadows extends THREE.ShadowBaseNode {
     for (const m of this.world) m.place(this.to.copy(eye.position).addScaledVector(this.look, m.box.half.x * m.box.ahead!), dir);
   }
 
+  /** Keep the maps as they are while the lake's mirror is drawn. */
+  freeze(on: boolean): void { for (const m of [this.car, ...this.world]) m.light.shadow.autoUpdate = !on; }
+
   /** 0 in the middle of a map, 1 at its edge. */
   private reach(m: ShadowMap): N {
     const d = (shadowPositionWorld as unknown as V3).sub(m.centre as unknown as V3);

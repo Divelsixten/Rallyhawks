@@ -118,10 +118,12 @@ export class Rng {
 /** Effect quality per look tier: soft depth on the dust, chip shadows. */
 export interface FxQuality {
   chipShadows: boolean;
+  /** Share of the bursts of water off the wheels. */
+  spray: number;
 }
 
 export const FX_QUALITY: Record<string, FxQuality> = {
-  high: { chipShadows: true },
-  medium: { chipShadows: false },
-  low: { chipShadows: false },
+  high: { chipShadows: true, spray: 1 },
+  medium: { chipShadows: false, spray: .8 },
+  low: { chipShadows: false, spray: .6 },
 };

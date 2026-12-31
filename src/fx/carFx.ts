@@ -19,6 +19,7 @@ export interface CarFxPools {
   dust: Pool;
   chip: Pool;
   spark: Pool;
+  spray?: Pool;
 }
 
 export class CarFx {
@@ -27,6 +28,11 @@ export class CarFx {
   /** Condition colour multiplier (fx.json condition_tint) and night (0/1). */
   tint = new THREE.Color(1, 1, 1);
   night = 0;
+  /** Height of the water the wheels stand in (m). */
+  level = 0;
+  /** Share of the water that is drawn (quality). */
+  spray = 1;
+  private sprayAcc = [0, 0, 0, 0];
   private dustAcc = [0, 0, 0, 0];
   private veilAcc = [0, 0, 0, 0];
   private chipAcc = [0, 0, 0, 0];
@@ -55,6 +61,7 @@ export class CarFx {
     this.dustAcc.fill(0);
     this.veilAcc.fill(0);
     this.chipAcc.fill(0);
+    this.sprayAcc.fill(0);
     this.wet.fill(0);
     this.skidActive.fill(false);
   }
@@ -84,12 +91,17 @@ export class CarFx {
       const cp = w.contactPoint;
 
       // ---- dust: a thin veil at every wheel, and the plume the rear wheels leave hanging behind the car
+      if (surface === 'water') {
+        this.wet[i] = 1;
+        this.splash(veh, i, dt);
+        continue;
+      }
       const S = D.surfaces[surface];
-      this.wet[i] = surface === 'water' ? 1 : Math.max(0, this.wet[i] - dt / D.dry_s);
+      this.wet[i] = Math.max(0, this.wet[i] - dt / D.dry_s);
       const damp = Math.max(w.soilEarth, this.dampAt(cp.x, cp.z));
       if (S) {
         // under the trees the ground is moist: earth flies there, dust doesn't
-        const dry = surface === 'water' ? 1 : (1 - this.wet[i]) * (1 - ramp(damp, 0.1, 0.65));
+        const dry = (1 - this.wet[i]) * (1 - ramp(damp, 0.1, 0.65));
         const speed01 = ramp(kmh, S.min_kmh ?? D.min_kmh, D.full_kmh), level = S.slip_only ? speed01 * slip01 : Math.min(1, 0.45 * speed01 + slip01);
         // one unbroken trail at any speed: how much dust there is shows in how thick it is, not in how many clouds
         const flowing = S.slip_only ? level : Math.max(level, speed01);
@@ -138,7 +150,7 @@ export class CarFx {
             // horizontal spread (three y is up), plus the upward flick
             vx: V.x * 0.45 + spread.x, vy: V.y * 0.45 + rng.pick(src.up_cms, 200, 550) * CM, vz: V.z * 0.45 + spread.z,
             life: rng.pick(src.life_s, 0.9, 1.6),
-            size0: size, size1: size, stretch: litter ? 4 : fleckS ? 3 : surface === 'water' ? 2.4 : 1,
+            size0: size, size1: size, stretch: litter ? 4 : fleckS ? 3 : 1,
             r: col.r * this.tint.r, g: col.g * this.tint.g, b: col.b * this.tint.b,
             emissive: chips.night_emissive * this.night,
             drag: 0.6,
@@ -151,6 +163,38 @@ export class CarFx {
         }
       }
     }
+  }
+
+  /** A wheel in the water: the front ones cut it open and throw it aside, the rear ones drag it up behind them. */
+  private splash(veh: Vehicle, i: number, dt: number): void {
+    const w = veh.wheels[i], V = veh.velocity, rng = this.rng, speed = Math.hypot(V.x, V.z), slip = Math.hypot(w.latSlipCms, w.longSlipCms) * CM;
+    const force = Math.min(1, speed / 21 + slip / 16), deep = ramp(this.level - w.contactPoint.y, .02, .22);
+    if (force < .07 || !deep || !this.pools.spray) return;
+    this.sprayAcc[i] += (i < 2 ? 25 + 175 * force : 14 + 60 * force) * this.spray * deep * dt;
+    for (; this.sprayAcc[i] >= 1; this.sprayAcc[i]--) this.drops(veh, i, force, rng.range(0, dt));
+  }
+
+  /**
+   * One burst of water off wheel `i`, `ago` seconds old. The front wheels throw up a wall on each side that leans
+   * outwards and falls back behind the car; every fourth burst is mist, which hangs in the air above it.
+   */
+  private drops(veh: Vehicle, i: number, force: number, ago: number): void {
+    const { velocity: V, forward: F, right: R } = veh, w = veh.wheels[i], rng = this.rng, front = i < 2, out = (i % 2 ? 1 : -1) * (front ? 1 : .4), mist = rng.next() < .25;
+    const high = .12 + .88 * rng.next() ** .85, side = (.6 + 2.3 * force) * out * rng.range(.3, 1.25) - w.latSlipCms * CM * .35, up = (.6 + 8.2 * force ** 1.2 * high) * (front ? 1 : .5), along = front ? rng.range(.3, .62) : rng.range(.15, .45);
+    const ahead = front ? .1 : -.22, size = lerp(.2, .5, force) * rng.range(.75, 1.3) * (mist ? 1.5 : 1);
+    this.pools.spray!.emit({
+      x: w.contactPoint.x + F.x * ahead + R.x * out * .12 - V.x * ago, y: this.level + .03 + up * ago, z: w.contactPoint.z + F.z * ahead + R.z * out * .12 - V.z * ago,
+      vx: V.x * along + R.x * side + rng.range(-.5, .5), vy: up, vz: V.z * along + R.z * side + rng.range(-.5, .5),
+      life: Math.min(1.5, 2 * up / 9.8 + .15) * (mist ? 1.25 : 1), size0: size, size1: size * rng.range(2.4, 3.6), stretch: mist ? 1.1 : 1.7, r: 1, g: 1, b: 1,
+      opacity: lerp(.6, 1, force), gravity: mist ? 6 : 9.8, drag: mist ? 1.6 : .8, emissive: mist ? 1 : 0, fadeIn: .06, fadeOutStart: .55,
+    });
+  }
+
+  /** The car runs into the water: one big splash off its front wheels. */
+  plunge(veh: Vehicle, level: number): void {
+    const force = ramp(veh.speedKmh, 8, 75);
+    this.level = level;
+    if (this.pools.spray) for (let k = 0; k < 10 + 60 * force * this.spray; k++) this.drops(veh, k % 2, Math.min(1, force * this.rng.range(.6, 1.25)), 0);
   }
 
   private puff(at: THREE.Vector3, opacity: number, cols: Color[], shape: Pick<DustSurface, 'size0_cm' | 'size1_cm' | 'life_s'>, inherit: number, V: THREE.Vector3, tx: number, tz: number, jitter: number, fadeIn: number, big = 1): void {
@@ -204,7 +248,7 @@ export class CarFx {
   landing(veh: Vehicle, strength: number, surface: Surface): void {
     const L = this.cfg.landing, D = this.cfg.dust, rng = this.rng;
     const S = D.surfaces[surface];
-    const dry = surface === 'water' ? 1 : 1 - ramp(Math.max(this.dampAt(veh.position.x, veh.position.z), ...veh.wheels.map((w) => w.soilEarth)), 0.1, 0.65);
+    const dry = surface === 'water' ? 0 : 1 - ramp(Math.max(this.dampAt(veh.position.x, veh.position.z), ...veh.wheels.map((w) => w.soilEarth)), 0.1, 0.65);
     const count = Math.round(L.count * strength * ((S?.slip_only ?? 0) > 0.5 ? 0.4 : 1) * dry);
     const cols = this.cols(`dust:${surface}`, S?.color ?? '#8C8073');
     const C = veh.position, V = veh.velocity;

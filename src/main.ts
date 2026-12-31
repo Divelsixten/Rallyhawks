@@ -24,14 +24,15 @@ import { QUALITY } from './look/quality';
 import { AUTO_DEFAULTS, AutoQuality, initialRung } from './look/autoQuality';
 import { Fx } from './fx/fx';
 import type { FxJson } from './fx/config';
-import { wading } from './world/lake';
 import { CarEvents, mainSurface } from './game/carEvents';
 import { events as fxEvents } from './game/events';
 import { createRenderer, dofOptions, gpuName, lookOverrides, type DofJson } from './boot';
 import { attachCircuit } from './game/circuit';
 import { GroundFeel } from './game/groundFeel';
+import { Mirror } from './look/mirror';
+import type { Paddle } from './world/ripples';
 import { SURFACE_ROUGHNESS } from './camera/cameraRig';
-import { buildPlayground, type DemMeta, type SteppeDem } from './world/playground';
+import { buildPlayground, WATER_Y, type DemMeta, type SteppeDem } from './world/playground';
 import type { CourseData } from './world/course';
 import { carAxis } from './world/meadow';
 import { Forest } from './world/forest';
@@ -139,7 +140,7 @@ async function main() {
   });
   look.setCondition('afternoon');
 
-  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants), playground.deadwood, playground.village, playground.airfield];
+  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants), playground.reeds, playground.deadwood, playground.village, playground.airfield];
   scene.add(...plants.map((p) => p.group));
 
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, playground.detail, { enabled: params.get('fx') !== '0', dampAt: playground.woodsAt });
@@ -147,9 +148,14 @@ async function main() {
   const carEvents = new CarEvents();
   carEvents.waterAt = playground.waterAt;
 
+  // low plants and flying drops are too small to miss in the mirror
+  const { heightAt } = playground, mirror = new Mirror(renderer, scene, WATER_Y, (x, z) => heightAt(x, z) < WATER_Y - .05, [...playground.dry, fx.group, ...plants.slice(0, 3).map((p) => p.group)]);
+  mirror.scale = look.quality.mirror;
+
   look.onQuality = (q, name) => {
     for (const p of plants) p.setQuality(q.plants);
     fx.setQuality(name);
+    mirror.scale = q.mirror;
   };
 
   const camState: CarState = {
@@ -169,6 +175,7 @@ async function main() {
   look.update(0, sim.renderPos, innerWidth, innerHeight, chase.lens);
   fx.warmup();
   look.render();
+  mirror.render(chase.camera, 1, look.freezeShadows, true);
 
   const controls = new Controls();
   const mouse = new MouseLook().attach(renderer.domElement);
@@ -261,7 +268,6 @@ async function main() {
     // on living soil the wheels themselves shake the camera
     camState.roughness = SURFACE_ROUGHNESS[camState.surface] * (1 - .85 * feel.share);
     camState.inWater = playground.waterAt(vehicle.position) !== null;
-    wading.value += ((camState.inWater ? Math.min(vehicle.speedKmh / 80, 1) : 0) - wading.value) * Math.min(1, dt * 6);
     camState.wheelsInContact = vehicle.wheelsInContact;
     camState.throttle = vehicle.input.throttle;
     camState.tug = vehicle.torqueSteer + vehicle.rutSteer;
@@ -278,7 +284,14 @@ async function main() {
     look.update(dt, sim.renderPos, innerWidth, innerHeight, chase.lens);
     fx.update(dt, vehicle, sim.renderPos, sim.renderRot, { sun: look.sun, sky: look.sky, cond: look.cond, eye: chase.camera.position });
 
+    const paddles = vehicle.wheels.flatMap((w, i): Paddle[] => !w.inContact || w.surface !== 'water' ? [] : [{
+      x: w.contactPoint.x, z: w.contactPoint.z, vx: vehicle.velocity.x, vz: vehicle.velocity.z,
+      deep: Math.min(1, Math.max(0, (WATER_Y - w.contactPoint.y) / .2)), slip: Math.hypot(w.latSlipCms, w.longSlipCms) / 100, out: i % 2 ? 1 : -1,
+    }]);
+    playground.ripples.update(dt, sim.renderPos.x, sim.renderPos.z, paddles);
+
     const renderStart = performance.now();
+    mirror.render(chase.camera, dt, look.freezeShadows);
     look.render();
     const renderMs = performance.now() - renderStart;
 
