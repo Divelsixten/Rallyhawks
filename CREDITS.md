@@ -4,6 +4,8 @@
 
 The sky (`public/assets/sky.webp`) is **[Table Mountain 1 (Pure Sky)](https://polyhaven.com/a/table_mountain_1_puresky)** by Greg Zaal and Jarod Guest, Poly Haven, [CC0](https://creativecommons.org/publicdomain/zero/1.0/). Changes: cropped, turned, tone-mapped (`tools/convert/sky.py`).
 
+Beside the airstrip (`public/assets/an2.glb`) stands **[An2](https://sketchfab.com/3d-models/an2-8f62ab4eacbc430186d85a7029d7d156)** by [manilov.ap](https://sketchfab.com/manilov.ap), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: scaled, simplified, the mascot removed, compressed (`tools/convert/props.mjs`); weathered and broken in the game (`src/world/wreck.ts`).
+
 In the village (`public/assets/village.glb`), all licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: scaled, turned, simplified, only the colour textures kept, compressed (`tools/convert/props.mjs`):
 
 - **[Kamaz 5330](https://sketchfab.com/3d-models/kamaz-5330-e86a62f4b8c84e03b2c6e32c51474bc7)** by [Brout](https://sketchfab.com/davidbroutian)

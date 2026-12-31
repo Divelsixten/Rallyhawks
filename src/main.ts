@@ -75,7 +75,7 @@ async function main() {
   scene.add(playground.group);
 
   // a village without its parked cars or a sky without clouds is no reason not to drive
-  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), loadSky().catch((e) => console.warn('sky', e))]);
+  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e))]);
   scene.add(model.root);
   const lean = new BodyLean();
   const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, CAR_ID);

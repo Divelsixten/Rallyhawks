@@ -1,15 +1,16 @@
 // The abandoned field strip of the crop dusters: concrete slabs with grass in their joints, some of them
-// loose, a rusty shed, a hut and what is left of the windsock.
+// loose, a rusty shed, a hut, what is left of the windsock and an An-2 in the grass.
 import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { attribute, float, fract, max, mix, normalWorld, positionGeometry, positionWorld, saturate, sin, smoothstep, texture, time, varying, vec2, vec3 } from 'three/tsl';
 import type { PlantQuality } from '../look/quality';
 import { house } from './houses';
-import { Mesher, PAINT, PLASTER, TIN, WOOD, type Rgb } from './mesher';
+import { Mesher, TIN, WOOD, type Rgb } from './mesher';
 import { mulberry32, noise } from './relief';
 import { LONG, WIDE, type Slab } from './slabs';
 import type { Track } from './soilTrack';
 import { villageMaterial } from './villageLook';
+import { loadWreck, SOLID, stance } from './wreck';
 import type { N, V2, V3, V4 } from './vegetation';
 
 type Height = (x: number, z: number) => number;
@@ -17,7 +18,7 @@ export class Airfield {
   readonly group = new THREE.Group();
   readonly worn: { x: number; z: number; r: number; k: number }[] = [];
 
-  constructor(private readonly track: Track, private readonly height: Height, detail: THREE.DataTexture, private readonly rapier: typeof RAPIER, private readonly world: RAPIER.World) {
+  constructor(private readonly track: Track, private readonly height: Height, private readonly detail: THREE.DataTexture, private readonly rapier: typeof RAPIER, private readonly world: RAPIER.World) {
     this.group.name = 'airfield';
     if (!track.slabs) return;
     const stone = concrete(detail), lay = (slabs: Slab[], loose: boolean) => {
@@ -98,11 +99,17 @@ export class Airfield {
     for (const side of [-1, 1]) { solid(shed, side * W / 2, 0, .3, H, D); solid(shed, side * (W / 2 - 1), D / 2, 2, H, .3); }
     const hut = stand(from + 92, 18.5, .1, 5.6, 4.2, (deep) => { house(m, { w: 5.6, d: 4.2, h: 2.35, wall: 'board', roof: 'tin', tint: [.36, .43, .42], trim: [.55, .54, .5], front: 'long', porch: 'back', deep, fine: true }); });
     solid(hut, 0, 0, 5.9, 3.4, 4.5);
-    const mast = stand(from + 24, -11.5, 0, .5, .5, () => {
-      m.box(0, .1, 0, .7, .5, .7, PLASTER, [.5, .49, .46]);
-      m.at(0, 0, 0, 0, () => m.log(0, 6.4, 0, 0, .055, PAINT, [.55, .54, .5], 8), 0, Math.PI / 2 + .035);
-    });
+    const mast = stand(from + 24, -11.5, 0, .5, .5, () => {});
     solid(mast, 0, 0, .3, 6, .3);
+    // the aeroplane, its nose towards the cars that come and a little towards the strip
+    const f = track.frame(from + 74), [px, pz] = track.world(from + 74, -16.5), A = .62, plane = stance(px, pz, -f.tx * Math.cos(A) - f.tz * Math.sin(A), -f.tz * Math.cos(A) + f.tx * Math.sin(A), height);
+    this.plane.position.copy(plane.position);
+    this.plane.quaternion.copy(plane.quaternion);
+    this.group.add(this.plane);
+    for (const [x, y, z, a, b, c] of SOLID) {
+      const at = new THREE.Vector3(x, y, z).applyQuaternion(plane.quaternion).add(plane.position);
+      world.createCollider(rapier.ColliderDesc.cuboid(a / 2, b / 2, c / 2).setTranslation(at.x, at.y, at.z).setRotation(plane.quaternion));
+    }
     for (const [o, a, z, r, k] of [[shed, 0, 8, 7, .95], [shed, 0, 1, 7, 1], [shed, -4, 13, 6, .7], [hut, 0, 3.5, 4, .8], [mast, 0, 0, 1.6, .7]] as const) this.worn.push({ x: o.x + a * Math.cos(o.yaw) + z * Math.sin(o.yaw), z: o.z - a * Math.sin(o.yaw) + z * Math.cos(o.yaw), r, k });
 
     const [near, far] = m.build(), lod = this.lod, wood = villageMaterial(detail);
@@ -114,17 +121,25 @@ export class Airfield {
       lod.push(mesh);
       mesh.visible = i === 1;
     }
-    const sock = new THREE.Mesh(windsock(), cloth(detail));
-    sock.name = 'windsock';
-    sock.position.set(mast.x, mast.y + 6.25, mast.z);
-    sock.rotation.y = -.57; // the way the smoke drifts
-    sock.castShadow = true;
-    this.group.add(sock);
+    // the mast leans; the sock turns with the wind, the way the smoke drifts
+    const pole = new THREE.Group(), sock = new THREE.Mesh(windsock(), cloth(detail)), stem = new THREE.Mesh(mastShape(), oldPaint(detail));
+    pole.name = 'windsock';
+    pole.position.set(mast.x, mast.y, mast.z);
+    pole.rotation.set(.055, 0, -.045);
+    sock.position.y = MAST - .12;
+    sock.rotation.y = -.57;
+    stem.castShadow = stem.receiveShadow = sock.castShadow = true;
+    pole.add(stem, sock);
+    this.group.add(pole);
     this.middle.set(shed.x, shed.y, shed.z);
   }
 
   private readonly loose: { slab: Slab; mesh: THREE.Mesh; middle: THREE.Vector3; axis: THREE.Vector3; shown: number }[] = [];
   private readonly turn = new THREE.Matrix4();
+  private readonly plane = new THREE.Group();
+  /** Adds the downloaded aeroplane; its colliders are there without it. */
+  async furnish(): Promise<void> { if (this.track.slabs) this.plane.add(await loadWreck(this.detail)); }
+
   private readonly lod: THREE.Mesh[] = [];
   private readonly middle = new THREE.Vector3();
   private reach = 90;
@@ -201,18 +216,44 @@ function hangar(m: Mesher, w: number, d: number, h: number, deep: number): void 
   m.at(w / 2 - 1.6, 0, -d / 2 + 1.6, .3, () => { for (let i = 0; i < 4; i++) m.box((r() - .5) * .3, .1 + i * .09, (r() - .5) * .2, 2.6, .05, .22, WOOD, beam); });
 }
 
-/** A sleeve along +x, half empty, its end in rags. aWind: share of its length, ragged. */
+const MAST = 6.3;
+
+/** The pipe on its broken footing, the iron hoop that holds the sock open, two slack stays. */
+function mastShape(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [], add = (g: THREE.BufferGeometry, x = 0, y = 0, z = 0) => parts.push((g.index ? g.toNonIndexed() : g).translate(x, y, z));
+  add(new THREE.CylinderGeometry(.036, .056, MAST, 12, 12), 0, MAST / 2);
+  add(new THREE.CylinderGeometry(.075, .085, .22, 12), 0, .42);
+  add(new THREE.SphereGeometry(.05, 10, 8), 0, MAST);
+  const hoop = new THREE.TorusGeometry(SOCK, .013, 6, 28).rotateY(Math.PI / 2 - .57);
+  add(hoop, .1 * Math.cos(.57), MAST - .12, .1 * Math.sin(.57));
+  // a footing with broken corners, half sunk
+  const foot = new THREE.BoxGeometry(.62, .62, .62, 6, 6, 6), q = foot.getAttribute('position');
+  for (let i = 0; i < q.count; i++) {
+    const x = q.getX(i), y = q.getY(i), z = q.getZ(i), far = Math.hypot(x, y, z), k = Math.min(1, (.4 + .09 * noise(x * 5 + 9, z * 5 + y * 7)) / far);
+    q.setXYZ(i, x * k, y * k, z * k);
+  }
+  foot.computeVertexNormals();
+  add(foot.rotateZ(.07), 0, .02);
+  for (const [x, z] of [[-1.9, 1.2], [1.5, 1.9]]) add(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, MAST * .66, 0), new THREE.Vector3(x * .42, MAST * .24, z * .42), new THREE.Vector3(x, -.15, z)), 14, .007, 4));
+  const g = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal']) g.setAttribute(name, new THREE.Float32BufferAttribute(parts.flatMap((a) => Array.from(a.getAttribute(name).array)), 3));
+  return g;
+}
+
+/** Radius of the sock's mouth (m). */
+const SOCK = .3;
+/** A sleeve along +x, open at both ends. aWind: share of its length, share of the way around it. The material tears it. */
 function windsock(): THREE.BufferGeometry {
-  const n = 18, sides = 12, pos: number[] = [], wind: number[] = [], idx: number[] = [];
+  const n = 40, sides = 24, pos: number[] = [], wind: number[] = [], idx: number[] = [];
   for (let i = 0; i <= n; i++) for (let k = 0; k <= sides; k++) {
-    const t = i / n, a = k / sides * 6.2832, q = .27 * (1 - .48 * t), rag = i === n ? noise(k * 1.7, 3) * .45 : 0;
-    pos.push(.12 + t * 2.3 - rag, Math.cos(a) * q * (1 - .35 * t) - t * t * .75 - t * .25, Math.sin(a) * q);
-    wind.push(t);
-    if (i < n && k < sides && !(i > n - 5 && k % 5 === 2)) { const v = i * (sides + 1) + k; idx.push(v, v + 1, v + sides + 1, v + 1, v + sides + 2, v + sides + 1); }
+    const t = i / n, a = k / sides * 6.2832, q = SOCK * (1 - .5 * t), fold = 1 + .07 * t * Math.sin(a * 5 + t * 6);
+    pos.push(.1 + t * 2.25, Math.cos(a) * q * fold * (1 - .3 * t) - t * t * 1.05 - t * .12, Math.sin(a) * q * fold);
+    wind.push(t, k / sides);
+    if (i < n && k < sides) { const v = i * (sides + 1) + k; idx.push(v, v + 1, v + sides + 1, v + 1, v + sides + 2, v + sides + 1); }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('aWind', new THREE.Float32BufferAttribute(wind, 1));
+  g.setAttribute('aWind', new THREE.Float32BufferAttribute(wind, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
   return g;
@@ -247,9 +288,27 @@ function concrete(detail: THREE.DataTexture): THREE.Material {
   return lambert(tone.mul(mix(float(.42), float(1), smoothstep(-.1, .75, normalWorld.y))));
 }
 
+/** White paint that has mostly come off a rusty pipe; the footing and what is near the ground is grey and mossy. */
+function oldPaint(detail: THREE.DataTexture): THREE.Material {
+  const p = varying(positionGeometry) as unknown as V3, at = vec2(p.x.mul(6).add(p.y.mul(.12)), p.z.mul(6).add(p.y.mul(.31))), a = texture(detail, at.div(1.5)) as unknown as V4, b = texture(detail, at.div(.4)) as unknown as V4;
+  const rust = mix(vec3(.1, .045, .022), vec3(.3, .135, .06), b.g), loss = smoothstep(.45, .49, a.r.mul(.65).add(b.g.mul(.35))), paint = mix(vec3(.5, .47, .4), vec3(.33, .27, .19), a.g);
+  const stone = mix(mix(vec3(.2, .19, .165), vec3(.36, .34, .3), b.g), vec3(.13, .135, .07), smoothstep(.42, .6, a.g)), foot = smoothstep(.36, .3, p.y).mul(smoothstep(.09, .12, vec2(p.x, p.z).length())).mul(smoothstep(.55, .5, vec2(p.x, p.z).length()));
+  return lambert(mix(mix(paint, rust, loss), stone, foot));
+}
+
+/** Bleached stripes, grey with dirt, holes, and an end that has blown to ribbons. */
 function cloth(detail: THREE.DataTexture): THREE.Material {
-  const t = attribute('aWind', 'float') as unknown as N, p = positionGeometry as unknown as V3, wave = sin(time.mul(2.6).sub(t.mul(5))).mul(t), slow = sin(time.mul(.7)).mul(.5).add(.5);
-  const share = varying(t) as unknown as N, mat = lambert(mix(mix(vec3(.55, .16, .08), vec3(.62, .58, .5), smoothstep(.48, .52, fract(share.mul(2.5)))), vec3(.3, .26, .2), texture(detail, vec2(share.mul(2.3), positionWorld.y)).g.mul(.6)));
+  const own = attribute('aWind', 'vec2') as unknown as V2, t = own.x as unknown as N, p = positionGeometry as unknown as V3, wave = sin(time.mul(2.6).sub(t.mul(5))).mul(t), slow = sin(time.mul(.7)).mul(.5).add(.5);
+  const at = varying(own) as unknown as V2, share = at.x as unknown as N, round = at.y as unknown as N, a = texture(detail, vec2(share.mul(1.4), round.mul(1.2))) as unknown as V4, b = texture(detail, vec2(share.mul(5), round.mul(4))) as unknown as V4;
+  let tone = mix(vec3(.42, .17, .085), vec3(.47, .43, .35), smoothstep(.485, .515, fract(share.mul(2.5)))) as unknown as V3;
+  tone = mix(tone, vec3(.4, .3, .2), a.r.mul(.75)) as unknown as V3; // the sun has taken the colour
+  tone = mix(tone, vec3(.13, .11, .08), smoothstep(.4, .68, a.g.mul(.6).add(b.r.mul(.4))).mul(.7)) as unknown as V3;
+  const mat = lambert(tone);
+  // each ribbon ends somewhere else, with slits between them; its edge is frayed
+  const ribbon = round.mul(9), ends = fract(sin(ribbon.floor().mul(12.99)).mul(437.5)).mul(.34).add(.63), slit = fract(ribbon).sub(.5).abs().sub(.5).abs();
+  const end = smoothstep(0, .012, ends.sub(share).add(b.g.sub(.5).mul(.09))), split = max(smoothstep(.58, .54, share), smoothstep(.05, .09, slit.add(b.b.sub(.5).mul(.08)))), hole = smoothstep(.645, .635, a.r.mul(.7).add(b.r.mul(.3)).add(share.mul(.07)));
+  mat.opacityNode = end.mul(split).mul(hole) as unknown as N;
+  mat.alphaTest = .5;
   mat.positionNode = p.add(vec3(0, wave.mul(.1).add(t.mul(t).mul(slow).mul(.4)), wave.mul(.16).add(sin(time.mul(4.1).sub(t.mul(9))).mul(t).mul(.05)))) as unknown as V3;
   mat.side = THREE.DoubleSide;
   return mat;
