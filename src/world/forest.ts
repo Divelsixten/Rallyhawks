@@ -4,14 +4,14 @@
 import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {
-  attribute, cameraPosition, cameraViewMatrix, cos, cross, dot, float, interleavedGradientNoise, length, mix, normalLocal, normalize, positionGeometry,
+  atan, attribute, cameraPosition, cameraViewMatrix, cos, cross, dot, float, interleavedGradientNoise, length, mix, normalLocal, normalize, positionGeometry,
   pow, saturate, screenCoordinate, sin, smoothstep, step, texture, time, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { U } from '../look/uniforms';
 import type { PathIndex, Station } from './course';
-import { foliageAtlas, mipChain, pictureTexture } from './foliage';
+import { barkPhoto, foliageAtlas, mipChain, pictureTexture } from './foliage';
 import { mulberry32, noise, sat } from './relief';
 import { HALF_WORLD } from './terrain';
 import { BIRCH, LARCH, SNAG, TREES, frame, portraits, treeGeometry, type Detail } from './trees';
@@ -165,7 +165,7 @@ const ramp = (a: V3, b: V3, c: V3, x: N): V3 => mix(mix(a, b, smoothstep(0, .5, 
 function leaves(tone: N, light: N, bough: N): V3 {
   const hue = at.x.mul(.377).add(at.z.mul(.619)).fract(), drift = bough.sub(.5);
   const h = saturate(hue.add(drift.mul(.34))) as unknown as N, turned = smoothstep(.9, .94, bough.mul(7.31).fract()) as unknown as N;
-  const spruce = ramp(vec3(.062, .1, .083), vec3(.066, .108, .052), vec3(.135, .138, .05), h);
+  const spruce = ramp(vec3(.062, .1, .083), vec3(.066, .108, .052), vec3(.096, .124, .05), h);
   const larch = ramp(vec3(.092, .15, .062), vec3(.125, .182, .06), vec3(.172, .205, .064), h);
   const birch = ramp(vec3(.088, .142, .046), vec3(.122, .178, .05), vec3(.168, .205, .056), h);
   const fresh = mix(mix(vec3(.13, .17, .085), vec3(.2, .26, .1), is(LARCH)), vec3(.21, .27, .085), is(BIRCH));
@@ -176,17 +176,15 @@ function leaves(tone: N, light: N, bough: N): V3 {
   return mix(body.mul(.27), tip, light).mul(tone.mul(1.55).add(.42)).mul(drift.mul(.36).add(1)) as V3;
 }
 
-function bark(p: V2): V3 {
-  const plate = vec2(p.x.mul(13), p.y.mul(4.2)), row = plate.x.floor(), hash = (v: N) => v.mul(12.9898).add(own.mul(40)).sin().mul(4375.5).fract();
-  const tile = plate.y.add(hash(row)), cell = tile.fract().sub(.5).abs().mul(2), side = plate.x.fract().sub(.5).abs().mul(2);
-  const scales = hash(tile.floor().add(row.mul(7.7))).mul(.5).add(.5).mul(float(1).sub(smoothstep(.72, 1, cell.max(side)).mul(.75)));
-  const rough = mix(vec3(.05, .036, .028), vec3(.165, .122, .092), scales), dead = mix(vec3(.13, .115, .1), vec3(.33, .3, .265), scales);
-  const band = smoothstep(.62, .8, sin(p.y.mul(11).add(sin(p.x.mul(6.283).add(p.y.mul(3))).mul(1.4))).mul(.5).add(.5)).mul(smoothstep(-.4, .5, sin(p.x.mul(12.566).add(p.y.mul(5)))));
-  const white = mix(vec3(.5, .47, .41), vec3(.06, .05, .045), band.max(float(1).sub(smoothstep(.1, .9, p.y)).mul(.8)));
-  return mix(mix(rough, white, is(BIRCH)), dead, is(SNAG)) as V3;
-}
+/** The photographed bark at a point of the trunk, its mossy side away from the sun. */
+const barkAt = (p: V2): V3 => {
+  const north = at.w.add(atan(fogU.toSun.z, fogU.toSun.x).negate()).div(6.2832).add(.5).add(own.sub(.5).mul(.22));
+  return texture(barkPhoto(), vec2(p.x.add(north), p.y.negate().add(own.mul(7)))).depth(kind.x.round().toInt()).rgb as unknown as V3;
+};
+const grey = (c: V3): N => dot(c, vec3(.3, .59, .11)) as N;
 
-/** Leaves in front of the sun light up. */
+/** Leaves in front of the sun light up, needles less so. */
+const SUNLIT = mix(vec3(.4, .56, .2), vec3(.85, .75, .3), is(LARCH).max(is(BIRCH)));
 const glow = (eye: V3): N => pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 4) as N;
 const dither = interleavedGradientNoise(screenCoordinate.xy) as unknown as N;
 const range = (): N => length(at.xz.sub(U.camPos.xz)) as N;
@@ -216,10 +214,17 @@ function modelMaterial(atlas: THREE.DataTexture, detail: Detail, from: [number, 
   let shown = solid.and(dither.greaterThanEqual(smoothstep(to[0], to[1], d)));
   if (from) shown = shown.and(dither.lessThan(smoothstep(from[0], from[1], d)));
   mat.maskNode = shown;
-  mat.normalNode = facing(about(normalLocal as unknown as V3)); // both sides of a twig take the light of the crown's outside
+  const p = uv() as unknown as V2, photo = barkAt(p).toVar() as unknown as V3, round = normalLocal as unknown as V3;
+  // light catches the edges of the bark
+  const E = 1 / 256, rise = (du: number, dv: number) => grey(barkAt(p.add(vec2(du, dv)) as unknown as V2)).sub(grey(photo)).mul(part.x).mul(3);
+  const rough = detail ? round : round.sub(vec3(round.z.negate(), 0, round.x).mul(rise(E, 0))).sub(vec3(0, 1, 0).mul(rise(0, E)));
+  mat.normalNode = facing(normalize(about(rough as unknown as V3)) as unknown as V3); // both sides of a twig take the light of the crown's outside
   const light = varying(part.y) as unknown as N, blow = varying(gust) as unknown as N, sun = varying(glow(at.xyz.add(local) as unknown as V3)) as unknown as N;
-  const green = leaves(picture.r as unknown as N, light, varying(part.w.fract()) as unknown as N).mul(sun.mul(light).mul(vec3(.85, .75, .3)).add(1)).mul(blow.mul(light).mul(.22).add(.92));
-  const wood = mix(bark(uv() as unknown as V2), vec3(.075, .055, .038), step(.5, float(1).sub(part.x)));
+  const green = leaves(picture.r as unknown as N, light, varying(part.w.fract()) as unknown as N).mul(sun.mul(light).mul(SUNLIT).add(1)).mul(blow.mul(light).mul(.22).add(.92));
+  // moss climbs from the ground, the foot of a birch is dark
+  const low = smoothstep(1.1, .05, varying(local.y).add(grey(photo).mul(is(BIRCH).mul(-1.3).add(1.6)))) as unknown as N;
+  const trunk = mix(photo, mix(vec3(.05, .065, .018).mul(grey(photo).mul(5).add(.35)), photo.mul(vec3(.2, .18, .16)), is(BIRCH)), low.mul(.85));
+  const wood = mix(vec3(.075, .055, .038), trunk, step(.5, part.x));
   mat.colorNode = mix(green, wood, part.x.max(picture.g)).mul(how.z);
   return mat;
 }
@@ -241,8 +246,8 @@ function pictureMaterial(strip: THREE.DataTexture, from: [number, number]): THRE
   const tiers = sin(q.y.mul(47).add(q.x.sign().mul(1.3)).add(own.mul(30))), clumps = sin(q.x.mul(5.3).add(q.y.mul(9)).add(own.mul(30))).mul(sin(q.y.mul(17).sub(q.x.mul(3.1)).add(own.mul(17))));
   const shade = mix(tiers, clumps, is(BIRCH)).mul(.5).add(.5);
   const light = mix(picture.b, smoothstep(.3, .95, picture.b).mul(.85).add(.08), is(BIRCH)) as unknown as N, sun = varying(glow(at.xyz as unknown as V3)) as unknown as N;
-  const green = leaves(picture.r as unknown as N, light, shade as unknown as N).mul(sun.mul(light).mul(vec3(.85, .75, .3)).add(1)).mul(varying(gust).mul(.2).add(.92));
-  const wood = mix(mix(vec3(.1, .072, .054), vec3(.4, .37, .32), is(BIRCH)), vec3(.23, .21, .185), is(SNAG));
+  const green = leaves(picture.r as unknown as N, light, shade as unknown as N).mul(sun.mul(light).mul(SUNLIT).add(1)).mul(varying(gust).mul(.2).add(.92));
+  const wood = mix(mix(mix(vec3(.075, .063, .052), vec3(.11, .068, .048), is(LARCH)), vec3(.4, .385, .34), is(BIRCH)), vec3(.15, .14, .125), is(SNAG));
   mat.colorNode = mix(green, wood, picture.g).mul(how.z).mul(.86);
   return mat;
 }

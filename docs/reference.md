@@ -51,7 +51,7 @@ The outer hills follow a coarser survey of the region. The ranges on the skyline
 
 ### Forest and plants
 
-- `src/world/foliage.ts` paints needles, twigs and leaves into one atlas at load time. Its mip levels keep their coverage, so crowns do not thin out with distance.
+- `src/world/foliage.ts` holds the atlas of twigs and leaves and the four barks. Spruce twigs and bark are photographs (`public/assets/twigs.webp`, `bark.webp`, made by `tools/convert/foliage.py`), larch and birch leaves are painted at load time; if the photographs are missing, painted twigs and plain bark take their place. Its mip levels keep their coverage, so crowns do not thin out with distance.
 - `src/world/trees.ts` models spruce, larch, birch and snags from seeds in three details (close, middle, shadow) and draws a picture of each for the distance.
 - `src/world/forest.ts` decides where which tree stands, colours every tree and bough on its own, bends them in the wind (`blown`) and swaps the details through a dither.
 - `src/world/grass.ts` grows leaves, feather grass and ears; `grassPatches` in `meadow.ts` lays out the blue, russet and fresh green patches for the plants and the terrain alike.

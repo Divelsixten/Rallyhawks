@@ -1,5 +1,7 @@
-// Boughs, sprays and leaves painted needle by needle at load time, and the tools to keep them crisp far away.
+// Boughs, sprays and leaves: spruce twigs and bark from photographs (tools/convert/foliage.py), the rest painted at load
+// time, and the tools to keep them crisp far away.
 import * as THREE from 'three/webgpu';
+import { publicUrl } from '../data';
 import { mulberry32 } from './relief';
 
 /** RGBA pixels: r = tone (0 dark needle .. 1 young tip), g = wood, b = light of the crown (impostors only), a = coverage. */
@@ -25,6 +27,11 @@ class Brush {
     d[k] = d[k] * (1 - cover) + tone * 255 * cover;
     d[k + 1] = d[k + 1] * (1 - cover) + wood * 255 * cover;
     d[k + 3] = Math.max(d[k + 3], cover * 255);
+  }
+
+  /** The two spruce tiles from the photograph. */
+  photo({ data, width }: Picture) {
+    for (let y = 0; y < SIDE; y++) for (let x = 0; x < 2 * SIDE; x++) for (const [to, row] of [[0, 0], [3, 1], [1, 2]]) this.data[4 * (x + y * 2 * SIDE) + to] = data[4 * (x + (y + row * SIDE) * width)];
   }
 
   /** A tapering stroke. */
@@ -58,8 +65,9 @@ function needles(b: Brush, x0: number, y0: number, x1: number, y1: number, long:
   }
 }
 
-function paintAtlas(): Picture {
-  const b = new Brush(TILE.spruce), r = mulberry32(5501), mid = SIDE / 2;
+/** Painted stand-ins for the photographed spruce. */
+function spruceTiles(b: Brush, r: Rng) {
+  const mid = SIDE / 2;
   // spruce: a flat fan, twigs off both sides and shorter ones off those
   b.line(0, mid, SIDE * .95, mid, 5, 1.5, .2, 1);
   for (let i = 0; i < 30; i++) {
@@ -83,7 +91,44 @@ function paintAtlas(): Picture {
     }
     needles(b, x, 0, x1, l, 13, r, .2 + r() * .2);
   }
+}
 
+/** Photographed twigs: tone, coverage and wood below each other, the tiles `spruce` and `curtain` side by side. */
+let twigs: Picture | undefined;
+/** Spruce, larch, birch and dead wood, one layer each, in the order of the tree kinds. Plain colours until the photographs are there. */
+let barks = barkArray({ data: new Uint8Array([78, 72, 65, 255, 96, 74, 62, 255, 188, 183, 171, 255, 108, 104, 98, 255]), width: 1, height: 4 });
+export const barkPhoto = (): THREE.DataArrayTexture => barks;
+
+function barkArray({ data, width, height }: Picture): THREE.DataArrayTexture {
+  const map = new THREE.DataArrayTexture(data, width, height / 4, 4);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.magFilter = THREE.LinearFilter;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.generateMipmaps = true;
+  map.anisotropy = 4;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.needsUpdate = true;
+  return map;
+}
+
+/** Fetch the photographs. Call it before the first plant is built; without them the painted twigs stay. */
+export async function loadFoliage(): Promise<void> {
+  const pixels = async (file: string): Promise<Picture> => {
+    const answer = await fetch(publicUrl(`assets/${file}`));
+    if (!answer.ok) throw new Error(`${file}: ${answer.status}`);
+    const image = await createImageBitmap(await answer.blob(), { colorSpaceConversion: 'none' }), { width, height } = image;
+    const pen = new OffscreenCanvas(width, height).getContext('2d')!;
+    pen.drawImage(image, 0, 0);
+    return { data: new Uint8Array(pen.getImageData(0, 0, width, height).data.buffer), width, height };
+  };
+  const [a, b] = await Promise.all([pixels('twigs.webp'), pixels('bark.webp')]);
+  twigs = a;
+  barks = barkArray(b);
+}
+
+function paintAtlas(): Picture {
+  const b = new Brush(TILE.spruce), r = mulberry32(5501), mid = SIDE / 2;
+  if (twigs) b.photo(twigs); else spruceTiles(b, r);
   // larch: thin twigs with soft tufts, plenty of sky between them
   b.into(TILE.larch);
   b.line(0, mid, SIDE * .95, mid, 4.5, 1.2, .3, 1);

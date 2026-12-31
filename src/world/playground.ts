@@ -206,11 +206,11 @@ function tread(maskTex: THREE.DataTexture, worn: Village['worn']): void {
   }
 }
 
-/** Finish gate, corner chevrons, weathered outcrops, sagebrush and loose gravel on the verges. */
+/** Finish gate, corner chevrons, weathered outcrops and loose gravel on the verges. */
 function buildSteppeScenery(course: Course, soil: [number, number], baked: BakedField, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
   const group = new THREE.Group();
   group.name = 'steppe-scenery';
-  const rng = mulberry32(7875), ROCKS = 90, SAGE = 260;
+  const rng = mulberry32(7875), ROCKS = 90;
 
   const { loop } = course;
   const height = (x: number, z: number) => heightOn(baked.grid, x, z);
@@ -277,25 +277,6 @@ function buildSteppeScenery(course: Course, soil: [number, number], baked: Baked
       transform.scale.set(sx*scale,sy*scale,sz*scale);
       transform.rotation.set(variation()*.3,yaw+variation()*.5,variation()*.25);
       place(fragments,tone.copy(grey).lerp(rust,variation()));
-    }
-  }
-
-  // Irregular cushions of low sage. Vary the light on each branch.
-  const sage = batch('sagebrush',new THREE.IcosahedronGeometry(1,0),SAGE*7);
-  const dark = new THREE.Color('#505434'), pale = new THREE.Color('#919065');
-  for (let attempt = 0; attempt < 1600 && sage.count < SAGE*7; attempt++) {
-    const x = (rng() - 0.5) * (WORLD_SIZE - 70);
-    const z = (rng() - 0.5) * (WORLD_SIZE - 70);
-    if (barren(x, z, 4.5)) continue;
-    const y = height(x,z);
-    const size = .7 + rng()*1.15;
-    const angle = rng()*Math.PI*2;
-    for (let i=0;i<7;i++) {
-      const a=angle + i*2.4, spread = Math.sqrt(i/6);
-      transform.position.set(x+.66*size*spread*Math.cos(a), y+.22*size, z+.55*size*spread*Math.sin(a));
-      transform.scale.set(.32*size,(.6-.25*spread+variation()*.2)*size,.29*size);
-      transform.rotation.set(0,-a,-spread*.85);
-      place(sage,tone.copy(dark).lerp(pale,variation()*.7));
     }
   }
 
