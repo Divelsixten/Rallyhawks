@@ -114,9 +114,10 @@ export function treeGeometry(o: TreeKind, detail: Detail): THREE.BufferGeometry 
       // up and out, then weeping sprays along the outer part
       const rise = length * (.9 - t * .2), end: V = [ox + c * length, y + rise, oz + s * length];
       limb([[ox, y, oz], [ox + c * length * .42, y + rise * .5 + length * .1, oz + s * length * .42], [ox + c * length * .78, y + rise * .85 + length * .05, oz + s * length * .78], end], .032 * (1 - t * .55), .006, .5, phase);
-      const count = [9, 4, 1][detail], size = [.95, 1.5, 2.7][detail] * (.75 + k0 * .5);
-      for (let i = 0; i < count; i++) {
-        const f = detail === 2 ? .75 : .3 + .75 * i / (count - 1), turn = yaw + i * 1.9 + k1 * 3, u = Math.cos(turn) * size / 2, w = Math.sin(turn) * size / 2;
+      // lighter models keep some of the same sprays in their places, a little larger
+      const every = [1, 2, 9][detail], size = [.95, 1.24, 2.7][detail] * (.75 + k0 * .5);
+      for (let i = detail === 2 ? 5 : 0; i < 9; i += every) {
+        const f = .3 + .75 * i / 8, turn = yaw + i * 1.9 + k1 * 3, u = Math.cos(turn) * size / 2, w = Math.sin(turn) * size / 2;
         const x = ox + c * length * f + Math.sin(i * 2.4 + k2 * 6) * .3, h = y + rise * f + (.3 + .25 * Math.sin(i * 5.1 + k1 * 9)) * size, z = oz + s * length * f + Math.cos(i * 2.4 + k2 * 6) * .3;
         const q: V[] = [[x - u, h, z - w], [x + u, h, z + w], [x - u * .9, h - size, z - w * .9], [x + u * .9, h - size, z + w * .9]];
         const v = q.map((e, j) => vertex(e, [e[0] - ox, .6 * length + (j < 2 ? .5 : -.2), e[2] - oz], tileUV(TILE.birch, .03 + .94 * (j & 1), .01 + .96 * (j >> 1)), 0, (.35 + .6 * f) * (j < 2 ? 1 : .8), j < 2 ? .5 : 1.3, phase + i * .37));
@@ -125,9 +126,9 @@ export function treeGeometry(o: TreeKind, detail: Detail): THREE.BufferGeometry 
       return;
     }
     const larch = o.kind === LARCH, steps = [3, 1, 1][detail], start = larch ? .1 + t * .5 : -.42 + t * .95, curl = larch ? .3 : .7;
-    const wide = length * (larch ? .27 : .4) * (larch ? [.85, .85, 1.7] : [1, 1.25, 1.7])[detail], roll = (k0 - .5) * (larch ? 1.7 : .7), sag = larch ? .12 : .38;
+    const wide = length * (larch ? .27 : .4) * (larch ? [.85, .85, 1.7] : [1, 1.05, 1.7])[detail], roll = (k0 - .5) * (larch ? 1.7 : .7), sag = larch ? .12 : .38;
     let x = 0, h = y, last: number[] = [], hung: number[] = [];
-    const skirt = length * (.3 + k1 * .16) * [1, 1.25, 1.5][detail];
+    const skirt = length * (.3 + k1 * .16) * [1, 1.05, 1.5][detail];
     for (let i = 0; i <= steps; i++) {
       const f = i / steps, light = .1 + .9 * f ** 1.2, flex = f * f * Math.min(1.4, length * .55);
       const mid: V = [ox + c * x, h, oz + s * x];
@@ -159,7 +160,7 @@ export function treeGeometry(o: TreeKind, detail: Detail): THREE.BufferGeometry 
     }
   }
   // Every bough takes the same randoms at every detail, so the three trees match.
-  const shape = mulberry32(o.seed + 7), skip = [1, o.kind === LARCH ? 1 : 2, 3][detail];
+  const shape = mulberry32(o.seed + 7), skip = [1, 1, 3][detail];
   let turn = shape() * 6, whorl = 0;
   for (let y = o.foot; y < o.tall - .3; whorl++) {
     const t = (y - o.foot) / (o.tall - o.foot), here = whorl % skip === 0;
@@ -191,41 +192,55 @@ export function treeGeometry(o: TreeKind, detail: Detail): THREE.BufferGeometry 
 export const SHOT = { width: 128, height: 256 };
 export const frame = (o: TreeKind) => ({ half: o.reach * 1.22, tall: o.tall + .75 });
 
-/** The close trees seen from the side, one beside the other: no camera needed, so tests and server can build it too. */
+/** Turns of a tree between two pictures of it: half a circle, the other half shows them mirrored. */
+export const VIEWS = 4;
+
+/** The trees seen from the side, one beside the other, below each other turned a little further: no camera needed, so tests and server can build it too. They show the model they take over from. */
 export function portraits(): Picture {
   const S = 2, w = SHOT.width * S, h = SHOT.height * S, atlas = foliageAtlas()[3];
-  const strip: Picture = { data: new Uint8Array(SHOT.width * SHOT.height * TREES.length * 4), width: SHOT.width * TREES.length, height: SHOT.height };
+  const strip: Picture = { data: new Uint8Array(SHOT.width * SHOT.height * TREES.length * VIEWS * 4), width: SHOT.width * TREES.length, height: SHOT.height * VIEWS };
+  const depth = new Float32Array(w * h), shot = new Uint8Array(w * h * 4);
   TREES.forEach((o, t) => {
-    const geo = treeGeometry(o, 0), P = geo.attributes.position.array, U = geo.attributes.uv.array, A = geo.attributes.aPart.array, I = geo.index!.array, f = frame(o);
-    const depth = new Float32Array(w * h).fill(-Infinity), shot = new Uint8Array(w * h * 4);
-    for (let i = 0; i < I.length; i += 3) {
-      const v = [I[i], I[i + 1], I[i + 2]], X = v.map((k) => (P[3 * k] / f.half * .5 + .5) * w), Y = v.map((k) => (1 - P[3 * k + 1] / f.tall) * h);
-      const area = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0]);
-      if (Math.abs(area) < 1e-6) continue;
-      for (let y = Math.max(0, Math.floor(Math.min(...Y))); y <= Math.min(h - 1, Math.max(...Y)); y++) for (let x = Math.max(0, Math.floor(Math.min(...X))); x <= Math.min(w - 1, Math.max(...X)); x++) {
-        const b = ((x + .5 - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (y + .5 - Y[0])) / area, c = ((X[1] - X[0]) * (y + .5 - Y[0]) - (x + .5 - X[0]) * (Y[1] - Y[0])) / area, a = 1 - b - c;
-        if (a < 0 || b < 0 || c < 0) continue;
-        const mix = (from: ArrayLike<number>, size: number, at: number) => a * from[size * v[0] + at] + b * from[size * v[1] + at] + c * from[size * v[2] + at];
-        const z = mix(P, 3, 2), k = x + y * w, wood = A[4 * v[0]] > .5;
-        if (z <= depth[k]) continue;
-        const q = 4 * (Math.min(atlas.width - 1, Math.floor(mix(U, 2, 0) * atlas.width)) + Math.min(atlas.height - 1, Math.floor(mix(U, 2, 1) * atlas.height)) * atlas.width);
-        if (!wood && !(atlas.data[q + 3] > 127)) continue;
-        depth[k] = z;
-        shot[4 * k] = wood ? 128 : atlas.data[q];
-        shot[4 * k + 1] = wood ? 255 : atlas.data[q + 1];
-        shot[4 * k + 2] = 255 * Math.min(1, mix(A, 4, 1) * (.72 + .28 * Math.min(1, Math.max(-1, z / o.reach))));
-        shot[4 * k + 3] = 255;
+    const geo = treeGeometry(o, 1), P = geo.attributes.position.array, U = geo.attributes.uv.array, A = geo.attributes.aPart.array, I = geo.index!.array, f = frame(o), n = P.length / 3;
+    const X = new Float32Array(n), Y = new Float32Array(n), Z = new Float32Array(n);
+    for (let view = 0; view < VIEWS; view++) {
+      const cos = Math.cos(view / VIEWS * Math.PI), sin = Math.sin(view / VIEWS * Math.PI);
+      for (let k = 0; k < n; k++) {
+        X[k] = ((P[3 * k] * cos - P[3 * k + 2] * sin) / f.half * .5 + .5) * w;
+        Y[k] = (1 - P[3 * k + 1] / f.tall) * h;
+        Z[k] = P[3 * k] * sin + P[3 * k + 2] * cos;
       }
-    }
-    for (let y = 0; y < SHOT.height; y++) for (let x = 0; x < SHOT.width; x++) {
-      const sum = [0, 0, 0, 0];
-      for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
-        const k = 4 * (x * S + i + (y * S + j) * w);
-        if (shot[k + 3]) for (let c = 0; c < 4; c++) sum[c] += c < 3 ? shot[k + c] : 1;
+      depth.fill(-Infinity);
+      shot.fill(0);
+      for (let i = 0; i < I.length; i += 3) {
+        const p = I[i], q = I[i + 1], r = I[i + 2], ex = X[q] - X[p], ey = Y[q] - Y[p], fx = X[r] - X[p], fy = Y[r] - Y[p], area = ex * fy - fx * ey;
+        if (Math.abs(area) < 1e-6) continue;
+        const wood = A[4 * p] > .5, x1 = Math.min(w - 1, Math.max(X[p], X[q], X[r])), y1 = Math.min(h - 1, Math.max(Y[p], Y[q], Y[r]));
+        for (let y = Math.max(0, Math.floor(Math.min(Y[p], Y[q], Y[r]))); y <= y1; y++) for (let x = Math.max(0, Math.floor(Math.min(X[p], X[q], X[r]))); x <= x1; x++) {
+          const dx = x + .5 - X[p], dy = y + .5 - Y[p], b = (dx * fy - fx * dy) / area, c = (ex * dy - dx * ey) / area, a = 1 - b - c;
+          if (a < 0 || b < 0 || c < 0) continue;
+          const z = a * Z[p] + b * Z[q] + c * Z[r], k = x + y * w;
+          if (z <= depth[k]) continue;
+          const u = a * U[2 * p] + b * U[2 * q] + c * U[2 * r], v = a * U[2 * p + 1] + b * U[2 * q + 1] + c * U[2 * r + 1];
+          const e = 4 * (Math.min(atlas.width - 1, Math.floor(u * atlas.width)) + Math.min(atlas.height - 1, Math.floor(v * atlas.height)) * atlas.width);
+          if (!wood && !(atlas.data[e + 3] > 127)) continue;
+          depth[k] = z;
+          shot[4 * k] = wood ? 128 : atlas.data[e];
+          shot[4 * k + 1] = wood ? 255 : atlas.data[e + 1];
+          shot[4 * k + 2] = 255 * Math.min(1, (a * A[4 * p + 1] + b * A[4 * q + 1] + c * A[4 * r + 1]) * (.86 + .14 * Math.min(1, Math.max(-1, z / o.reach))));
+          shot[4 * k + 3] = 255;
+        }
       }
-      const to = 4 * (x + t * SHOT.width + y * strip.width);
-      for (let c = 0; c < 3; c++) strip.data[to + c] = sum[3] ? sum[c] / sum[3] : 60;
-      strip.data[to + 3] = x && x < SHOT.width - 1 && y ? 255 * sum[3] / S ** 2 : 0;
+      for (let y = 0; y < SHOT.height; y++) for (let x = 0; x < SHOT.width; x++) {
+        let r = 0, g = 0, b = 0, count = 0;
+        for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+          const k = 4 * (x * S + i + (y * S + j) * w);
+          if (shot[k + 3]) { r += shot[k]; g += shot[k + 1]; b += shot[k + 2]; count++; }
+        }
+        const to = 4 * (x + t * SHOT.width + (y + view * SHOT.height) * strip.width);
+        strip.data.set(count ? [r / count, g / count, b / count] : [60, 60, 60], to);
+        strip.data[to + 3] = x && x < SHOT.width - 1 && y && y < SHOT.height - 1 ? 255 * count / S ** 2 : 0;
+      }
     }
   });
   return strip;
