@@ -34,6 +34,7 @@ import { Forest } from './world/forest';
 import { HerbField } from './world/herbs';
 import { GrassField } from './world/grass';
 import { PoppyField } from './world/poppies';
+import { loadFoliage } from './world/foliage';
 import { loadSky } from './world/sky';
 import { startPlaygroundAudio } from './audio';
 
@@ -74,8 +75,8 @@ async function main() {
   const playground = buildPlayground(dem, rapier, world);
   scene.add(playground.group);
 
-  // a village without its parked cars or a sky without clouds is no reason not to drive
-  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e))]);
+  // a village without its parked cars, a sky without clouds or painted twigs is no reason not to drive
+  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e))]);
   scene.add(model.root);
   const lean = new BodyLean();
   const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, CAR_ID);

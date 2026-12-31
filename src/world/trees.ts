@@ -58,16 +58,17 @@ export function treeGeometry(o: TreeKind, detail: Detail): THREE.BufferGeometry 
   };
   const quad = (a: number, b: number, c: number, d: number) => index.push(a, b, c, b, d, c);
 
-  // trunk, flaring into the roots
-  const sides = [9, 5, 3][detail], top = o.kind === SNAG ? o.tall * .97 : o.tall;
-  const levels = detail === 0 ? [-.4, 0, .15, .4, .9, 1.8, 3, 4.5, 6, 8, 10, 12] : detail === 1 ? [-.4, .3, 1.8, 6] : [-.4, 5];
+  // trunk, flaring into the roots; its bark repeats once around and as often up as keeps the scales in shape
+  const girth = 6.2832 * o.trunk * 1.1;
+  const sides = [18, 6, 3][detail], top = o.kind === SNAG ? o.tall * .97 : o.tall;
+  const levels = detail === 0 ? [-.4, 0, .1, .22, .4, .65, 1, 1.8, 3, 4.5, 6, 8, 10, 12] : detail === 1 ? [-.4, .3, 1.8, 6] : [-.4, 5];
   const rings = [...levels.filter((y) => y < top - .8), top];
-  const radius = (y: number) => o.trunk * ((1 - Math.max(0, y) / o.tall) ** .8 + .05 + (o.kind === SNAG ? .3 : 0) + .6 * Math.exp(-Math.max(0, y) * 3.4));
+  const radius = (y: number) => o.trunk * ((1 - Math.max(0, y) / o.tall) ** .8 + .05 + (o.kind === SNAG ? .3 : 0) + .75 * Math.exp(-Math.max(0, y) * 4.2));
   rings.forEach((y, j) => {
     const [cx, cz] = axis(y);
     for (let i = 0; i <= sides; i++) {
-      const a = i / sides * 6.2832, root = 1 + Math.exp(-Math.max(y, 0) * 4) * .4 * Math.sin(a * 4 + o.seed) + (noise(i % sides + o.seed, y * 2) - .5) * .16;
-      const k = vertex([cx + Math.cos(a) * radius(y) * root, y, cz + Math.sin(a) * radius(y) * root], [Math.cos(a), 0, Math.sin(a)], [i / sides, y], 1, .5, 0, 0);
+      const a = i / sides * 6.2832, root = 1 + Math.exp(-Math.max(y, 0) * 4) * (.16 * Math.sin(a * 3 + o.seed) + .1 * Math.sin(a * 5 + o.seed * 3)) + (noise(Math.cos(a) * 1.4 + o.seed, Math.sin(a) * 1.4 + y * .9) - .5) * .2;
+      const k = vertex([cx + Math.cos(a) * radius(y) * root, y, cz + Math.sin(a) * radius(y) * root], [Math.cos(a), 0, Math.sin(a)], [i / sides, y / girth], 1, .5, 0, 0);
       if (i && j) quad(k - sides - 2, k - 1, k - sides - 1, k);
     }
   });
@@ -83,17 +84,36 @@ export function treeGeometry(o: TreeKind, detail: Detail): THREE.BufferGeometry 
     }
   };
 
+  /** A round branch through a few points, thin at its end; far away a plain stick. */
+  const limb = (path: V[], w0: number, w1: number, flex: number, phase: number) => {
+    if (detail) return stick(path[0], path[path.length - 1], w0, flex, phase);
+    let far = phase;
+    path.forEach((q, i) => {
+      const a = path[Math.max(0, i - 1)], b = path[Math.min(path.length - 1, i + 1)], d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...d) || 1, f = i / (path.length - 1), w = w0 + (w1 - w0) * f;
+      const h = Math.hypot(d[0], d[2]) || 1, side = h > .05 * l ? [-d[2] / h, 0, d[0] / h] : [1, 0, 0], up = [(side[1] * d[2] - side[2] * d[1]) / l, (side[2] * d[0] - side[0] * d[2]) / l, (side[0] * d[1] - side[1] * d[0]) / l];
+      if (i) far += Math.hypot(q[0] - path[i - 1][0], q[1] - path[i - 1][1], q[2] - path[i - 1][2]);
+      for (let k = 0; k <= 3; k++) {
+        const c = Math.cos(k * 2.0944), s = Math.sin(k * 2.0944), n = [0, 1, 2].map((e) => side[e] * c + up[e] * s) as V;
+        const v = vertex([q[0] + n[0] * w, q[1] + n[1] * w, q[2] + n[2] * w], n, [k * .07 + phase, far / girth], 1, .5, flex * f * f, phase);
+        if (i && k) quad(v - 5, v - 1, v - 4, v);
+      }
+    });
+  };
+
   const bough = (y: number, yaw: number, length: number, t: number) => {
     const c = Math.cos(yaw), s = Math.sin(yaw), [ox, oz] = axis(y), phase = r(), k0 = r(), k1 = r(), k2 = r();
     const soft = (q: V): V => [q[0] - ox, (.55 + .35 * t) * length + (q[1] - y) * .4, q[2] - oz];
     if (o.kind === SNAG) {
-      stick([ox, y, oz], [ox + c * length, y + length * (k0 * .5 - .3), oz + s * length], .022, .2, phase);
+      // dead and crooked, with a fork or two
+      const at = (f: number, off: number): V => [ox + c * length * f - s * off, y + length * f * (k0 * .7 - .35) + off * .4, oz + s * length * f + c * off], kink = (k1 - .5) * length * .3;
+      limb([at(0, 0), at(.4, kink), at(.75, kink * .5), at(1, (k2 - .3) * length * .4)], .028, .006, .1, phase);
+      if (!detail) limb([at(.4, kink), at(.62, kink + (k2 - .5) * length * .5), at(.75, kink + (k2 - .5) * length * .95)], .013, .003, .15, phase);
       return;
     }
     if (o.kind === BIRCH) {
       // up and out, then weeping sprays along the outer part
       const rise = length * (.9 - t * .2), end: V = [ox + c * length, y + rise, oz + s * length];
-      stick([ox, y, oz], end, .035 * (1 - t * .6), .5, phase);
+      limb([[ox, y, oz], [ox + c * length * .42, y + rise * .5 + length * .1, oz + s * length * .42], [ox + c * length * .78, y + rise * .85 + length * .05, oz + s * length * .78], end], .032 * (1 - t * .55), .006, .5, phase);
       const count = [9, 4, 1][detail], size = [.95, 1.5, 2.7][detail] * (.75 + k0 * .5);
       for (let i = 0; i < count; i++) {
         const f = detail === 2 ? .75 : .3 + .75 * i / (count - 1), turn = yaw + i * 1.9 + k1 * 3, u = Math.cos(turn) * size / 2, w = Math.sin(turn) * size / 2;
@@ -127,11 +147,18 @@ export function treeGeometry(o: TreeKind, detail: Detail): THREE.BufferGeometry 
     }
   };
 
-  // Every bough takes the same randoms at every detail, so the three trees match.
-  if (detail < 2 && o.foot > 1) for (let y = .8; y < o.foot + 1; y += detail ? .7 : .3) {
-    const a = r() * 6.283, l = .35 + r() * .8, [x, z] = axis(y);
-    stick([x, y, z], [x + Math.cos(a) * l, y - l * .25, z + Math.sin(a) * l], .014, .15, r());
+  // dry twigs low on the trunk: broken stumps, and some that still bend down and fork
+  if (detail < 2 && o.foot > 1 && o.kind !== BIRCH) {
+    const dry = mulberry32(o.seed + 5);
+    for (let y = .9; y < o.foot + 1; y += .34) {
+      const a = dry() * 6.283, l = .12 + dry() ** 2 * 1, veer = (dry() - .5) * .9, [x, z] = axis(y), w = .007 + l * .007, phase = dry();
+      const at = (f: number, off = 0): V => { const b = a + veer * f + off; return [x + Math.cos(b) * l * f, y + l * (.12 * f - .5 * f * f), z + Math.sin(b) * l * f]; };
+      if (detail && l < .5) continue;
+      limb([at(0), at(.35), at(.7), at(1)], w, w * .25, .1, phase);
+      if (!detail && l > .4) { limb([at(.45), at(.7, .3), at(.92, .5)], w * .55, .002, .12, phase); limb([at(.65), at(.82, -.25), at(.98, -.45)], w * .45, .002, .12, phase); }
+    }
   }
+  // Every bough takes the same randoms at every detail, so the three trees match.
   const shape = mulberry32(o.seed + 7), skip = [1, o.kind === LARCH ? 1 : 2, 3][detail];
   let turn = shape() * 6, whorl = 0;
   for (let y = o.foot; y < o.tall - .3; whorl++) {
