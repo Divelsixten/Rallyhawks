@@ -89,3 +89,9 @@ export function woodBreak(sampleRate: number, r: () => number): Float32Array<Arr
   for (let i = 0; i < n; i++) out[i] = out[i] / peak * Math.min(1, (n - i) / 400);
   return out;
 }
+
+/** What the right foot does to the engine's voice. `load` 0..1; `boom` is strongest where the tin body hums along (3000-4500 rpm). */
+export function enginePush(rpm: number, load: number): { volume: number; boom: number } {
+  const hum = Math.exp(-(((rpm - 3700) / 1500) ** 2));
+  return { volume: .72 + .5 * load, boom: (.12 + .88 * load) * (.45 + .55 * hum) * Math.min(1, rpm / 1500) };
+}

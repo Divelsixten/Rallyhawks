@@ -37,7 +37,7 @@ const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 /** Turns of the steering wheel per turn of the front wheels. */
 const STEERING_RATIO = 9;
 /** What the driver has around him, and how much light the roof lets through to it. */
-const CABIN = /^(salon_\d|carcass_inner|tubes|stickers)$/, SHADE = .62;
+const CABIN = /^(salon_\d|carcass_inner|tubes|stickers)$/, SHADE = .62, SEATS = /^(salon_\d|things)$/;
 /** Parts of a textured car that close its outline in the shadow maps; the rest would only cost triangles. */
 const CASTS = /^(carcass_2108R|carcass_2|outer|wheels)$/;
 
@@ -86,7 +86,24 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
   frame.add(shell);
   const { eye_cm: eye } = car as unknown as { eye_cm?: number[] }, seat = eye ? new THREE.Object3D() : null;
   const cabin: THREE.MeshStandardMaterial[] = [];
+  /** The driver's own seat would stand in front of the eyes: seen from inside its upper half is left out. */
+  const seats: { geometry: THREE.BufferGeometry; whole: THREE.BufferAttribute; cut: THREE.BufferAttribute }[] = [];
   if (seat) {
+    root.updateMatrixWorld(true);
+    const p = new THREE.Vector3(), hides = (g: THREE.BufferGeometry, i: number, m: THREE.Matrix4) => {
+      p.fromBufferAttribute(g.attributes.position, i).applyMatrix4(m);
+      return Math.abs(p.z - eye![1] / 100) < .3 && p.x > -.6 && p.x < -.05 && p.y > .5 && p.y < 1.21;
+    };
+    gltf.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh, whole = mesh.geometry?.index;
+      if (!whole || !SEATS.test((mesh.material as THREE.Material).name)) return;
+      const keep: number[] = [];
+      for (let t = 0; t < whole.count; t += 3) {
+        const tri = [whole.getX(t), whole.getX(t + 1), whole.getX(t + 2)];
+        if (!tri.every((i) => hides(mesh.geometry, i, mesh.matrixWorld))) keep.push(...tri);
+      }
+      seats.push({ geometry: mesh.geometry, whole, cut: new THREE.Uint32BufferAttribute(keep, 1) });
+    });
     seat.position.set(eye![0] / 100, eye![2] / 100 - LOW, eye![1] / 100);
     shell.add(seat);
     gltf.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m && CABIN.test(m.name) && !cabin.includes(m)) cabin.push(m); });
@@ -122,7 +139,10 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       o.position.y -= LOW;
       shell.add(o);
     },
-    setInside(on) { for (const m of cabin) m.color.setScalar(on ? SHADE : 1); },
+    setInside(on) {
+      for (const m of cabin) m.color.setScalar(on ? SHADE : 1);
+      for (const s of seats) s.geometry.setIndex(on ? s.cut : s.whole);
+    },
     lean(roll, pitch) { shell.rotation.set(roll, 0, pitch); },
     pose(steer, state, tug = 0) {
       WHEELS.forEach((k, i) => {

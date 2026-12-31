@@ -1,3 +1,4 @@
+import { enginePush } from '../src/audio/rallyModel';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { CALIBRATION_DB, attenuate, crossfade, dbToLin, finalGain, groupGain, musicDuckTarget, stepDuck, voiceGain, type MixJson } from '../src/audio/mix';
@@ -345,5 +346,13 @@ describe('rally car sounds', () => {
     expect(curve[512]).toBeCloseTo(0, 6);
     expect(Math.max(...curve.map(Math.abs))).toBeLessThanOrEqual(1);
     for (let i = 1; i < curve.length; i++) expect(curve[i]).toBeGreaterThanOrEqual(curve[i - 1]);
+  });
+});
+
+describe('the engine under load', () => {
+  it('pushes on the power and lets go off it, deepest in the middle revs', () => {
+    expect(enginePush(3700, 1).volume).toBeGreaterThan(enginePush(3700, 0).volume * 1.4);
+    expect(enginePush(3700, 1).boom).toBeGreaterThan(enginePush(3700, 0).boom * 4);
+    expect(enginePush(3700, 1).boom).toBeGreaterThan(enginePush(7000, 1).boom);
   });
 });
