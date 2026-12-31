@@ -233,13 +233,14 @@ function pictureMaterial(strip: THREE.DataTexture, from: [number, number]): THRE
   mat.positionNode = at.xyz.add(local).add(right.mul(h.mul(how.w))).add(blown(local, gust, q.x.abs().mul(.5) as unknown as N, own));
   // half of the trees show the mirror image
   const u = mix(q.x, q.x.negate(), step(.5, own)).mul(.5).add(.5);
-  const picture = texture(strip, vec2(kind.y.add(u).div(TREES.length), float(1).sub(q.y))), d = varying(range());
+  // a sharper picture than the distance asks for: the soft ones swallow thin trunks and turn crowns into lumps
+  const picture = texture(strip, vec2(kind.y.add(u).div(TREES.length), float(1).sub(q.y))).bias(float(-1.5)) as unknown as V4, d = varying(range());
   mat.maskNode = picture.a.greaterThan(.5).and(dither.lessThan(smoothstep(from[0], from[1], d)));
   mat.normalNode = facing(normalize(right.mul(q.x).add(toward.mul(float(1).sub(q.x.mul(q.x)).max(0).sqrt().mul(.8))).add(vec3(0, .65, 0))) as unknown as V3);
   // boughs in tiers, a birch's foliage in loose clumps
   const tiers = sin(q.y.mul(47).add(q.x.sign().mul(1.3)).add(own.mul(30))), clumps = sin(q.x.mul(5.3).add(q.y.mul(9)).add(own.mul(30))).mul(sin(q.y.mul(17).sub(q.x.mul(3.1)).add(own.mul(17))));
   const shade = mix(tiers, clumps, is(BIRCH)).mul(.5).add(.5);
-  const light = picture.b as unknown as N, sun = varying(glow(at.xyz as unknown as V3)) as unknown as N;
+  const light = mix(picture.b, smoothstep(.3, .95, picture.b).mul(.85).add(.08), is(BIRCH)) as unknown as N, sun = varying(glow(at.xyz as unknown as V3)) as unknown as N;
   const green = leaves(picture.r as unknown as N, light, shade as unknown as N).mul(sun.mul(light).mul(vec3(.85, .75, .3)).add(1)).mul(varying(gust).mul(.2).add(.92));
   const wood = mix(mix(vec3(.1, .072, .054), vec3(.4, .37, .32), is(BIRCH)), vec3(.23, .21, .185), is(SNAG));
   mat.colorNode = mix(green, wood, picture.g).mul(how.z).mul(.86);

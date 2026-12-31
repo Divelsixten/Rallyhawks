@@ -2,6 +2,8 @@
 
 - **VAZ-2108 Rally**, 3D model by [matthew0451](https://sketchfab.com/matthew0451), [Sketchfab](https://sketchfab.com/3d-models/vaz-2108-rally-4b78b2265ed2493d847c7f368a6b4e5b), licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). Changes: parts grouped, textures and geometry compressed for the web (`tools/convert/car.mjs`). Not for commercial use; the repository's own licence does not cover this model.
 
+The sky (`public/assets/sky.webp`) is **[Table Mountain 1 (Pure Sky)](https://polyhaven.com/a/table_mountain_1_puresky)** by Greg Zaal and Jarod Guest, Poly Haven, [CC0](https://creativecommons.org/publicdomain/zero/1.0/). Changes: cropped, turned, tone-mapped (`tools/convert/sky.py`).
+
 In the village (`public/assets/village.glb`), all licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: scaled, turned, simplified, only the colour textures kept, compressed (`tools/convert/props.mjs`):
 
 - **[Kamaz 5330](https://sketchfab.com/3d-models/kamaz-5330-e86a62f4b8c84e03b2c6e32c51474bc7)** by [Brout](https://sketchfab.com/davidbroutian)

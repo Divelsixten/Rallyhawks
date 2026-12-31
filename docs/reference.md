@@ -66,6 +66,7 @@ All of them share the gusts of `breeze` in `meadow.ts`.
 - `src/world/boulders.ts`: stones of 0.2 to 0.56 m radius, beside the road and in the woods, are loose: the car knocks them away at about a quarter of their real weight. Bigger ones stay solid. They are back once the car is 170 m away.
 - The season is early summer, when the poppies bloom: colours of the grass in `meadow.ts`, of the leaves in `forest.ts`.
 - The chase camera (`KEEP` in `chaseCamera.ts`) never comes nearer than 5 m to the car's middle or lower than 2.1 m above it.
+- `src/world/sky.ts`: a photographed sky (`public/assets/sky.webp`, made by `tools/convert/sky.py` from a Poly Haven HDRI) with its sun turned to the game's. The lake reflects it. The clouds do not move. Another panorama needs its sun near 13 degrees of elevation, like the sun in `conditions.json`.
 - `src/world/square.ts` builds the monument and the shop on the village square and loads the downloaded models (`public/assets/village.glb`, made by `tools/convert/props.mjs`). The village drives the same if they fail to load; their colliders come from `PROPS`.
 - The square is a fork (`square` in `altai-course.json`) that passes the monument on the short side. `squareEdge` in `path.ts` tells the soil, the terrain and the plants where its open ground lies, so that no verge shows between the two lanes.
 - `src/world/fences.ts`: panels of 2 m, and firewood piles. Above 5 m/s across it, a panel breaks, costs 4.5 % of the speed and stands again when the car is 160 m away. Houses, gates and sheds do not break.
