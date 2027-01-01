@@ -240,8 +240,7 @@ export class Clouds {
   /** Builds the shader, and in a game that starts under clouds the first picture. */
   warm(): void {
     if (weather.air.cover > 0) { this.start(); while (this.next >= 0) this.draw(1 << 20); cloudShare.value = 1; this.show(); } else {
-      const t = this.pictures[0].target;
-      for (const p of this.pictures) { t.scissorTest = false; this.paint(p.target, 0, 0, 1); }
+      for (const p of this.pictures) this.paint(p.target, 0, 0, 1);
     }
   }
 
@@ -257,14 +256,15 @@ export class Clouds {
   }
 
   private paint(target: THREE.RenderTarget, x: number, y: number, size: number): void {
-    const { renderer, quad } = this, old = renderer.getRenderTarget(), clear = renderer.autoClear;
-    target.scissorTest = true;
+    const { renderer, quad } = this, old = renderer.getRenderTarget(), clear = renderer.autoClear, cut = renderer.getScissorTest();
     target.scissor.set(x, y, size, size);
+    renderer.setScissorTest(true); // three asks the screen, not the target, whether to cut
     renderer.autoClear = false;
     renderer.setRenderTarget(target);
     quad.render(renderer);
     renderer.setRenderTarget(old);
     renderer.autoClear = clear;
+    renderer.setScissorTest(cut);
   }
 
   /** The next square, `tile` pixels wide; the last one puts the new picture up. */
