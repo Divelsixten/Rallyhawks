@@ -54,7 +54,10 @@ export interface AutoOptions {
   missShare: number;
   /** After a change in play, ignore this long (s). */
   cooldown: number;
-  /** Step up only if the GPU time's 90th percentile stayed under this (ms) for upFor seconds (play: scale only). */
+  /**
+   * Step up only if the GPU time's 90th percentile stayed under this (ms): while settling for settleGood clean windows
+   * (the next rung, tier included), in play for upFor seconds (scale only).
+   */
   upGpuMs: number;
   upFor: number;
 }
@@ -69,10 +72,16 @@ export const AUTO_DEFAULTS: AutoOptions = {
  * and the drawn pixels: discrete GPUs start high (medium above ~1440p), integrated and unknown ones
  * lower, software rasterizers at the bottom.
  */
+/** A graphics card of its own. */
+const DISCRETE = /nvidia|geforce|quadro|rtx|radeon rx|radeon pro|arc\(tm\) a\d|arc a\d/i;
+export const discrete = (gpu: string): boolean => DISCRETE.test(gpu);
+
 export function initialRung(gpu: string, pixels: number): number {
   const big = pixels > 2560 * 1440 * 1.1;
   if (/swiftshader|llvmpipe|software|basic render/i.test(gpu)) return LADDER.length - 1;
-  if (/nvidia|geforce|quadro|rtx|radeon rx|radeon pro|arc\(tm\) a\d|arc a\d/i.test(gpu)) return big ? 1 : 0;
+  if (discrete(gpu)) return big ? 1 : 0;
+  // Apple's own chips (WebGPU names only the maker; Safari's "Apple GPU" may be anything) are far above other integrated ones
+  if (/apple m\d|webgpu apple/i.test(gpu)) return big ? 2 : 1;
   if (/intel|iris|uhd|apple|mali|adreno|powervr|radeon\(tm\)|vega \d+ graphics/i.test(gpu)) return big ? 4 : 2;
   return big ? 2 : 1;
 }
@@ -168,6 +177,9 @@ export class AutoQuality {
         if ((isBad || this.marginal >= this.o.settleMarginal) && this.rung < LADDER.length - 1) {
           this.failed.add(this.rung);
           next = this.change(this.rung + 1, LADDER[this.rung + 1].scale, why, this.o.settleQuiet);
+        } else if (this.good >= this.o.settleGood && this.rung > 0 && !this.failed.has(this.rung - 1) && gpuP90 > 0 && gpuP90 < this.o.upGpuMs) {
+          // power to spare: try the next better rung, and come back if it fails
+          next = this.change(this.rung - 1, LADDER[this.rung - 1].scale, why, this.o.settleQuiet);
         }
       } else if (isBad && this.bad >= this.o.badWindows) {
         const k = SCALES.indexOf(this.scale);

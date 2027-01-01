@@ -93,7 +93,7 @@ All of them share the gusts of `breeze` in `meadow.ts`.
 - The season is early summer, when the poppies bloom: colours of the grass in `meadow.ts`, of the leaves in `forest.ts`.
 - The chase camera (`KEEP` in `chaseCamera.ts`) never comes nearer than 5 m to the car's middle or lower than 2.1 m above it.
 - `src/world/sky.ts`: a photographed sky (`public/assets/sky.webp`, made by `tools/convert/sky.py` from a Poly Haven HDRI) with its sun turned to the game's. The lake reflects it. The clouds do not move. Another panorama needs its sun near 13 degrees of elevation, like the sun in `conditions.json`.
-- `src/look/mirror.ts` draws shore, trees and car once more from below the lake, into a picture of .33 to .5 of the screen's width (`mirror` in `quality.ts`). It only runs while water lies ahead of the camera, keeps the shadow maps as they are, and leaves out low plants, ground and particles. Without it the lake shows the plain sky.
+- `src/look/mirror.ts` draws shore, trees and car once more from below the lake, into a picture of .33 to .5 of the screen's width (`mirror` in `quality.ts`). It only runs while water lies ahead of the camera, keeps the shadow maps as they are, and leaves out low plants, ground and particles. The reed has a plain stand of its own there (`MIRROR_LAYER`). Without it the lake shows the plain sky.
 - `src/world/ripples.ts` is a wave tank of 16 m around the car. Wheels push water, spray falls back into it, and foam stays in the track. It is for the eye only; the physics does not read it.
 - `src/world/square.ts` builds the monument and the shop on the village square and loads the downloaded models (`public/assets/village.glb`, made by `tools/convert/props.mjs`). The village drives the same if they fail to load; their colliders come from `PROPS`.
 - The square is a fork (`square` in `altai-course.json`) that passes the monument on the short side. `squareEdge` in `path.ts` tells the soil, the terrain and the plants where its open ground lies, so that no verge shows between the two lanes.
@@ -818,6 +818,8 @@ The quality tiers are in `src/look/quality.ts`:
 - Near the car, the copies have full or reduced detail. Further out, they use the
   coarser levels. Beyond the shadow range there are no copies.
 - Tall grass casts no shadow below the high tier.
+- The widest world map is drawn every other frame, unless the view has moved far (`LAG` in
+  `src/look/shadows.ts`). Its matrix and middle wait with it, so shadows stay in place.
 
 ### The cost of dither
 
@@ -837,14 +839,17 @@ the canvas. Thus auto quality has two phases.
      diorama) found, on the same GPU and window size. The game keeps it for one day in
      `localStorage` (`backroad-rally.autoquality`). Without it, the start is a guess by GPU
      and screen size: a discrete GPU starts high (medium above about 2560 × 1440), an
-     integrated GPU starts low (at 70% render scale on a big screen).
+     integrated GPU starts low (at 70% render scale on a big screen), an Apple M chip medium.
    - It measures 1 s windows. It steps down the ladder (high, medium, low, then low at
      85%, 70% and 55% render scale) when a third of a window is in frames slower than
      20 ms. It also steps down after two "marginal" windows: more than 10% of the time
      in slow frames, or, where the browser has a GPU timer, a GPU time (90th percentile)
      above 75% of the frame interval. The start line is lighter than the stage, so a tier
      that only just holds there does not hold in the forest.
-   - It has settled after two clean windows in sequence. If the tier changed, the game
+   - It steps up, also to a better tier, after two clean windows with a GPU time (90th
+     percentile) below 8.5 ms. It does not return to a rung that failed. Without a GPU
+     timer it does not step up.
+   - It has settled after two clean windows in sequence without such headroom. If the tier changed, the game
      then draws everything once more (every stage mesh, the effect pools and the ghosts),
      so that no shader compiles during the run.
    - The curtain waits for this, for a maximum of 14 s.
@@ -862,6 +867,10 @@ The HUD shows the tier, the scale and `(auto)`. `?quality=<tier>` pins the tier.
 `?autostart=<rung>` starts auto quality on a given rung (0 = high) for checks.
 
 ### Render scale and the GPU
+
+- **Pixel density.** On an integrated GPU, auto quality draws at most 1.5 pixels for each
+  CSS pixel. A discrete GPU, or a tier picked with `?quality=`, draws up to 2.
+- **No MSAA on the canvas**, except with `?post=0`: the post-processing smooths the edges.
 
 - **Render scale** draws a smaller canvas, and the browser stretches it. This costs
   nothing. An upscale pass at full resolution cost several milliseconds on an

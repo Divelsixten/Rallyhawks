@@ -7,6 +7,7 @@ import {
   atan, attribute, cameraPosition, cameraViewMatrix, cos, cross, dFdx, dFdy, dot, float, floor, hash, interleavedGradientNoise, length, mix, mod, normalLocal, normalize, positionGeometry,
   pow, saturate, screenCoordinate, sin, smoothstep, step, texture, time, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
+import { WORLD_ONLY } from '../look/shadows';
 import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { U } from '../look/uniforms';
@@ -291,6 +292,7 @@ export class Forest {
       const c = new Copies(name, this.shapes[v][d], material, count[v]);
       c.mesh.receiveShadow = d < 2;
       c.mesh.castShadow = d === 2;
+      if (d === 2) c.mesh.layers.set(WORLD_ONLY); // the eye need not even look at them
       this.group.add(c.mesh);
       return c;
     });

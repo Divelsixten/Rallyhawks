@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three/webgpu';
-import { lightAxes, onGrid, worldBox } from '../src/look/shadows';
+import { lightAxes, onGrid, SunShadows, worldBox } from '../src/look/shadows';
 
 describe('shadow maps', () => {
   it('move in whole texels across the light, never further than one away', () => {
@@ -14,5 +14,21 @@ describe('shadow maps', () => {
         expect(Math.abs(p.clone().sub(at).dot(axis))).toBeLessThan(size);
       }
     }
+  });
+
+  it('rest the widest map every other frame, but never after a jump', () => {
+    const sun = new THREE.DirectionalLight(), s = new SunShadows(sun, 2, 2048, 170), eye = new THREE.PerspectiveCamera(), dir = new THREE.Vector3(-.38, -.233, .895).normalize();
+    const maps = (s as unknown as { world: { due: boolean; light: { shadow: { autoUpdate: boolean }; position: THREE.Vector3 } }[] }).world, [near, far] = maps;
+    const step = (dx: number) => { eye.position.x += dx; eye.updateMatrixWorld(); s.place(eye, eye.position, dir); return maps.map((m) => m.light.shadow.autoUpdate); };
+    expect(step(0)).toEqual([true, true]);
+    const before = far.light.position.clone();
+    expect(step(.8)).toEqual([true, false]);
+    expect(far.light.position.equals(before)).toBe(true); // the matrix waits with the map
+    s.freeze(true);
+    expect(near.light.shadow.autoUpdate).toBe(false);
+    s.freeze(false);
+    expect(far.light.shadow.autoUpdate).toBe(false);
+    expect(step(.8)).toEqual([true, true]);
+    expect(step(50)).toEqual([true, true]);
   });
 });

@@ -6,6 +6,7 @@ import {
   attribute, cameraPosition, cameraViewMatrix, cos, dot, interleavedGradientNoise, length, mix, normalize, positionGeometry, normalGeometry, pow,
   saturate, screenCoordinate, sin, smoothstep, step, time, varying, vec2, vec3, vec4,
 } from 'three/tsl';
+import { MIRROR_LAYER } from '../look/mirror';
 import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { U } from '../look/uniforms';
@@ -155,6 +156,9 @@ const CELL = 30; // m: reeds are culled in squares
 
 export class Reeds {
   readonly group = new THREE.Group();
+  /** What the eye sees. The mirror has a plain stand of its own: its picture is small and the waves break it up. */
+  readonly models = new THREE.Group();
+  private mirrored?: Stand;
   private readonly cells: { x: number; z: number; clumps: Clump[] }[] = [];
   private readonly shapes = ([0, 1, 2] as const).map((d) => reedGeometry(d, 7741));
   private stands: Stand[] = [];
@@ -165,6 +169,7 @@ export class Reeds {
 
   constructor(private readonly clumps: Clump[]) {
     this.group.name = 'reeds';
+    this.group.add(this.models);
     const cells = new Map<string, Clump[]>();
     for (const q of clumps) {
       const key = Math.floor(q.x / CELL) + ',' + Math.floor(q.z / CELL), list = cells.get(key);
@@ -175,23 +180,28 @@ export class Reeds {
   }
 
   setQuality({ reach }: PlantQuality): void {
-    for (const s of this.stands) { this.group.remove(s.mesh); s.dispose(); }
+    for (const s of this.stands) { this.models.remove(s.mesh); s.dispose(); }
+    if (this.mirrored) { this.group.remove(this.mirrored.mesh); this.mirrored.dispose(); }
     const near: [number, number] = [11 * reach, 20 * reach], mid: [number, number] = [42 * reach, 66 * reach];
     this.reach = [near[1], mid[1]];
     this.stands = [[null, near], [near, mid], [mid, null]].map(([from, to], d) => new Stand('reeds-' + d, this.shapes[d], reedMaterial(from as [number, number] | null, to as [number, number] | null), this.clumps.length));
     this.stands[0].mesh.castShadow = this.stands[1].mesh.castShadow = true;
-    this.group.add(...this.stands.map((s) => s.mesh));
+    this.models.add(...this.stands.map((s) => s.mesh));
+    this.mirrored = new Stand('reeds-mirror', this.shapes[2], reedMaterial(null, null), this.clumps.length);
+    this.mirrored.mesh.layers.set(MIRROR_LAYER);
+    this.group.add(this.mirrored.mesh);
   }
 
   /** After the camera moved. */
   update(camera: THREE.PerspectiveCamera): void {
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
-    const lists: Clump[][] = [[], [], []], [near, mid] = this.reach, eye = camera.position;
+    const lists: Clump[][] = [[], [], []], all: Clump[] = [], [near, mid] = this.reach, eye = camera.position;
     for (const cell of this.cells) {
       this.ball.center.set(cell.x, 1, cell.z);
       this.ball.radius = CELL * .71 + 1.5;
       if (!this.frustum.intersectsSphere(this.ball)) continue;
+      for (const q of cell.clumps) all.push(q);
       const far = Math.hypot(cell.x - eye.x, cell.z - eye.z) - CELL * .71;
       if (far > mid) { for (const q of cell.clumps) lists[2].push(q); continue; }
       for (const q of cell.clumps) {
@@ -202,5 +212,6 @@ export class Reeds {
       }
     }
     lists.forEach((l, d) => this.stands[d].fill(l));
+    this.mirrored!.fill(all);
   }
 }

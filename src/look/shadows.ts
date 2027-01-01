@@ -12,12 +12,14 @@ const { Fn, If, abs, dot, float, floor, fract, max, min, mix, reference, renderG
 
 /** Everything in the world is on layer 0. What only the car's own map shall see sits on CAR_LAYER alone. */
 export const CAR_LAYER = 1;
-/** Set along with layer 0: a shadow camera that sees layer 0 alone would take over the layers of the eye. */
-const WORLD_ONLY = 2;
+/** What only the world's maps shall see sits here alone. Set along with layer 0: a shadow camera that sees layer 0 alone would take over the layers of the eye. */
+export const WORLD_ONLY = 2;
 /** The low sun flattens the ground, so a map needs less room upwards than across. */
 const FLAT = .5;
 /** How far towards the sun something can stand and still throw its shadow into the map (m). */
 const CASTERS = 90;
+/** The widest map is drawn every other frame, unless its middle has moved by more than this share of its half width. */
+const LAG = .04;
 
 interface Box {
   /** Half its width and height across the light (m). */
@@ -70,6 +72,9 @@ class ShadowMap {
   readonly light: Caster;
   readonly node: N & { dispose(): void };
   readonly centre = uniform(new THREE.Vector3()).setGroup(renderGroup);
+  /** Drawn in this frame? If not, map, matrix and middle all stay as they were. */
+  due = true;
+  private readonly wanted = new THREE.Vector3(Infinity, 0, 0);
 
   constructor(readonly box: Box, sun: THREE.DirectionalLight, readonly texels: number) {
     const s = sun.shadow.clone() as THREE.DirectionalLightShadow, { x, y } = box.half, car = box.ahead === null;
@@ -85,8 +90,14 @@ class ShadowMap {
     this.node = shadow(this.light as unknown as THREE.Light, s) as unknown as N & { dispose(): void };
   }
 
-  place(at: THREE.Vector3, dir: THREE.Vector3): void {
-    const { light, box } = this, c = this.centre.value.copy(at);
+  /** `rest`: this map may sit out a frame. */
+  place(at: THREE.Vector3, dir: THREE.Vector3, rest = false): void {
+    const { light, box } = this;
+    this.due = !(rest && this.due && this.wanted.distanceTo(at) < LAG * box.half.x);
+    light.shadow.autoUpdate = this.due;
+    if (!this.due) return;
+    this.wanted.copy(at);
+    const c = this.centre.value.copy(at);
     if (box.ahead !== null) onGrid(c, dir, box.half, this.texels);
     light.position.copy(c).addScaledVector(dir, -box.before);
     light.target.position.copy(c).addScaledVector(dir, box.beyond);
@@ -116,11 +127,11 @@ export class SunShadows extends THREE.ShadowBaseNode {
     this.up.value.copy(up);
     this.car.place(this.to.copy(car).setY(car.y + .4), dir);
     eye.getWorldDirection(this.look).setY(0).normalize();
-    for (const m of this.world) m.place(this.to.copy(eye.position).addScaledVector(this.look, m.box.half.x * m.box.ahead!), dir);
+    this.world.forEach((m, i) => m.place(this.to.copy(eye.position).addScaledVector(this.look, m.box.half.x * m.box.ahead!), dir, i === this.world.length - 1));
   }
 
   /** Keep the maps as they are while the lake's mirror is drawn. */
-  freeze(on: boolean): void { for (const m of [this.car, ...this.world]) m.light.shadow.autoUpdate = !on; }
+  freeze(on: boolean): void { for (const m of [this.car, ...this.world]) m.light.shadow.autoUpdate = !on && m.due; }
 
   /** 0 in the middle of a map, 1 at its edge. */
   private reach(m: ShadowMap): N {

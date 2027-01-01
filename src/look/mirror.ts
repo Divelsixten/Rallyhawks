@@ -4,6 +4,9 @@ import * as THREE from 'three/webgpu';
 import { float, screenUV, texture, uniform, vec2 } from 'three/tsl';
 import { CAR_LAYER } from './shadows';
 
+/** What only the mirror shall see sits on this layer alone. */
+export const MIRROR_LAYER = 3;
+
 const target = new THREE.RenderTarget(8, 8, { type: THREE.HalfFloatType });
 /** 0 = no picture, the water shows the plain sky; 1 = the mirror. */
 export const mirrored = uniform(0);
@@ -27,6 +30,7 @@ export class Mirror {
   constructor(private readonly renderer: THREE.WebGPURenderer, private readonly scene: THREE.Scene, private readonly level: number,
     private readonly wet: (x: number, z: number) => boolean, private readonly hidden: readonly THREE.Object3D[]) {
     this.eye.layers.enable(CAR_LAYER);
+    this.eye.layers.enable(MIRROR_LAYER);
   }
 
   /** Is there water ahead? */
