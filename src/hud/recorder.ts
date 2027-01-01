@@ -103,6 +103,9 @@ export class Recorder {
     this.mark = performance.now();
   }
 
+  /** The game stands still: the frame under way does not count, nor does the time until the next one. */
+  skip(): void { this.open = false; }
+
   /** `part` is done: the time since the last call went into it. */
   done(part: (typeof PARTS)[number]): void {
     if (!this.on || !this.open) return;

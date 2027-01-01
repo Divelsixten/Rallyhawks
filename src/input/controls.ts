@@ -9,7 +9,7 @@
 // | recover           | R               | Y                          |
 // | camera            | C               | X                          |
 // | repair the car    | F               | -                          |
-// | pause             | Esc             | Start                      |
+// | pause             | P or Esc        | Start                      |
 import type { DriverInput } from '../sim/vehicle';
 
 const DEADZONE = 0.08;
@@ -98,6 +98,7 @@ const KEY_ACTIONS: Record<string, Action> = {
   KeyR: 'recover',
   KeyF: 'repair',
   Escape: 'pause',
+  KeyP: 'pause',
   KeyL: 'livery',
   KeyT: 'assist',
   KeyE: 'shiftUp',

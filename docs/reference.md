@@ -324,7 +324,10 @@ A run has these steps:
    rival ghosts that raced. Select "restart stage", "choose another stage" or "main menu".
    In the career, the results show the stage with all the rivals (see [Career](#career)).
 
-**Pause.** Esc or the gamepad's Start opens the pause menu: resume, restart stage, recover
+**Pause in the Altai game.** P, Esc, the gamepad's Start or the PAUSE button stop the game and start it again
+(`src/hud/pause.ts`). Car, clock, effects and sounds stand still and nothing is drawn meanwhile.
+
+**Pause menu.** Esc or the gamepad's Start opens the pause menu: resume, restart stage, recover
 car (+5 s), settings, quit to menu. In the career, the menu shows the restarts that are
 left, and "quit to career" keeps the career at this stage. The pause stops the simulation, the stage clock, the
 effects and all sounds except the music and the menu sounds.
@@ -592,14 +595,14 @@ the terrain, its props and plants, the instance table and the road.
 | A / D | Steer |
 | Space | Handbrake |
 | R | Recover (+5 s) |
-| Esc | Pause menu |
+| P or Esc | Pause, and go on |
 | T | Traction assist on or off |
 | C | Camera |
 | L | Livery |
 | Enter | Restart |
 | K | Next time of day |
 | J | Next weather: clear, rain, snow (the game keeps the choice and loads the stage again) |
-| P | Post-processing on or off |
+| O | Post-processing on or off |
 | U | Speed in km/h or mph |
 | I | Speed as a number or a dial |
 | F3 | The debug panel |
@@ -618,7 +621,7 @@ A gamepad also works:
 | L1 | Handbrake |
 | Y | Recover |
 | X | Camera |
-| Start | Pause menu |
+| Start | Pause, and go on |
 
 ## URL options
 

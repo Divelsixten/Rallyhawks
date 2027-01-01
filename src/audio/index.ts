@@ -38,14 +38,15 @@ export async function startPlaygroundAudio(vehicle: Vehicle, carId: string, came
   const right = new THREE.Vector3();
   let last = performance.now();
   const frame = (now: number) => {
-    const dt = Math.min((now - last) / 1000, 0.05);
+    requestAnimationFrame(frame); // first, so that one bad frame cannot silence the rest of the drive
+    // the first frame may carry a time from before the start: a step backwards makes loudnesses that are no numbers
+    const dt = Math.min(Math.max(0, now - last) / 1000, 0.05);
     last = now;
     right.set(1, 0, 0).applyQuaternion(camera.quaternion);
     const l = Math.hypot(right.x, right.z) || 1;
     Object.assign(sys.listener, { x: vehicle.position.x, y: vehicle.position.y, z: vehicle.position.z, rx: right.x / l, rz: right.z / l });
     sys.setInside(inside());
     if (sys.running) car.update(dt);
-    requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
   return { sys, car };

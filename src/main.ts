@@ -12,6 +12,7 @@ import { Controls } from './input/controls';
 import { MouseLook } from './input/mouseLook';
 import { FrameHud } from './hud/frameHud';
 import { PlaygroundHud } from './hud/playgroundHud';
+import { Pause } from './hud/pause';
 import { Recorder } from './hud/recorder';
 import { createWorld, initPhysics } from './sim/physics';
 import { loadCarTuning } from './sim/tuning';
@@ -52,6 +53,7 @@ import { loadStones } from './world/stones';
 import { loadFoliage } from './world/foliage';
 import { loadSky } from './world/sky';
 import { startPlaygroundAudio } from './audio';
+import type { AudioSystem } from './audio/system';
 
 const params = new URLSearchParams(location.search);
 /** Longest wait behind the boot screen for auto quality to settle (ms). */
@@ -262,11 +264,23 @@ async function main() {
   const pgHud = new PlaygroundHud(document.body);
   const debugHud = new FrameHud(document.body, backend);
   const recorder = new Recorder(document.body, () => ({ backend, gpu, tier: look.qualityName, scale: look.scale, width: innerWidth, height: innerHeight, pixelRatio: renderer.getPixelRatio(), car: CAR_ID }));
-  void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params, () => chase.inside).catch(() => {});
+  const pause = new Pause(document.body, pgHud.root.querySelector('.pg-badge')!);
+  let sound: AudioSystem | null = null, windAt = 0;
+  pause.changed = (on) => {
+    sound?.setPaused(on);
+    if (on && document.pointerLockElement) document.exitPointerLock();
+    if (on) mouse.on = false;
+    // three's own clock runs on: the wind goes on where it stopped
+    const clockOf = (renderer as unknown as { _nodes?: { nodeFrame?: { time: number } } })._nodes?.nodeFrame;
+    if (!clockOf) return;
+    if (on) windAt = clockOf.time;
+    else clockOf.time = windAt;
+  };
+  void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params, () => chase.inside).then((a) => { sound = a?.sys ?? null; sound?.setPaused(pause.on); }).catch(() => {});
 
   addEventListener('keydown', (e) => {
     if (e.repeat) return;
-    if (e.code === 'KeyP') look.setPost(!look.post.enabled);
+    if (e.code === 'KeyO') look.setPost(!look.post.enabled);
     if (e.code === 'F3') {
       e.preventDefault();
       showDebug = !showDebug;
@@ -274,12 +288,16 @@ async function main() {
     }
   });
 
+  /** While paused: the picture on the screen is gone or has the wrong size. */
+  let stale = false;
   const onResize = () => {
     renderer.setSize(innerWidth, innerHeight);
     chase.camera.aspect = innerWidth / innerHeight;
     chase.camera.updateProjectionMatrix();
+    stale = true;
   };
   addEventListener('resize', onResize);
+  document.addEventListener('visibilitychange', () => { stale = true; });
 
   // the boot screen stays until auto quality has found its tier: a change of tier builds shaders and stops the picture
   let curtain = true;
@@ -320,6 +338,13 @@ async function main() {
     const input = curtain ? { ...noInput(), handbrake: true } : polled.input;
     if (curtain) polled.actions.clear();
     const { actions } = polled;
+    if (pause.poll(actions.has('pause'))) {
+      recorder.skip();
+      if (stale) look.render();
+      stale = false;
+      requestAnimationFrame(tick);
+      return;
+    }
     if (actions.has('camera')) {
       chase.cycle();
       model.setInside(chase.inside);
