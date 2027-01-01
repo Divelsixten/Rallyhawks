@@ -9,6 +9,7 @@ import {
   pow, saturate, screenCoordinate, select, sin, smoothstep, step, texture, time, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { WORLD_ONLY } from '../look/shadows';
+import { airU } from '../look/airLight';
 import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { U } from '../look/uniforms';
@@ -195,7 +196,7 @@ const grey = (c: V3): N => dot(c, vec3(.3, .59, .11)) as N;
 
 /** Leaves in front of the sun light up, needles less so. */
 const SUNLIT = mix(vec3(.4, .56, .2), vec3(.85, .75, .3), is(LARCH).max(is(BIRCH)));
-const glow = (eye: V3): N => pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 4) as N;
+const glow = (eye: V3): N => pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 4).mul(airU.sun) as N;
 const dither = interleavedGradientNoise(screenCoordinate.xy) as unknown as N;
 const range = (): N => length(at.xz.sub(U.camPos.xz)) as N;
 const facing = (n: V3) => cameraViewMatrix.mul(vec4(n, 0)).xyz;

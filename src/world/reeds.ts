@@ -8,6 +8,7 @@ import {
   saturate, screenCoordinate, sin, smoothstep, step, time, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { MIRROR_LAYER } from '../look/mirror';
+import { airU } from '../look/airLight';
 import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { U } from '../look/uniforms';
@@ -116,7 +117,7 @@ function reedMaterial(from: [number, number] | null, to: [number, number] | null
   const eye = normalize(cameraPosition.sub(varying(at.xyz.add(local)))), behind = step(dot(face, eye).mul(sun), 0);
   const lit = normalize(face.mul(sun.sign().add(.001)).add(vec3(0, .22, 0)));
   mat.normalNode = cameraViewMatrix.mul(vec4(lit, 0)).xyz;
-  const into = pow(saturate(dot(eye.negate(), fogU.toSun)), 3);
+  const into = pow(saturate(dot(eye.negate(), fogU.toSun)), 3).mul(airU.sun);
   const through = mix(vec3(1), vec3(.8, .92, .32).mul(into.mul(1.5).add(.7)), behind);
   const hue = mix(vec3(.82, .98, 1.02), vec3(1.2, 1.02, .86), how.w);
   mat.colorNode = varying(attribute('aColour', 'vec3').mul(hue).mul(how.z).mul(gust.mul(.16).add(.9))).mul(through);
