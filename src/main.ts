@@ -34,6 +34,7 @@ import type { Paddle } from './world/ripples';
 import { SURFACE_ROUGHNESS } from './camera/cameraRig';
 import { buildPlayground, WATER_Y, type DemMeta, type SteppeDem } from './world/playground';
 import type { CourseData } from './world/course';
+import { Dirt } from './car/dirt';
 import { carAxis } from './world/meadow';
 import { Forest } from './world/forest';
 import { HerbField } from './world/herbs';
@@ -84,7 +85,7 @@ async function main() {
   // a village without its parked cars, a sky without clouds or painted twigs is no reason not to drive
   const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e))]);
   scene.add(model.root);
-  const lean = new BodyLean();
+  const lean = new BodyLean(), dirt = new Dirt();
   const passenger = model.seat ? await Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)) : null;
   if (passenger) model.board(passenger.root);
   const instruments = model.seat ? new Instruments() : null;
@@ -251,6 +252,7 @@ async function main() {
     passenger?.update(dt, vehicle.accelFwd * held, sideways * held, chase.inside && mouse.yaw > .6 && mouse.yaw < 1.9);
     passenger?.tablet.update(dt, sim.renderPos.x, sim.renderPos.z);
     instruments?.update(dt, { kmh: vehicle.speedKmh, rpm: vehicle.rpm, load: vehicle.input.throttle, gear: vehicle.gear, lap: clock.elapsed }, chase.inside);
+    dirt.step(vehicle, dt, playground.woodsAt);
     model.root.updateMatrixWorld(true);
     postU.toCar.value.copy(model.root.matrixWorld).invert();
 

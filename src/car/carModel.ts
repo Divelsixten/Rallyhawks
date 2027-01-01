@@ -13,7 +13,8 @@ import { cm } from '../ue';
 import { carMaterial } from '../look/materials';
 import { mulberry32 } from '../world/relief';
 import { dressCabin, loadCabinDetail } from './cabin';
-import { scratchedGlass } from './windscreen';
+import { dirtU, dirty, place } from './dirt';
+import { dirtyGlass, scratchedGlass } from './windscreen';
 
 export type WheelKey = 'fl' | 'fr' | 'rl' | 'rr';
 export const WHEELS: WheelKey[] = ['fl', 'fr', 'rl', 'rr'];
@@ -44,6 +45,8 @@ const RIDE = .035, ROOM = { f: .115, r: .075 };
 const STEERING_RATIO = 9;
 /** What the driver has around him (cabin.ts), and what else is shaded by the roof. */
 const SHADED = /^stickers$/, SHADE = .85, SEATS = /^(salon_\d|things)$/, CABIN = /^(salon_\d|things|tubes|carcass_inner)$/;
+/** Parts the road throws its dirt on. */
+const OUTSIDE = /^(carcass_2108R|carcass_2|outer|stickers|lights|frontlights|rearlights|wheels)$/;
 /** Parts of a textured car that close its outline in the shadow maps; the rest would only cost triangles. */
 const CASTS = /^(carcass_2108R|carcass_2|outer|wheels|salon_[23]|tubes)$/;
 
@@ -82,6 +85,17 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     hub.userData.restY = hub.position.y;
     wheels[k] = w;
   }
+  root.updateMatrixWorld(true);
+  const radius = cm(car.wheel_radius_cm), axles = [hubs.fl, hubs.rl].map((h) => root.worldToLocal(h.getWorldPosition(new THREE.Vector3())).x) as [number, number], coats = new Map<string, THREE.Material>();
+  gltf.scene.traverse((o) => {
+    const mesh = o as THREE.Mesh, old = mesh.material as THREE.MeshStandardMaterial | undefined;
+    if (!mesh.isMesh || !old?.map || old.transparent || !OUTSIDE.test(old.name)) return;
+    const i = WHEELS.findIndex((k) => { for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (p === wheels[k]) return true; return false; });
+    place(mesh, i < 0 ? root : wheels[WHEELS[i]]);
+    const key = `${old.name}${i}`;
+    if (!coats.has(key)) coats.set(key, dirty(old, axles, radius, dirtU.tyres[i]));
+    mesh.material = coats.get(key)!;
+  });
   const steeringWheel = gltf.scene.getObjectByName('steering_wheel'), lean = steeringWheel?.quaternion.clone(), roll = new THREE.Quaternion(), AXIS = new THREE.Vector3(1, 0, 0);
 
   // everything but the wheels leans, about a point low in the middle of the car
@@ -125,7 +139,9 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     if (glass) {
       scratched = scratchedGlass(glass, mulberry32(31));
       scratched.position.y -= LOW;
-      shell.add(scratched);
+      const dirt = dirtyGlass(glass);
+      dirt.position.y -= LOW;
+      shell.add(scratched, dirt);
     }
     // sharper ones take their place (instruments.ts)
     const needles = gltf.scene.getObjectByName('needles');
