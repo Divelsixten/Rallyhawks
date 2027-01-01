@@ -1,7 +1,9 @@
 // The instruments in front of the driver: speed, water, revs and oil on faces drawn sharp, with needles that have some
 // weight, and the red display beside them with the gear and the lap time. They sit just in front of the model's own.
 import * as THREE from 'three/webgpu';
-import { texture } from 'three/tsl';
+import { mix, texture, vec3 } from 'three/tsl';
+import { lampU } from '../look/lamps';
+import type { N, V3 } from '../world/vegetation';
 
 export interface CarState { kmh: number; rpm: number; load: number; gear: number; lap: number }
 
@@ -53,12 +55,15 @@ export class Instruments {
   private time = 0;
 
   constructor() {
+    // in the dark small bulbs behind the faces light the figures, warm and even
+    const dash = lampU.dash as unknown as N;
     const lit = (map: THREE.Texture, glow: number) => {
       const m = new THREE.MeshStandardNodeMaterial({ map, roughness: .9 });
-      m.emissiveNode = texture(map).rgb.mul(glow);
+      m.emissiveNode = (texture(map).rgb as unknown as V3).mul(mix(vec3(glow), vec3(.62, .5, .3), dash));
       return m;
     };
     const red = new THREE.MeshStandardNodeMaterial({ color: 0xc2210c, roughness: .6, emissive: 0x5a0d02 }), black = new THREE.MeshStandardNodeMaterial({ color: 0x0b0b0b, roughness: .5 });
+    red.emissiveNode = mix(vec3(.1, .004, .0006), vec3(.85, .07, .015), dash) as unknown as V3;
     for (const dial of DIALS) {
       const g = new THREE.Group(), out = new THREE.Vector3(-Math.cos(LEAN), Math.sin(LEAN), 0), right = new THREE.Vector3(0, 0, 1);
       g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, new THREE.Vector3().crossVectors(out, right), out));
@@ -86,7 +91,7 @@ export class Instruments {
     this.picture.colorSpace = THREE.SRGBColorSpace;
     this.picture.anisotropy = 8;
     const show = new THREE.MeshBasicNodeMaterial();
-    show.colorNode = texture(this.picture).rgb.mul(.8);
+    show.colorNode = (texture(this.picture).rgb as unknown as V3).mul(mix(.8, .5, lampU.dark as unknown as N));
     const display = new THREE.Mesh(new THREE.PlaneGeometry(.074, .0216).rotateY(-Math.PI / 2), show);
     display.position.set(.5872, .796, .181);
     this.root.add(display);

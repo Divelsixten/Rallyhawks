@@ -1,5 +1,5 @@
 // Repeatable Rapier runs. No renderer, browser, network or dependency on a local save.
-// node --import tsx tools/check/altai.ts [steady|fast|crests|soil|climbs]   one part of the check, all by default
+// node --import tsx tools/check/altai.ts [steady|fast|crests|soil|climbs|banks]   one part of the check, all by default
 import { readFileSync } from 'node:fs';
 import { CircuitClock, outsideTerrain } from '../../src/game/circuit';
 import { Road } from '../../src/sim/road';
@@ -98,6 +98,41 @@ const only = process.argv[2], part = (name: string) => !only || only === name;
 if (part('crests')) {
 console.log('Lap length (m)', rounded(L));
 console.table(pg.course.crests.flatMap(f => [90, 110, 130].map(speed => crest(f, speed))));
+}
+
+// Off the road and into whatever lies there: banks, hill feet and hummocks may lift the car no higher than their own slope does.
+if (part('banks')) {
+  const rows = [], high: number[] = [], air: number[] = [], every = Number(process.env.EVERY ?? 250);
+  let over = 0, tipped = 0, runs = 0;
+  for (let s = 100; s < L - 50; s += every) for (const turn of [-70, -35, 35, 70]) for (const kmh of [70, 110]) {
+    const { v, sim } = start(s), pose = road.pose(s, 1, 0, .3), yaw = pose.yawDeg + turn, dx = Math.cos(yaw * Math.PI / 180), dz = Math.sin(yaw * Math.PI / 180);
+    v.teleport(pose.position, yaw);
+    for (let i = 0; i < 40; i++) sim.advance(step, idle);
+    v.launch(kmh / 3.6);
+    v.gear = kmh > 90 ? 4 : 3;
+    sim.snap();
+    let up = 0, top = 0, fly = 0, allowed = 0, tilt = 1, at = 0, flips = 0;
+    for (let i = 0; i < 4 / step; i++) {
+      const p = v.position;
+      if (outsideTerrain(p) || v.up.y < .2) { flips = Number(v.up.y < .2); break; }
+      // the steepest rise over a car's length that it has come across, at the speed it had
+      const hx = v.velocity.x, hz = v.velocity.z, h = Math.hypot(hx, hz) || 1, rise = (pg.heightAt(p.x + hx / h * 1.3, p.z + hz / h * 1.3) - pg.heightAt(p.x - hx / h * 1.3, p.z - hz / h * 1.3)) / 2.6;
+      if (v.airTime < .05) allowed = Math.max(allowed * .995, h * rise / Math.hypot(1, rise));
+      sim.advance(step, { ...idle, throttle: 1 });
+      const o = p.y - pg.heightAt(p.x, p.z);
+      if (v.velocity.y - allowed > up - .001 && v.velocity.y > 2) up = Math.max(up, v.velocity.y - allowed);
+      if (o > top) { top = o; at = i * step; }
+      fly = Math.max(fly, v.airTime);
+      tilt = Math.min(tilt, v.up.y);
+    }
+    world.removeRigidBody(v.body);
+    void dx; void dz; void at;
+    runs++; tipped += flips; high.push(top); air.push(fly); if (up > 1) over++;
+    rows.push({ s, turn, kmh, over_ground_m: rounded(top), air_s: rounded(fly), faster_up_than_slope_ms: rounded(up), tilt: rounded(tilt) });
+  }
+  const q = (a: number[], k: number) => rounded([...a].sort((x, y) => x - y)[Math.floor(k * (a.length - 1))]);
+  console.table(rows.sort((a, b) => b.over_ground_m - a.over_ground_m).slice(0, 14));
+  console.log({ runs, higher_than_slope: over, tipped_over: tipped, height_p50: q(high, .5), height_p90: q(high, .9), height_max: q(high, 1), air_p50: q(air, .5), air_p90: q(air, .9), air_max: q(air, 1) });
 }
 
 // Out of a slow bend and up the longest climbs: the car must gain speed all the way.

@@ -92,7 +92,9 @@ export class CarFx {
       const w = veh.wheels[i];
       if (!w.inContact) continue;
       const surface = w.surface;
-      const slip = Math.abs(w.latSlipCms) + Math.max(0, Math.abs(w.longSlipCms) - 150);
+      // a spinning wheel digs and throws; a locked one only scrapes along, and a standing one does nothing
+      const turning = Math.max(0, w.longSlipCms - 60), locked = Math.max(0, -w.longSlipCms - 150), dragged = locked / (locked + turning + Math.abs(w.latSlipCms) + 1);
+      const slip = Math.abs(w.latSlipCms) + turning + .3 * locked;
       const slip01 = ramp(slip, D.slip_start_cms, D.slip_full_cms);
       const cp = w.contactPoint;
 
@@ -114,7 +116,7 @@ export class CarFx {
         const flowing = S.slip_only ? level : Math.max(level, speed01);
         const cols = this.cols(`dust:${surface}`, S.color);
         // thrown the way the tyre scrapes
-        const side = -Math.sign(w.latSlipCms) * ramp(Math.abs(w.latSlipCms), 80, 600), spin = ramp(w.longSlipCms, 100, 800);
+        const side = Math.sign(w.latSlipCms) * ramp(Math.abs(w.latSlipCms), 80, 600), spin = ramp(w.longSlipCms, 60, 800) - .35 * ramp(-w.longSlipCms, 150, 1500);
         // it leaves the ground behind the tyre, at its outer edge
         const out = i % 2 ? 1 : -1, rear = i >= 2, back = rear ? 0.34 : 0.2, wide = rear ? 0.04 : 0.17, flow = rear ? 0.5 : 2.2;
         const at = this.v2.set(cp.x - F.x * back + R.x * out * wide, cp.y, cp.z - F.z * back + R.z * out * wide);
@@ -137,8 +139,8 @@ export class CarFx {
       const src = chipS ?? fleckS;
       let rate = 0;
       const soft = w.soilEarth >= 0, wet = damp > 0.35 || surface === 'grass';
-      if (chipS) rate = soft ? chipS.rate * (2.6 * slip01 + 0.25 * ramp(kmh, 25, 90)) : chipS.rate * slip01 * ramp(kmh, 8, 40);
-      else if (fleckS) rate = fleckS.rate * slip01 * ramp(kmh, 6, 30); // clods under the torn grass
+      if (chipS) rate = soft ? chipS.rate * (2.6 * slip01 + 0.25 * ramp(kmh, 25, 90)) : chipS.rate * slip01 * ramp(Math.max(kmh, turning * .036), 8, 40);
+      else if (fleckS) rate = fleckS.rate * slip01 * ramp(Math.max(kmh, turning * .036), 6, 30); // clods under the torn grass
       this.chipAcc[i] += rate * (wet ? 1.8 : 1) * dt;
       const woods = soft ? w.soilEarth > .3 : damp > .4, grass = surface === 'grass' && !soft;
       // earth and stalks: torn out by sliding, a few loose ones picked up by rolling over them
@@ -146,19 +148,21 @@ export class CarFx {
       if (this.wet[i] > .2) this.drip(veh, i, dt);
       if (src && this.chipAcc[i] >= 1) {
         const cols = wet ? this.cols('clods', CLODS) : this.cols(`chip:${surface}`, src.colors);
-        // flung back along the slide: against the contact-patch slip, plus the wheel's backward spray
-        const side = -Math.sign(w.latSlipCms) * Math.min(1, Math.abs(w.latSlipCms) / 400);
-        const sd = this.dir.set(R.x * side - F.x, R.y * side - F.y, R.z * side - F.z).normalize();
+        // pushed the way the tyre slides, outwards in a bend, plus the wheel's backward spray
+        const side = Math.sign(w.latSlipCms) * Math.min(1, Math.abs(w.latSlipCms) / 400);
+        // a turning wheel throws backwards, as fast as it slips; a locked one pushes its heap ahead of it, low and slow
+        const aft = dragged > .5 ? -1 : 1, most = (dragged > .5 ? .25 : 1) * slip * CM * 1.1 + .6, carried = dragged > .5 ? .6 : .45;
+        const sd = this.dir.set(R.x * side - F.x * aft, R.y * side - F.y * aft, R.z * side - F.z * aft).normalize();
         while (this.chipAcc[i] >= 1) {
           this.chipAcc[i] -= 1;
           const u = rng.unit(this.v2);
-          const spread = this.v.set(sd.x + u.x * 0.45, sd.y + u.y * 0.45, sd.z + u.z * 0.45).normalize().multiplyScalar(rng.pick(src.speed_cms, 350, 900) * CM);
+          const spread = this.v.set(sd.x + u.x * 0.45, sd.y + u.y * 0.45, sd.z + u.z * 0.45).normalize().multiplyScalar(Math.min(rng.pick(src.speed_cms, 350, 900) * CM, most));
           const col = cols[rng.int(0, cols.length - 1)];
           const size = rng.pick(src.size_cm, 4, 11) * CM * (wet ? 0.16 + 0.75 * rng.next() ** 3 : soft ? 0.35 + 1.3 * rng.next() ** 3 : 1); // earth crumbles
           this.pools.chip.emit({
             x: cp.x + rng.range(-15, 15) * CM, y: cp.y + 8 * CM, z: cp.z + rng.range(-15, 15) * CM,
             // horizontal spread (three y is up), plus the upward flick
-            vx: V.x * 0.45 + spread.x, vy: V.y * 0.45 + rng.pick(src.up_cms, 200, 550) * CM, vz: V.z * 0.45 + spread.z,
+            vx: V.x * carried + spread.x, vy: V.y * 0.45 + Math.min(rng.pick(src.up_cms, 200, 550) * CM, most), vz: V.z * carried + spread.z,
             life: rng.pick(src.life_s, 0.9, 1.6),
             size0: size, size1: size, stretch: 1,
             r: col.r * this.tint.r, g: col.g * this.tint.g, b: col.b * this.tint.b,
@@ -180,12 +184,12 @@ export class CarFx {
     const pool = this.pools.scrap, w = veh.wheels[i], rng = this.rng, { velocity: V, forward: F, right: R } = veh, cp = w.contactPoint;
     if (!pool) return;
     this.scrapAcc[i] += (woods ? 14 * roll + 110 * slip * Math.max(.3, roll) : 45 * roll + 210 * slip * Math.max(.3, roll)) * (i < 2 ? .5 : 1) * dt;
-    const cols = woods ? this.cols('litter', LITTER) : this.cols('stalks', STALKS), side = -Math.sign(w.latSlipCms) * slip;
+    const cols = woods ? this.cols('litter', LITTER) : this.cols('stalks', STALKS), side = Math.sign(w.latSlipCms) * slip, aft = w.longSlipCms < -150 ? -.25 : .5;
     for (; this.scrapAcc[i] >= 1; this.scrapAcc[i]--) {
       const col = cols[rng.int(0, cols.length - 1)], size = (woods ? rng.range(1.6, 3.6) : rng.range(4, 10)) * CM, throwing = (1.2 + 4.5 * slip) * rng.range(.4, 1.1), ago = rng.range(0, dt);
       pool.emit({
         x: cp.x - V.x * ago + rng.range(-.12, .12), y: cp.y + .05, z: cp.z - V.z * ago + rng.range(-.12, .12),
-        vx: V.x * .4 + R.x * side * throwing - F.x * throwing * .5 + rng.range(-.9, .9), vy: ((woods ? 1.3 : 2.6) + 2.8 * slip + 1.2 * roll) * rng.range(.5, 1.25), vz: V.z * .4 + R.z * side * throwing - F.z * throwing * .5 + rng.range(-.9, .9),
+        vx: V.x * .4 + R.x * side * throwing - F.x * throwing * aft + rng.range(-.9, .9), vy: ((woods ? 1.3 : 2.6) + 2.8 * slip + 1.2 * roll) * rng.range(.5, 1.25), vz: V.z * .4 + R.z * side * throwing - F.z * throwing * aft + rng.range(-.9, .9),
         life: rng.range(1.3, 2.6), size0: size, size1: size, r: col.r * this.tint.r, g: col.g * this.tint.g, b: col.b * this.tint.b,
         drag: 1.5, gravity: 5.5, spin: rng.range(200, 900), floorY: cp.y + .015, fadeIn: .01, fadeOutStart: .75,
       });
@@ -313,19 +317,20 @@ export class CarFx {
   }
 
   /** Sparks and a puff of debris dust where the car hit something (the original's ImpactSparks). */
-  impact(veh: Vehicle, pos: THREE.Vector3, normal: THREE.Vector3, kmh: number): void {
+  impact(veh: Vehicle, pos: THREE.Vector3, normal: THREE.Vector3, kmh: number, by = 'wall'): void {
     const I = this.cfg.impact_sparks, rng = this.rng;
-    const count = Math.min(Math.max(Math.round(kmh * I.per_kmh), I.min), I.max);
+    // steel strikes sparks from stone and iron, not from wood or earth
+    const count = by === 'wood' || by === 'earth' ? 0 : Math.min(Math.max(Math.round(kmh * I.per_kmh), I.min), I.max);
     const col = this.cols('impact', I.color)[0];
     const V = veh.velocity;
     for (let k = 0; k < count; k++) {
       const u = rng.unit(this.v2);
       const d = this.v.set(normal.x + u.x * 0.9, normal.y + u.y * 0.9 + 0.4, normal.z + u.z * 0.9).normalize().multiplyScalar(rng.range(4, 12));
-      const size = rng.range(3, 6) * CM;
+      const size = rng.range(.6, 1.3) * CM;
       this.pools.spark.emit({
         x: pos.x + normal.x * 0.1, y: pos.y + normal.y * 0.1, z: pos.z + normal.z * 0.1,
         vx: d.x + V.x * 0.3, vy: d.y + V.y * 0.3, vz: d.z + V.z * 0.3,
-        life: rng.range(0.25, 0.7), size0: size, size1: size, stretch: 4,
+        life: rng.range(0.15, 0.6), size0: size, size1: size * .5, stretch: rng.range(8, 16),
         r: col.r, g: col.g, b: col.b, emissive: I.emissive, drag: 1, gravity: 9.8, floorY: pos.y - 0.8, fadeIn: 0.01, fadeOutStart: 0.6,
       });
     }
@@ -339,6 +344,24 @@ export class CarFx {
         vx: normal.x * s, vy: normal.y * s + 0.8, vz: normal.z * s,
         life: rng.range(1, 1.8), size0: 0.6, size1: rng.range(1.8, 2.8),
         r: dc.r, g: dc.g, b: dc.b, opacity: 0.35, drag: 2, fadeOutStart: 0.35,
+      });
+    }
+  }
+
+  /** Small cubes of safety glass burst out round `pos` (`at`: the same place in the car's coordinates) and lie on the ground for a while. */
+  crumbs(veh: Vehicle, pos: THREE.Vector3, at: THREE.Vector3, count: number, spread: number): void {
+    const rng = this.rng, V = veh.velocity, F = veh.forward, R = veh.right;
+    const tail = Math.abs(at.x) > 1.1, out = tail ? F : R, side = Math.sign(tail ? at.x : at.z) || 1, wide = tail ? R : F;
+    let floor = veh.position.y;
+    for (const w of veh.wheels) if (w.inContact) floor = Math.min(floor, w.contactPoint.y);
+    for (let k = 0; k < count; k++) {
+      const u = rng.unit(this.v2), a = rng.range(-spread, spread), b = rng.range(-.35, .35) * spread, away = side * rng.range(.3, 2.6), size = rng.range(.9, 1.9) * CM, tone = rng.range(.55, 1);
+      this.pools.chip.emit({
+        x: pos.x + wide.x * a + out.x * side * .06, y: pos.y + b, z: pos.z + wide.z * a + out.z * side * .06,
+        vx: V.x * .8 + out.x * away + u.x * .9, vy: V.y * .5 + rng.range(-.3, 1.6), vz: V.z * .8 + out.z * away + u.z * .9,
+        life: rng.range(4, 9), size0: size, size1: size,
+        r: .62 * tone * this.tint.r, g: .78 * tone * this.tint.g, b: .74 * tone * this.tint.b,
+        emissive: .25 * tone, drag: .25, gravity: 9.8, floorY: floor + .008, spin: rng.range(300, 1400), fadeOutStart: .8,
       });
     }
   }

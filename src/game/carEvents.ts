@@ -11,6 +11,7 @@ import { Vector3 } from 'three';
 import type { Vehicle } from '../sim/vehicle';
 import type { Surface } from '../sim/tuning';
 import { events } from './events';
+import { fromCar, type Hit } from './damage';
 
 export interface CarEventsConfig {
   /** Landing: at least this long with no wheel on the ground (s); fall speed giving strength 1 (m/s). */
@@ -53,6 +54,10 @@ export class CarEvents {
   private pendingKmh = 0;
   private pendingPos = new Vector3();
   private pendingNormal = new Vector3();
+  /** Every blow as it lands. Tells whether it left a mark. */
+  onHit: ((hit: Hit) => boolean) | null = null;
+  private marked = false;
+  private pendingBy: Hit['by'] = 'wall';
   private inWater = false;
   private splashGap = 0;
 
@@ -104,11 +109,19 @@ export class CarEvents {
     if (!ground && size > this.cfg.hitDvMs) {
       const kmh = size * 3.6;
       if (!this.pending || kmh > this.pendingKmh) {
+        const more = !this.pending || kmh > this.pendingKmh * 1.25;
         this.pendingKmh = kmh;
         // where: the side of the car the push came from (the original had the contact point)
         const n = this.pendingNormal.copy(d).normalize();
         this.pendingPos.copy(veh.position).addScaledVector(n, -1.2);
         this.pendingPos.y = veh.position.y + 0.4;
+        // what it does to the car shows at once; the event for the crash as a whole follows when it is over
+        if (more && this.onHit) {
+          const hit = fromCar(veh, kmh, n, veh.touching(n), this.pendingPos);
+          this.pendingPos.copy(hit.pos);
+          this.pendingBy = hit.by;
+          if (this.onHit(hit)) this.marked = true;
+        }
       }
       if (!this.pending) {
         this.pending = true;
@@ -122,9 +135,10 @@ export class CarEvents {
         if (this.pendingKmh >= this.cfg.minKmh) {
           this.impacts++;
           events.emit('impact', {
-            speed: this.pendingKmh, hard: this.pendingKmh >= this.cfg.hardKmh, pos: this.pendingPos.clone(), normal: this.pendingNormal.clone(),
+            speed: this.pendingKmh, hard: this.pendingKmh >= this.cfg.hardKmh, pos: this.pendingPos.clone(), normal: this.pendingNormal.clone(), marked: this.marked, by: this.pendingBy,
           });
         }
+        this.marked = false;
       }
     }
   }

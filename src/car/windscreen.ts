@@ -1,18 +1,19 @@
 // Fine scratches in the front windows, and the arcs the wipers have ground into the windscreen. Like in a real car they
 // are all but invisible until the sun shines through: then those that lie across the light flash up, as rings around it.
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, dot, float, max, modelWorldMatrix, mix, normalize, positionLocal, positionWorld, pow, saturate, smoothstep, step, texture, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { attribute, cameraPosition, dot, float, max, min, modelWorldMatrix, mix, normalize, positionLocal, positionWorld, pow, saturate, smoothstep, step, texture, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { fogU } from '../look/fog';
 import { U } from '../look/uniforms';
 import { covers, DAMP_MUD, dirtU, DRY_MUD, splashes } from './dirt';
+import { BLADES, filmAt, MORE, ROWS, spanOf, wipeU } from './wipers';
 import type { N, V2, V3, V4 } from '../world/vegetation';
 
 /** Metres one repeat of the scratches covers. */
 const TILE = .42;
 /** Where the sun strip begins, up along the glass (m). */
-const STRIP = .474;
+export const STRIP = .474;
 /** The wipers' axles (right of the middle, up along the glass) and the part of the circle their blades touch (m). */
-const WIPERS = [[-.557, .02, .2, .665], [.003, .02, .19, .606]] as const;
+const WIPERS = BLADES.map((b) => [b.u, b.v, b.from, b.to] as const);
 
 /** red, green: which way a scratch runs, as cos and sin of twice its angle; blue: how deep it is. */
 function scratches(r: () => number): THREE.CanvasTexture {
@@ -41,7 +42,7 @@ function scratches(r: () => number): THREE.CanvasTexture {
 }
 
 /** The panes of a car's glass from `behind` metres on, moved inwards by `inset`. `glass` must stand in the car's own coordinates. */
-function panes(glass: THREE.Mesh, behind: number, inset: number): THREE.BufferGeometry {
+export function panes(glass: THREE.Mesh, behind: number, inset: number): THREE.BufferGeometry {
   glass.updateWorldMatrix(true, false);
   const from = glass.geometry, at = from.getAttribute('position'), index = from.index!, pos: number[] = [], uv: number[] = [], T: number[] = [], B: number[] = [], wiped: number[] = [], out: number[] = [];
   const p = [0, 1, 2].map(() => new THREE.Vector3()), n = new THREE.Vector3(), e = new THREE.Vector3(), mid = new THREE.Vector3(), t = new THREE.Vector3(), b = new THREE.Vector3(), seen = new Set<string>();
@@ -73,45 +74,49 @@ function panes(glass: THREE.Mesh, behind: number, inset: number): THREE.BufferGe
 }
 
 /**
- * Dust, mud, drops and grass on all windows, seen from both sides. The wipers keep their arcs on the windscreen nearly
- * clean, so that the road stays in sight however dirty the rest gets.
+ * Dust, mud, drops and grass on all windows, seen from both sides. Where the wipers have been, their own map says what is
+ * left (wipers.ts): lanes in the dust, mud smeared along the arcs, ridges where the blades turn back.
  */
 export function dirtyGlass(glass: THREE.Mesh): THREE.Mesh {
   const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }), map = splashes(), own = dirtU.glass as unknown as V4;
   const q = varying(attribute('uv', 'vec2')) as unknown as V2, wiped = varying(attribute('aWiped', 'float')) as unknown as N, at = positionLocal as unknown as V3;
   const cloud = texture(map, q.div(.8)) as unknown as V4, fine = texture(map, q.div(.33).add(.43)) as unknown as V4;
-  // the blades' arcs, and the ridge of dirt they push to their ends
-  let swept = float(0) as unknown as N, ridge = float(0) as unknown as N, arcs = float(0) as unknown as N;
-  for (const [x, y, r0, r1] of WIPERS) {
-    const d = q.sub(vec2(x, y)), far = d.length().add(cloud.y.sub(.5).mul(.008)), on = smoothstep(r0 - .01, r0 + .01, far).mul(smoothstep(r1 - .004, r1 + .006, far).oneMinus());
-    swept = max(swept, on) as unknown as N;
-    // mud drawn out along the blade's way
-    arcs = max(arcs, on.mul((texture(map, vec2(d.x.div(max(d.y.abs(), .05)).atan().mul(.12).add(x), far.mul(5.3))) as unknown as V4).y)) as unknown as N;
-    ridge = max(ridge, smoothstep(.002, .016, far.sub(r1 + .008).abs()).oneMinus()) as unknown as N;
-  }
-  swept = swept.mul(wiped) as unknown as N;
-  ridge = ridge.mul(wiped).mul(swept.oneMinus()) as unknown as N;
-  const keep = swept.mul(.86).oneMinus().toVar() as unknown as N;
+  // dust, half the mud, smeared mud, water
+  let here = vec4(own.x, own.y.mul(.5), 0, own.z) as unknown as V4, swept = float(0) as unknown as N, before = float(0) as unknown as N, grain = float(.5) as unknown as N;
+  BLADES.forEach((b, k) => {
+    const s = spanOf(b), d = q.sub(vec2(b.u, b.v)) as unknown as V2, far = d.length().toVar() as unknown as N, swing = d.y.atan(d.x).sub(b.lie).sub(float(b.off).div(max(far, b.off)).asin()).toVar() as unknown as N;
+    const c = swing.add(MORE).div(s.turn) as unknown as N, h = far.sub(s.low).div(s.long) as unknown as N, within = (v: N, e: number): N => smoothstep(0, e, v).mul(smoothstep(0, e, v.oneMinus())) as unknown as N;
+    const on = within(c, .03).mul(within(h, .03)).mul(wiped).mul(wipeU.live as unknown as N).toVar() as unknown as N, film = filmAt(vec2(c, h.clamp(.5 / ROWS, 1 - .5 / ROWS).add(k).div(2)) as unknown as V2) as unknown as V4;
+    // where both have been, the cleaner one counts
+    here = mix(here, mix(film, min(here, film), before), on) as unknown as V4;
+    before = on;
+    const rubbed = on.mul(step(0, swing)).mul(step(swing, b.swing)).mul(step(b.from, far)).mul(step(far, b.to)) as unknown as N;
+    swept = max(swept, rubbed) as unknown as N;
+    // hair-fine lines along the blade's way
+    grain = mix(grain, (texture(map, vec2(swing.mul(.07).add(k * .37), far.mul(7.3))) as unknown as V4).y, rubbed) as unknown as N;
+  });
+  const left = here.toVar() as unknown as V4, lines = grain.toVar() as unknown as N, mudHere = left.y.mul(2) as unknown as N, heap = mudHere.sub(1).max(0) as unknown as N;
+  const keep = swept.mul(.9).oneMinus().toVar() as unknown as N;
   // more at the back and low down, like on the body
   const rear = smoothstep(-1.1, -1.5, at.x), low = smoothstep(.85, 1.25, at.y).oneMinus(), reach = rear.mul(.45).add(low.mul(.35)).add(wiped.mul(.3)).add(.62).toVar() as unknown as N;
-  const wet = own.z.mul(mix(float(1), float(.55), swept)) as unknown as N;
+  const wet = left.w as unknown as N;
   // the wind drives big drops up the windscreen and back along the sides; on the tail, in its lee, they run down
   const film = dirtU.film as unknown as V4, tail = step(.6, (attribute('normal', 'vec3') as unknown as V3).x.negate()) as unknown as N, behind = varying(tail) as unknown as N, upright = max(wiped, behind) as unknown as N;
   const along = mix(q.x, q.y, upright), aside = mix(q.y, q.x, upright).add(cloud.y.sub(.5).mul(.05)), drift = (dirtU.run as unknown as N).mul(wiped.sub(behind.mul(.25)).sub(upright.oneMinus()));
   const lane = texture(map, vec2(aside.div(.35), along.div(.9).sub(drift))) as unknown as V4, trail = (texture(map, vec2(aside.div(.3).add(.17), along.div(4.5))) as unknown as V4).z;
   const streak = smoothstep(.52, .68, trail).toVar() as unknown as N, lanes = streak.mul(film.y).mul(behind.mul(.5).oneMinus()) as unknown as N;
-  const dust = saturate(own.x.mul(reach).mul(cloud.y.mul(.9).add(fine.y.mul(.5)).add(.2))).mul(keep).add(ridge.mul(own.x).mul(.35)).mul(wet.mul(.8).oneMinus()).mul(lanes.mul(.75).oneMinus()).min(.9) as unknown as N;
-  const mud = covers(max(cloud.x, fine.x.mul(.94)).add(fine.y.sub(.5).mul(.2)) as unknown as N, own.y.mul(reach).mul(mix(float(.7), float(.16), swept)).add(ridge.mul(own.y).mul(.25)) as unknown as N);
+  const dust = saturate(left.x.mul(reach).mul(cloud.y.mul(.9).add(fine.y.mul(.5)).add(.2))).mul(mix(float(1), smoothstep(.2, .75, lines).mul(1.25), swept)).mul(wet.mul(.8).oneMinus()).mul(lanes.mul(.75).oneMinus()).min(.9) as unknown as N;
+  const mud = covers(max(cloud.x, fine.x.mul(.94)).add(fine.y.sub(.5).mul(.2)) as unknown as N, mudHere.min(1).mul(reach).mul(.7).add(heap.mul(.55)) as unknown as N);
   const grass = covers((texture(map, q.div(vec2(.9, .2)).add(.21)) as unknown as V4).x as unknown as N, own.w.mul(reach).mul(keep).mul(.28) as unknown as N, .02);
   // small drops sit where they are and shrink, big ones are on their way, each with a wet trail
   const still = texture(map, q.div(.3)) as unknown as V4;
-  const sit = covers(still.z as unknown as N, wet.mul(.85) as unknown as N, .12), flow = covers(lane.z as unknown as N, film.x.mul(.6).mul(swept.mul(.5).oneMinus()) as unknown as N, .1), drop = max(max(sit, flow), streak.mul(film.x).mul(.22)) as unknown as N;
+  const sit = covers(still.z as unknown as N, wet.mul(.85) as unknown as N, .12), flow = covers(lane.z as unknown as N, film.x.mul(.6).mul(mix(float(1), wet, swept)) as unknown as N, .1), drop = max(max(sit, flow), streak.mul(film.x).mul(.22).mul(mix(float(1), wet, swept))) as unknown as N;
   // where a drop dried, its dirt is left along the rim, and a pale run behind those that moved
   const rim = smoothstep(.34, .4, still.z).mul(smoothstep(.43, .55, still.z).mul(.75).oneMinus()), stain = max(rim.mul(.65), streak.mul(smoothstep(.66, .84, trail).oneMinus()).mul(.55)).mul(film.z).mul(swept.mul(.7).oneMinus()).mul(wet.mul(1.4).min(1).oneMinus());
   // what the water took down lies along the lower edge, deepest in the corners
   const foot = mix(mix(float(.85), float(.9), behind), q.x.mul(q.x).mul(.15).add(.013), wiped), corner = wiped.mul(smoothstep(.35, .66, q.x.abs())), deep = film.w.mul(corner.mul(.07).add(.035)).mul(cloud.y.add(trail.mul(.7)).add(.35));
   const silt = smoothstep(.25, 1, q.y.sub(foot).div(deep.add(.001))).oneMinus().mul(smoothstep(0, .15, film.w)).mul(fine.y.mul(.5).add(.6)).min(.95);
-  const smear = smoothstep(.35, .7, arcs).mul(wiped).mul(dirtU.smear as unknown as N).mul(.6);
+  const smear = smoothstep(.22, .8, lines.add(left.z.mul(.5)).sub(.12)).mul(left.z).mul(.85);
   // a drop is bright at its foot and dark at its top, like a lens
   const shade = smoothstep(-.12, .12, still.z.sub((texture(map, q.div(.3).sub(vec2(0, .012))) as unknown as V4).z)) as unknown as N;
 

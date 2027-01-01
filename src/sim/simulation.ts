@@ -59,17 +59,18 @@ export class Simulation {
       this.prevRot.copy(v.quaternion);
       v.input = perStep ? perStep(PHYSICS_DT, input) : input;
       v.step(PHYSICS_DT);
+      v.brace();
       const lv0 = v.body.linvel();
       this.preStepVel.set(lv0.x, lv0.y, lv0.z);
       this.world.step();
-      const lv1 = v.body.linvel();
+      const lv1 = v.body.linvel(), ground = v.settle(PHYSICS_DT); // earth has its own rule; a wall deflects
       const def = computeWallDeflection(
         this.preStepVel.x, this.preStepVel.y, this.preStepVel.z,
         lv1.x, lv1.y, lv1.z,
         v.up.y,
       );
       if (def.deflected) {
-        v.body.setLinvel({ x: def.vx, y: def.vy, z: def.vz }, true);
+        if (!ground) v.body.setLinvel({ x: def.vx, y: def.vy, z: def.vz }, true);
         v.readBody();
         if (this.onDeflect) {
           const n = new Vector3(def.nx, def.ny, def.nz);

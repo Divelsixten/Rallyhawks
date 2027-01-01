@@ -242,8 +242,8 @@ export class Arcade implements ArcadeLayer {
         yaw += dir * A.power_yaw_accel * v.powerStrength;
       }
       this.biteSlide(v, dt);
-      // steep climbs would eat the whole engine: on the power it carries most of the car's weight up by itself
-      if (A.hill_pull > 0 && v.gear > 0 && v.forward.y > 0) v.addAccel(v.forward.clone().multiplyScalar(A.hill_pull * 9.81 * v.forward.y * v.throttleInput), dt);
+      // steep climbs would eat the whole engine: on the power it carries most of the car's weight up by itself, but not up a bank
+      if (A.hill_pull > 0 && v.gear > 0 && v.forward.y > 0) v.addAccel(v.forward.clone().multiplyScalar(A.hill_pull * 9.81 * v.forward.y * v.throttleInput * (1 - ramp(v.forward.y, .3, .5))), dt);
       yaw += v.smoothedSteer * A.lift_yaw_accel * this.lift;
       // the locked differential drags the nose into the bend under power
       if (A.pull_yaw_accel > 0 && v.gear > 0 && v.smoothedSteer * v.bodySlipDeg <= 0) {
@@ -305,7 +305,8 @@ export class Arcade implements ArcadeLayer {
         }
       }
     } else {
-      // Airborne: forgiving mid-air pitch/roll/yaw control + slope-aware landing alignment assist
+      // In the air the car turns as it left the ground. The driver can hardly change that; close to the ground a little help
+      // brings the wheels under it.
       v.body.setAngularDamping(A.air_angular_damping);
       const targetUp = WORLD_UP.clone();
       const below = v.groundBelow(9.5);
@@ -317,7 +318,7 @@ export class Arcade implements ArcadeLayer {
       const sin = axis.length();
       if (sin > 0.01 && v.up.y > -0.25) {
         const angleDeg = Math.asin(Math.min(1, sin)) / DEG;
-        const levelMult = lerp(1.0, 2.35, alignW);
+        const levelMult = lerp(.5, 2.35, alignW);
         v.addAngularAccel(axis.divideScalar(sin), angleDeg * A.air_level_strength * levelMult * DEG, dt);
       }
       const ctrl = computeAirRotationControl(v.input.throttle, v.input.brake, v.appliedSteer);

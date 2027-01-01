@@ -8,13 +8,14 @@
 // | clutch kick       | Shift / K       | A                          |
 // | recover           | R               | Y                          |
 // | camera            | C               | X                          |
+// | repair the car    | F               | -                          |
 // | pause             | Esc             | Start                      |
 import type { DriverInput } from '../sim/vehicle';
 
 const DEADZONE = 0.08;
 const PAD = { a: 0, b: 1, x: 2, y: 3, l1: 4, r1: 5, l2: 6, r2: 7, back: 8, start: 9 };
 
-export type Action = 'camera' | 'recover' | 'pause' | 'livery' | 'assist' | 'shiftUp' | 'shiftDown';
+export type Action = 'camera' | 'recover' | 'repair' | 'pause' | 'livery' | 'assist' | 'shiftUp' | 'shiftDown';
 
 export class Controls {
   private down = new Set<string>();
@@ -95,6 +96,7 @@ export class Controls {
 const KEY_ACTIONS: Record<string, Action> = {
   KeyC: 'camera',
   KeyR: 'recover',
+  KeyF: 'repair',
   Escape: 'pause',
   KeyL: 'livery',
   KeyT: 'assist',

@@ -1,10 +1,11 @@
 // Gear whine, stones on the floor and a rough edge on the engine, made in code (rallyModel.ts decides when and how loud).
 import { events } from '../game/events';
 import type { Vehicle } from '../sim/vehicle';
-import { digLoop, slideSound, sprayLoop, enginePush, gearWhine, stoneKnock, rasp, stoneHit, stoneRate, stoneThud } from './rallyModel';
+import { slideSound, enginePush, gearWhine, stoneKnock, rasp, stoneHit, stoneRate, stoneThud } from './rallyModel';
+import { order } from './samples';
 import type { AudioSystem } from './system';
 
-const WHINE = .05, WHINE_INSIDE = .13, INTAKE = .06, INTAKE_INSIDE = .55, OPEN = 18000, STONE = 2.2, DIG = 2.4, SPRAY = 1.9, BOOM = .16, BOOM_INSIDE = .42, HITS = 10, RUSH = .32, RUMBLE = .7, MUD = .3;
+const WHINE = .05, WHINE_INSIDE = .13, INTAKE = .06, INTAKE_INSIDE = .55, OPEN = 18000, STONE = 2.2, DIG = 2.4, SPRAY = 1.9, BOOM = .16, BOOM_INSIDE = .42, HITS = 10, RUSH = .32, RUMBLE = .7, MUD = .3, WIND = .4;
 
 export class RallyAudio {
   /** Put the engine through this. */
@@ -29,7 +30,14 @@ export class RallyAudio {
   /** Soft ground: a rumble under the floor, and mud that smears when the car slides. */
   private readonly rumble: { tone: BiquadFilterNode; gain: GainNode };
   private readonly mud: { tone: BiquadFilterNode; gain: GainNode };
+  /** Wind through windows that are gone. */
+  private readonly wind: { tone: BiquadFilterNode; gain: GainNode };
+  /** How open the cabin is, 0..1. */
+  open = 0;
+  /** A crash drowns the engine for a moment, 0..1. */
+  hush = 0;
   private readonly silence: () => void;
+  private closed = false;
   private broke = 0;
   private wet = 0;
   private plunge = 0;
@@ -144,22 +152,29 @@ export class RallyAudio {
     this.intake.beat.start();
     this.rumble = from('lowpass', 90, .8);
     this.mud = from('bandpass', 420, .7);
-    this.nodes = [...cabin, wall, block, exhaust.tone, exhaust.gain, this.intake.tone, this.intake.gain, chop, depth, dense, lift, body, floor, press, deep, this.rumble.tone, this.rumble.gain, this.mud.tone, this.mud.gain, this.rush.tone, this.rush.gain, input, clean, drive, shape, wet, tin, whine, soft];
+    this.wind = from('bandpass', 500, .5);
+    this.nodes = [...cabin, wall, block, exhaust.tone, exhaust.gain, this.intake.tone, this.intake.gain, chop, depth, dense, lift, body, floor, press, deep, this.rumble.tone, this.rumble.gain, this.mud.tone, this.mud.gain, this.wind.tone, this.wind.gain, this.rush.tone, this.rush.gain, input, clean, drive, shape, wet, tin, whine, soft];
     const recorded = (count: number, make: (sampleRate: number, r: () => number) => Float32Array<ArrayBuffer>) => Array.from({ length: count }, () => {
       const data = make(ctx.sampleRate, Math.random), buffer = ctx.createBuffer(1, data.length, ctx.sampleRate);
       buffer.copyToChannel(data, 0);
       return buffer;
     });
-    this.slide = ([['dig', digLoop, 1], ['spray', sprayLoop, 1], ['spray', sprayLoop, .71]] as const).map(([layer, make, pace]) => {
+    this.slide = ([['dig', 1], ['spray', 1], ['spray', .71]] as const).map(([layer, pace]) => {
       const src = ctx.createBufferSource(), tone = ctx.createBiquadFilter(), gain = ctx.createGain();
-      src.buffer = recorded(1, make)[0];
       src.loop = true;
       src.playbackRate.value = pace;
       tone.type = 'lowpass';
       tone.Q.value = .5;
       gain.gain.value = 0;
       src.connect(tone).connect(gain).connect(sys.groups.surface);
-      src.start(0, Math.random() * 4);
+      // some seconds of loose ground take a while to make: silent until then
+      order('slide', layer, ctx.sampleRate, (data) => {
+        if (this.closed) return;
+        const sound = ctx.createBuffer(1, data.length, ctx.sampleRate);
+        sound.copyToChannel(data, 0);
+        src.buffer = sound;
+        src.start(0, Math.random() * 4);
+      });
       return { src, tone, gain, layer };
     });
     this.hits = recorded(HITS, stoneHit);
@@ -174,12 +189,10 @@ export class RallyAudio {
       src.start();
     };
     const off = [events.on('breakable', (e) => {
-      // a car takes several panels at once: one crash of wood, not five
-      if (ctx.currentTime - this.broke < .07) return;
+      // fences: crashAudio.ts
+      if (e.sound !== 'stone' || ctx.currentTime - this.broke < .07) return;
       this.broke = ctx.currentTime;
-      if (e.sound === 'stone') return knock(this.thuds, e.volume * .8, e.pitch);
-      const crash = sys.family(e.sound === 'iron' ? 'A_Fence_Iron' : 'A_Fence_Wood').flatMap((name) => sys.buffers.get(name) ?? []);
-      if (crash.length) knock(crash, e.volume * .9, e.pitch, sys.groups.surface);
+      knock(this.thuds, e.volume * .8, e.pitch);
     }), events.on('thump', (e) => e.from === 'joint' ? knock(this.thuds, .1 + .3 * e.strength, 1.3) : e.from === 'slab' ? knock(this.thuds, .25 + .6 * e.strength, .48) : knock(this.thuds, .2 + .5 * e.strength, .62))];
     // loose things in the cabin rattle on after a hard landing
     off.push(events.on('landing', (e) => {
@@ -196,16 +209,16 @@ export class RallyAudio {
     for (const { osc, pick } of this.tones) osc.frequency.setTargetAtTime(Math.min(6000, Math.max(20, pick(s))), now, .02);
 
     this.load += ((v.shiftTimer > 0 ? 0 : v.input.throttle) - this.load) * (1 - Math.exp(-dt * (v.input.throttle > this.load ? 14 : 7)));
-    const p = enginePush(v.rpm, this.load);
+    const p = enginePush(v.rpm, this.load), aside = 1 - .55 * this.hush;
     const { inside } = this.sys, fire = Math.max(24, v.rpm / 30);
-    this.exhaust.tone.frequency.setTargetAtTime(inside ? 1100 : OPEN, now, .05);
-    this.exhaust.gain.gain.setTargetAtTime(inside ? .45 : 1, now, .05);
+    this.exhaust.tone.frequency.setTargetAtTime(inside ? 1100 + 1900 * this.open : OPEN, now, .05);
+    this.exhaust.gain.gain.setTargetAtTime(inside ? .45 + .2 * this.open : 1, now, .05);
     this.block.gain.setTargetAtTime(inside ? .8 : 0, now, .05);
     this.intake.beat.frequency.setTargetAtTime(fire, now, .02);
     this.intake.tone.frequency.setTargetAtTime(Math.min(1300, 180 + fire * 3.2), now, .03);
     this.intake.gain.gain.setTargetAtTime((inside ? INTAKE_INSIDE : INTAKE) * this.load ** 1.5 * Math.min(1, v.rpm / 4500), now, .03);
-    this.press.gain.setTargetAtTime(p.volume, now, .02);
-    this.boom.gain.gain.setTargetAtTime(p.boom * (this.sys.inside ? BOOM_INSIDE : BOOM), now, .03);
+    this.press.gain.setTargetAtTime(p.volume * aside, now, .02);
+    this.boom.gain.gain.setTargetAtTime(p.boom * aside * (this.sys.inside ? BOOM_INSIDE : BOOM), now, .03);
     for (const { osc, order } of this.boom.beats) osc.frequency.setTargetAtTime(Math.max(12, v.rpm / 60 * order), now, .02);
 
     const wet = v.wheels.filter((w) => w.inContact && w.surface === 'water').length / 4, fast = Math.min(v.speedKmh / 80, 1);
@@ -214,6 +227,10 @@ export class RallyAudio {
     this.plunge *= Math.exp(-dt * 3.5);
     this.rush.gain.gain.setTargetAtTime(RUSH * (wet * fast + this.plunge), now, .04);
     this.rush.tone.frequency.setTargetAtTime(500 + 2600 * fast + 1800 * this.plunge, now, .05);
+
+    const gust = this.open && inside ? Math.min(1.4, v.speedKmh / 90) : 0;
+    this.wind.gain.gain.setTargetAtTime(WIND * this.open * gust ** 2, now, .1);
+    this.wind.tone.frequency.setTargetAtTime(280 + 420 * gust, now, .1);
 
     let soft = 0, smear = 0;
     for (const w of v.wheels) if (w.inContact && w.soilEarth > 0) {
@@ -263,8 +280,9 @@ export class RallyAudio {
   dispose(): void {
     this.silence();
     this.rush.src.stop();
+    this.closed = true;
     for (const l of this.slide) {
-      l.src.stop();
+      if (l.src.buffer) l.src.stop();
       l.gain.disconnect();
     }
     for (const { osc } of [...this.tones, ...this.boom.beats]) osc.stop();

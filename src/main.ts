@@ -26,6 +26,7 @@ import { Fx } from './fx/fx';
 import type { FxJson } from './fx/config';
 import { CarEvents, mainSurface } from './game/carEvents';
 import { events as fxEvents } from './game/events';
+import { Damage, fromCar, type Hit } from './game/damage';
 import { createRenderer, dofOptions, gpuName, lookOverrides, type DofJson } from './boot';
 import { attachCircuit } from './game/circuit';
 import { GroundFeel } from './game/groundFeel';
@@ -36,6 +37,10 @@ import { SURFACE_ROUGHNESS } from './camera/cameraRig';
 import { buildPlayground, WATER_Y, type DemMeta, type SteppeDem } from './world/playground';
 import type { CourseData } from './world/course';
 import { Dirt } from './car/dirt';
+import { SwitchControls } from './car/switches';
+import { showFilm, Wipers } from './car/wipers';
+import { Tyres } from './car/tyres';
+import { WheelDamage } from './game/wheelDamage';
 import { carAxis } from './world/meadow';
 import { Forest } from './world/forest';
 import { HerbField } from './world/herbs';
@@ -90,7 +95,7 @@ async function main() {
   // a village without its parked cars, a sky without clouds or painted twigs is no reason not to drive
   const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e))]);
   scene.add(model.root);
-  const lean = new BodyLean(), dirt = new Dirt();
+  const lean = new BodyLean(), dirt = new Dirt(), wipers = new Wipers();
   const passenger = model.seat ? await Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)) : null;
   if (passenger) model.board(passenger.root);
   const instruments = model.seat ? new Instruments() : null;
@@ -99,6 +104,7 @@ async function main() {
   const vehicle = new Vehicle(rapier, world, tuning, playground.surfaceAt, car.wheel_pos_cm);
   vehicle.soil = playground.soils;
   const arcade = createArcade(vehicle);
+  const tyres = new Tyres(tuning.massKg * 9.81 / 4), wheelDamage = new WheelDamage((['fl', 'fr', 'rl', 'rr'] as const).map((k) => { const [x, z, y] = car.wheel_pos_cm[k]; return { x: x / 100, y: y / 100, z: z / 100 }; }));
   vehicle.arcade = arcade;
   const sim = new Simulation(world, vehicle);
 
@@ -107,7 +113,44 @@ async function main() {
     const now = performance.now();
     if (now - lastDeflectSpark < 110) return;
     lastDeflectSpark = now;
-    fxEvents.emit('impact', { speed: Math.max(20, e.speedKmh), hard: e.speedKmh >= 32, pos: e.pos, normal: e.normal });
+    fxEvents.emit('impact', { speed: Math.max(20, e.speedKmh), hard: e.speedKmh >= 32, pos: e.pos, normal: e.normal, hit: fromCar(vehicle, e.speedKmh, e.normal, vehicle.touching(e.normal), e.pos) });
+  };
+
+  const damage = new Damage(), { dents, glazing, panels, engine } = model;
+  if (params.has('damage')) damage.level = Math.min(1, Math.max(0, Number(params.get('damage')) || 0));
+  const beat = (h: Hit): boolean => {
+    const mark = dents && damage.take(h);
+    if (!mark) return false;
+    // a hit on an open door goes where that spot is when the door is shut
+    panels?.settle(mark.at, mark.dir);
+    const at = dents.skin(mark.at, mark.dir);
+    if (mark.depth > 0) dents.hit(at, mark.dir, mark.depth, mark.wide);
+    dents.scrape(at, mark.dir, mark.scrape, mark.wide + .15, .3 + Math.min(mark.along / 90, 1), mark.by === 'wood' ? 1 : 0);
+    if (mark.by === 'earth' && mark.depth > 0) dirt.body.mud = Math.min(1, dirt.body.mud + mark.depth);
+    return true;
+  };
+  fxEvents.on('impact', (e) => { if (e.hit) beat(e.hit); });
+  // fences and stones scratch without denting
+  const from = new THREE.Vector3();
+  fxEvents.on('breakable', (e) => {
+    from.copy(vehicle.position).sub(e.pos).setY(0).normalize();
+    beat(fromCar(vehicle, 3 + 5 * e.volume, from, { points: [e.pos], by: e.sound === 'stone' || e.sound === 'iron' ? e.sound : 'wood' }, e.pos));
+  });
+  fxEvents.on('glass', (e) => e.gone ? glazing?.lose(e.pane) : glazing?.hit(e.pane, e.at, e.force));
+  fxEvents.on('lamp', (e) => glazing?.breakLamp(e.lamp, e.at, e.force));
+  if (panels && dents) {
+    panels.ground = playground.heightAt;
+    panels.meet(rapier, world);
+    panels.dented = (at, dir, depth, wide) => {
+      dents.hit(at, dir, depth, wide);
+      dents.scrape(at, dir, .5, wide + .1, .35);
+    };
+  }
+  const repair = () => {
+    damage.repair();
+    dents?.repair();
+    glazing?.reset();
+    dirt.rust = 0;
   };
 
   const chase = new ChaseCamera(camCfg, innerWidth / innerHeight);
@@ -123,6 +166,7 @@ async function main() {
   let airHoldTimer = 0;
   const { clock, recover } = attachCircuit(sim, arcade, playground, () => {
     chase.snap();
+    wheelDamage.snap();
     lastAirPeak = airHoldTimer = 0;
   });
   const feel = new GroundFeel(), watch = sim.onStep;
@@ -155,6 +199,7 @@ async function main() {
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, playground.detail, { enabled: params.get('fx') !== '0', dampAt: playground.woodsAt });
   fx.setQuality(look.qualityName);
   const carEvents = new CarEvents();
+  carEvents.onHit = beat;
   carEvents.waterAt = playground.waterAt;
 
   // low plants and flying drops are too small to miss in the mirror
@@ -194,6 +239,16 @@ async function main() {
 
   const controls = new Controls();
   const mouse = new MouseLook().attach(renderer.domElement);
+  const { switches } = model, hands = switches ? new SwitchControls(switches, document.body, (id) => id === 'wipers' ? wipers.mode : null) : null;
+  wipers.on = { turn: (up, dry) => fxEvents.emit('wiper', { wet: 1 - dry, turn: up ? 'up' : 'down' }), washer: (on) => { if (on) fxEvents.emit('washer', {}); } };
+  if (switches) {
+    const { board } = switches;
+    board.act = { wipers: () => wipers.next(), washer: (on) => wipers.wash(on) };
+    board.events = { switch: (_id, on) => fxEvents.emit('switch', { on }), horn: (on) => fxEvents.emit('horn', { on }) };
+    if (glazing) board.glass = (l) => glazing.lamp(l);
+    fxEvents.on('damage', (e) => { if (e.depth > .03) board.damaged = true; });
+    fxEvents.on('repair', () => { board.repair(); wipers.repair(); });
+  }
   camState.free = mouse;
   const pgHud = new PlaygroundHud(document.body);
   const debugHud = new FrameHud(document.body, backend);
@@ -258,6 +313,7 @@ async function main() {
       model.setInside(chase.inside);
     }
     if (actions.has('recover')) recover();
+    if (actions.has('repair')) repair();
     if (actions.has('assist')) vehicle.setTractionAssist(!vehicle.tractionAssist);
     if (vehicle.transmission === 'manual') {
       if (actions.has('shiftUp')) vehicle.shiftUp();
@@ -267,6 +323,9 @@ async function main() {
     sim.advance(dt, input, (stepDt, inp) => {
       playground.collide(vehicle, stepDt);
       carEvents.step(vehicle, stepDt);
+      panels?.step(vehicle, stepDt);
+      wheelDamage.step(vehicle, stepDt);
+      damage.step(stepDt);
       return inp;
     });
 
@@ -281,17 +340,41 @@ async function main() {
 
     model.root.position.copy(sim.renderPos);
     model.root.quaternion.copy(sim.renderRot);
-    model.pose(vehicle.wheelAngleDeg * (Math.PI / 180), vehicle.wheels, vehicle.torqueSteer + vehicle.rutSteer);
+    tyres.step(dt, vehicle.wheels, sim.renderRot);
+    vehicle.damageSteerPull = damage.pull + .03 * wheelDamage.pull;
+    vehicle.damageTorqueScale = damage.power - .03 * wheelDamage.drag;
+    model.pose(vehicle.wheelAngleDeg * (Math.PI / 180), vehicle.wheels, vehicle.torqueSteer + vehicle.rutSteer + .25 * wheelDamage.tremble(vehicle.wheels, vehicle.speedKmh), tyres, wheelDamage.bent);
     // sideways the body feels the bend itself, speed times turning
     const held = vehicle.wheelsInContact / 4, sideways = vehicle.forwardSpeed * vehicle.yawRateDeg * (Math.PI / 180) + vehicle.accelLat;
     lean.step(dt, vehicle.accelFwd * held, sideways * held, vehicle.gear);
     model.lean(lean.roll, lean.pitch);
+    panels?.update(dt, chase.camera.position);
+    engine?.update(vehicle.rpm, vehicle.shiftTimer > 0 ? 0 : vehicle.input.throttle, dt);
     camState.accel!.ahead = vehicle.accelFwd * held;
     camState.accel!.right = sideways * held;
     passenger?.update(dt, vehicle.accelFwd * held, sideways * held, chase.inside && mouse.yaw > .6 && mouse.yaw < 1.9);
     passenger?.tablet.update(dt, sim.renderPos.x, sim.renderPos.z);
     instruments?.update(dt, { kmh: vehicle.speedKmh, rpm: vehicle.rpm, load: vehicle.input.throttle, gear: vehicle.gear, lap: clock.elapsed }, chase.inside);
     dirt.step(vehicle, dt, playground.woodsAt);
+    if (model.wipers) {
+      wipers.step(dt, dirt.glass, dirt.arrival, dirt.dry);
+      model.wipers.pose(wipers.swing);
+      showFilm(wipers);
+      model.jets?.show(wipers.jet, dt);
+    }
+    if (switches) {
+      const { board } = switches;
+      board.wiping = wipers.pace !== 'off' || wipers.moving;
+      board.spraying = wipers.jet > 0;
+      // backwards the two pedals have changed places; the handbrake lights nothing, as in reality
+      switches.step(dt, { brake: vehicle.gear < 0 ? vehicle.input.throttle > .05 && vehicle.forwardSpeed < -.3 : vehicle.input.brake > .05, reverse: vehicle.gear < 0, handbrake: vehicle.input.handbrake, dark: Math.max(look.cond.mpc.nightGlow, .75 * Math.min(1, Math.max(0, playground.woodsAt(sim.renderPos.x, sim.renderPos.z) * 1.6 - .5))) });
+      hands?.update(dt, chase.camera, model.root, chase.inside && mouse.on);
+    }
+    if (dents?.busy) {
+      dents.step();
+      // broken lamps are cut again from the bent metal
+      if (!dents.busy) glazing?.settle();
+    }
     model.root.updateMatrixWorld(true);
     postU.toCar.value.copy(model.root.matrixWorld).invert();
 

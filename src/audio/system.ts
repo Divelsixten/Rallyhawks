@@ -151,9 +151,19 @@ export class AudioSystem {
     if (on === this.inside) return;
     this.inside = on;
     const now = this.ctx.currentTime;
-    this.walls.frequency.setTargetAtTime(on ? 5500 : OPEN_HZ, now, .04);
-    this.hum.gain.setTargetAtTime(on ? 4 : 0, now, .04);
+    this.walls.frequency.setTargetAtTime(on ? 5500 + 6500 * this.open : OPEN_HZ, now, .04);
+    this.hum.gain.setTargetAtTime(on ? 4 - 2 * this.open : 0, now, .04);
     this.applyVolumes();
+  }
+
+  private open = 0;
+  /** Windows are missing (0..1): less of the outside is kept out. */
+  setOpen(share: number): void {
+    if (share === this.open) return;
+    this.open = share;
+    if (!this.inside) return;
+    this.inside = false;
+    this.setInside(true);
   }
 
   get running(): boolean {

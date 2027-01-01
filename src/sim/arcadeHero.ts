@@ -35,20 +35,16 @@ export function computeDriftForwardPush(
   return 6.8 * slipW * clamp(throttle, 0, 1) * spdW;
 }
 
-/**
- * Mid-air pitch & roll control (rad/s^2) from throttle/brake and steering,
- * letting the player line up smooth landings like Trackmania / GTA.
- */
+/** What the driver can do about the car's turning in the air (rad/s^2): next to nothing. */
 export function computeAirRotationControl(
   throttle: number,
   brake: number,
   steer: number,
 ): { pitchAccel: number; rollAccel: number; yawAccelDeg: number } {
-  // Throttle pitches nose slightly down or levels back depending on feel?
-  // Rally/arcade standard: throttle = gentle nose up, brake = nose down; steer = gentle roll + yaw.
-  const pitchAccel = (throttle - brake) * 2.15;
-  const rollAccel = -steer * 2.3;
-  const yawAccelDeg = steer * 42;
+  // What spinning wheels really do: power lifts the nose a little, the brakes drop it, turned wheels hardly matter.
+  const pitchAccel = (throttle - brake) * (throttle > brake ? 0.25 : 0.7);
+  const rollAccel = -steer * 0.35;
+  const yawAccelDeg = steer * 6;
   return { pitchAccel, rollAccel, yawAccelDeg };
 }
 
@@ -135,8 +131,8 @@ export function computeWallDeflection(
   const bounce = clamp(Math.abs(vn) * 0.28, 1.4, 5.2);
   const vx = tvx + hnx * bounce;
   const vz = tvz + hnz * bounce;
-  // Keep vertical velocity mild (avoid sky-rocketing from a wall clip)
-  const vy = clamp(postVy, -8, Math.max(prevVy + 0.6, 2.2));
+  // a wall stops a car, it does not lift it
+  const vy = clamp(postVy, -8, Math.max(prevVy, 0.5));
   return {
     vx, vy, vz,
     deflected: true,

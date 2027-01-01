@@ -9,6 +9,8 @@
 //   fx_e = (emissive, stretch, age 0..1, seed 0..1) stretch scales local x (sparks and flames stretch along their velocity)
 import * as THREE from 'three/webgpu';
 import { ON_CHANGE } from '../look/buffers';
+import { mulberry32 } from '../world/numbers';
+import { Sculpture, pebble } from '../world/stones';
 import { Rng } from './config';
 
 /** One particle to spawn (the original's FRallyParticleSpawn, in metres). */
@@ -319,8 +321,8 @@ function fixWinding(g: THREE.BufferGeometry): THREE.BufferGeometry {
   return g;
 }
 
-/** The chip: a rounded, uneven stone. The shader flattens and stretches each one differently. */
-export const chipGeometry = (): THREE.BufferGeometry => icosphere(1, 0.13, new Rng(77), false);
+/** The chip: broken gravel with worn edges, 1 m wide. The shader flattens and stretches each one differently. */
+export const chipGeometry = (): THREE.BufferGeometry => pebble(new Sculpture(mulberry32(8821), [1, .9, .95], 8, 4, .8), 1).scale(.58, .58, .58);
 
 /** A torn stalk or leaf, 2 long along x: two slim halves with a bend between them. */
 export function scrapGeometry(): THREE.BufferGeometry {

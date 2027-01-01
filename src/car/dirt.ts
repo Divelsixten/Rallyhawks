@@ -2,7 +2,7 @@
 // from damp earth, torn grass, water. Driving dries it, the ford washes it off. The numbers are here; how they look on
 // paint and tyres is further down, on the windows in windscreen.ts.
 import * as THREE from 'three/webgpu';
-import { attribute, cross, dFdx, dFdy, float, materialColor, materialMetalness, materialRoughness, max, mix, normalize, saturate, select, smoothstep, step, texture, varying, vec2, vec3 } from 'three/tsl';
+import { attribute, cross, dFdx, dFdy, float, fwidth, materialColor, materialMetalness, materialNormal, materialRoughness, max, mix, normalize, saturate, select, smoothstep, step, texture, transformNormalToView, varying, vec2, vec3 } from 'three/tsl';
 import { uniform } from '../look/shared';
 import { mulberry32, noise } from '../world/relief';
 import type { N, V2, V3, V4 } from '../world/vegetation';
@@ -35,8 +35,15 @@ export class Dirt {
    * smear: what the wipers spread for want of water.
    */
   readonly film = { big: 0, lanes: 0, stain: 0, silt: 0, smear: 0 };
+  /** What sits in dents and folds: the water of the ford hardly reaches it. */
+  readonly kept = { dust: 0, mud: 0 };
+  /** Rust on bare metal, 0..1: it takes some minutes of wet and mud. */
+  rust = 0;
   /** How far the wind has blown the drops along the windows. */
   run = 0;
+  /** What comes onto the windows now (1/s), and how fast they dry: the wipers' maps follow it (wipers.ts). */
+  arrival = { dust: 0, mud: 0, wet: 0, wash: 0 };
+  dry = .05;
 
   step(car: Driven, dt: number, dampAt: (x: number, z: number) => number): void {
     const { body, glass } = this, fast = sat(car.speedKmh / 90), roll = sat(car.speedKmh / 25);
@@ -77,6 +84,10 @@ export class Dirt {
         for (const q of ['dust', 'mud', 'grass'] as const) c[q] = fade(c[q], .75 * wash, dt);
       }
     }
+    for (const q of ['dust', 'mud'] as const) this.kept[q] = Math.max(body[q], fade(this.kept[q], .1 * wash, dt));
+    this.rust = fill(this.rust, (.15 + body.wet + .6 * body.mud) / 420, dt);
+    this.arrival = { dust: .8 * dust / DUST_S, mud: .8 * (mud + .5 * dust * glass.wet) / MUD_S, wet: 3.5 * wash, wash };
+    this.dry = .05 + .07 * fast;
     this.residue(before, wash, fast, dust, dt);
     this.run = (this.run + Math.max(0, car.speedKmh - 15) / 3.6 * dt * .03) % 4; // the shader repeats at whole numbers and quarters
     show(this);
@@ -98,9 +109,9 @@ export class Dirt {
 }
 
 // ------------------------------------------------------------------ what the shaders read
-const four = () => uniform(new THREE.Vector4());
+const four = () => uniform(new THREE.Vector4(0, 0, 0, 0));
 /** dust, mud, wet, grass of body, windows and tyres. */
-export const dirtU = { body: four(), glass: four(), tyres: [four(), four(), four(), four()], tone: uniform(DRY.clone()), run: uniform(0), /** big, lanes, stain, silt */ film: four(), smear: uniform(0) };
+export const dirtU = { body: four(), glass: four(), tyres: [four(), four(), four(), four()], tone: uniform(DRY.clone()), run: uniform(0), /** big, lanes, stain, silt */ film: four(), smear: uniform(0), /** dust and mud in the dents, rust */ kept: uniform(new THREE.Vector3()) };
 
 function show(d: Dirt): void {
   const put = (u: { value: THREE.Vector4 }, c: Coat) => u.value.set(c.dust, c.mud, c.wet, c.grass);
@@ -111,6 +122,7 @@ function show(d: Dirt): void {
   dirtU.run.value = d.run;
   dirtU.film.value.set(d.film.big, d.film.lanes, d.film.stain, d.film.silt);
   dirtU.smear.value = d.film.smear;
+  dirtU.kept.value.set(d.kept.dust, d.kept.mud, d.rust);
 }
 
 const SIZE = 512;
@@ -167,6 +179,129 @@ export function place(mesh: THREE.Mesh, frame: THREE.Object3D): void {
   g.setAttribute('aAt', new THREE.BufferAttribute(to, 3));
 }
 
+let strokes: THREE.DataTexture | null = null;
+/** Steepest slope the crumpled sheet below can have. */
+const STEEP = .8;
+/**
+ * The slope of a crumpled sheet of `w` x `h` points that repeats: flat triangles between shifted corners, large ones with
+ * small ones in them, their edges a few points wide. Across and up, each -1..1 times STEEP.
+ */
+export function crumpled(w: number, h: number, r: () => number): Float32Array {
+  const high = new Float32Array(w * h), out = new Float32Array(2 * w * h);
+  // cells across, and how high the corners stand (in points)
+  for (const [n, tall] of [[7, 60], [15, 9]] as const) {
+    const m = Math.round(n * h / w), dx = w / n, dy = h / m, c = Array.from({ length: n * m }, () => [(r() - .5) * .75, (r() - .5) * .75, r() * tall]);
+    const at = (i: number, j: number) => { const q = c[((i % n) + n) % n + n * (((j % m) + m) % m)]; return [(i + q[0]) * dx, (j + q[1]) * dy, q[2]]; };
+    for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+      const a = at(i, j), b = at(i + 1, j), d = at(i, j + 1), e = at(i + 1, j + 1);
+      for (const [p, q, s] of (i + j) % 2 ? [[a, b, e], [a, e, d]] : [[a, b, d], [b, e, d]]) {
+        const area = (q[0] - p[0]) * (s[1] - p[1]) - (s[0] - p[0]) * (q[1] - p[1]);
+        if (Math.abs(area) < 1e-6) continue;
+        for (let y = Math.ceil(Math.min(p[1], q[1], s[1])); y <= Math.max(p[1], q[1], s[1]); y++) for (let x = Math.ceil(Math.min(p[0], q[0], s[0])); x <= Math.max(p[0], q[0], s[0]); x++) {
+          const u = ((x - p[0]) * (s[1] - p[1]) - (s[0] - p[0]) * (y - p[1])) / area, v = ((q[0] - p[0]) * (y - p[1]) - (x - p[0]) * (q[1] - p[1])) / area;
+          if (u < 0 || v < 0 || u + v >= 1) continue;
+          high[((x % w) + w) % w + w * (((y % h) + h) % h)] += p[2] + (q[2] - p[2]) * u + (s[2] - p[2]) * v;
+        }
+      }
+    }
+  }
+  const wide = 4, get = (x: number, y: number) => high[((x % w) + w) % w + w * (((y % h) + h) % h)], lim = (v: number) => Math.max(-1, Math.min(1, v / STEEP));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const k = 2 * (x + w * y);
+    out[k] = lim((get(x + wide, y) - get(x - wide, y)) / (2 * wide));
+    out[k + 1] = lim((get(x, y + wide) - get(x, y - wide)) / (2 * wide));
+  }
+  return out;
+}
+
+/**
+ * Scratches along the car, repeating, 1.1 x .55 m. red: fine lines, each as bright as it is deep, so that a light touch shows
+ * only the deepest; green: patches where the paint is rubbed dull; blue and alpha: the slope of crumpled metal.
+ */
+function scratchMap(): THREE.Texture {
+  if (strokes) return strokes;
+  const W = 1024, H = 512, c = document.createElement('canvas'), r = mulberry32(77);
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = 'lighter';
+  const wrap = (x: number, y: number, reach: number, draw: (x: number, y: number) => void) => { for (const a of [-W, 0, W]) for (const b of [-H, 0, H]) if (x + a > -reach && x + a < W + reach && y + b > -reach && y + b < H + reach) draw(x + a, y + b); };
+  for (let i = 0; i < 90; i++) {
+    const far = 40 + r() * 150, flat = .1 + .25 * r(), v = Math.round(40 + 70 * r());
+    wrap(r() * W, r() * H, far, (x, y) => {
+      const s = g.createRadialGradient(0, 0, 0, 0, 0, far);
+      s.addColorStop(0, `rgb(0,${v},0)`);
+      s.addColorStop(1, 'rgb(0,0,0)');
+      g.save();
+      g.translate(x, y);
+      g.scale(1, flat);
+      g.fillStyle = s;
+      g.fillRect(-far, -far, 2 * far, 2 * far);
+      g.restore();
+    });
+  }
+  g.globalCompositeOperation = 'lighten';
+  g.lineCap = 'round';
+  for (let i = 0; i < 620; i++) {
+    const long = 40 + r() ** 2 * 520, tilt = (r() - .5) * .16, bow = (r() - .5) * 14, deep = Math.round(50 + 205 * r() ** 1.6), fat = .8 + r() ** 4 * 3.6;
+    wrap(r() * W, r() * H, long, (x, y) => {
+      // it sets in and lifts off gently
+      const s = g.createLinearGradient(x, 0, x + long, 0);
+      for (const [t, k] of [[0, 0], [.15 + .2 * r(), 1], [.7, .8], [1, 0]]) s.addColorStop(t, `rgb(${Math.round(deep * k)},0,0)`);
+      g.strokeStyle = s;
+      g.lineWidth = fat;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.quadraticCurveTo(x + long / 2, y + long * tilt / 2 + bow, x + long, y + long * tilt);
+      g.stroke();
+    });
+  }
+  const px = new Uint8Array(W * H * 4), from = g.getImageData(0, 0, W, H).data, folds = crumpled(W, H, r);
+  for (let i = 0; i < W * H; i++) {
+    px[4 * i] = from[4 * i];
+    px[4 * i + 1] = from[4 * i + 1];
+    px[4 * i + 2] = 127.5 + 127.5 * folds[2 * i];
+    px[4 * i + 3] = 127.5 + 127.5 * folds[2 * i + 1];
+  }
+  strokes = new THREE.DataTexture(px, W, H);
+  strokes.magFilter = THREE.LinearFilter;
+  strokes.minFilter = THREE.LinearMipmapLinearFilter;
+  strokes.generateMipmaps = true;
+  strokes.needsUpdate = true;
+  strokes.wrapS = strokes.wrapT = THREE.RepeatWrapping;
+  strokes.anisotropy = 8;
+  return strokes;
+}
+
+interface Hurt { dent: N; /** Bare metal without rust. */ shiny: N; over(paint: V3): V3; rough(r: N): N; normal: V3 }
+/**
+ * Beaten paint: `aHarm` says how far each corner was pushed in (x), how scraped it is (y), how sharply it is folded (z) and how
+ * much bark a tree left there (w), see dents.ts. A light touch takes the gloss, a hard one cuts to the primer and then to the
+ * steel, which rusts. The black parts are plastic: they go pale where they are scraped and have no metal beneath.
+ */
+function beaten(uv: V2, picture: V4, base: V3, name: string, top: N, side: N): Hurt {
+  const harm = varying(attribute('aHarm', 'vec4')) as unknown as V4, dent = harm.x as unknown as N, scrape = harm.y as unknown as N;
+  const map = texture(scratchMap(), uv.div(vec2(1.1, .55))) as unknown as V4, left = float(1).sub(scrape);
+  const line = smoothstep(left.mul(.75).add(.02), left.mul(.75).add(.3), map.x).mul(step(.01, scrape)) as unknown as N, rub = scrape.mul(smoothstep(.05, .5, map.y.add(scrape.mul(.25)))).mul(.8) as unknown as N;
+  // crumpled metal: the picture's two directions are axes of the car, and the parts of the body are not turned against it
+  const slope = map.zw.sub(.5).mul(2 * STEEP), crushed = smoothstep(.06, .55, dent).toVar() as unknown as N, lean = slope.mul(crushed).toVar() as unknown as V2, across = max(top, side);
+  const tilt = vec3(lean.x.mul(across), lean.y.mul(top.oneMinus()), lean.y.mul(top).add(lean.x.mul(across.oneMinus()))) as unknown as V3;
+  const normal = normalize((materialNormal as unknown as V3).sub((transformNormalToView(tilt.add(vec3(1e-5, 0, 0)) as unknown as V3) as unknown as V3).mul(tilt.length()))) as unknown as V3;
+  // paint cracks and flakes off along the folds
+  const fold = smoothstep(.15, .7, fwidth(lean.x).add(fwidth(lean.y))).mul(smoothstep(.45, .95, dent)).mul(smoothstep(.45, .8, picture.y)), flake = smoothstep(.3, .8, harm.z.mul(.8).mul(picture.y.add(.3))) as unknown as N, deep = smoothstep(.45, .9, line.mul(scrape.mul(.6).add(.5))) as unknown as N;
+  const light = max(max(base.r, base.g), base.b), plastic = (/light/.test(name) ? float(1) : smoothstep(.09, .03, light)).toVar() as unknown as N, steel = plastic.oneMinus() as unknown as N;
+  const bare = max(deep, flake.mul(.8)).mul(steel).toVar() as unknown as N, rust = (dirtU.kept as unknown as V3).z.mul(bare).mul(smoothstep(.25, .7, picture.y)).toVar() as unknown as N;
+  const pale = mix(vec3(.34, .33, .32), vec3(.16, .16, .16), plastic);
+  return {
+    dent, shiny: bare.mul(rust.oneMinus()) as unknown as N,
+    over: (paint) => mix(mix(mix(mix(paint, pale, max(max(rub.mul(.6), line.mul(.8)), fold.mul(.4))), vec3(.16, .1, .055), harm.w.mul(map.y.mul(1.6).add(map.x).min(1)).mul(.75)), vec3(.56, .56, .57), bare), vec3(.23, .09, .035).mul(picture.y.add(.5)), rust) as unknown as V3,
+    rough: (r) => mix(mix(r, float(.75), max(rub, line)), mix(float(.42), float(.9), rust), bare) as unknown as N,
+    normal,
+  };
+}
+
 /** A car's own material with dirt on it; for a tyre, `wheel` holds its amounts and `radius` its size. */
 export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, number], radius: number, wheel?: ReturnType<typeof four>): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial();
@@ -177,7 +312,7 @@ export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, 
 
   const at = varying(attribute('aAt', 'vec3')) as unknown as V3, map = splashes(), base = (materialColor as unknown as V4).rgb as unknown as V3;
   const own = dirtU.body as unknown as V4;
-  let dust: N, mud: N, wet: N, grass: N, picture: V4, blades: N;
+  let dust: N, mud: N, wet: N, grass: N, picture: V4, blades: N, hurt: Hurt | null = null;
   if (wheel) {
     // round the tyre and across it; the tread takes what the ground gives at once, the rim what flies about
     const w = wheel as unknown as V4, far = at.xy.length(), turn = at.y.atan(at.x).div(2 * Math.PI), tyre = smoothstep(.69, .74, far.div(radius)), tread = smoothstep(.9, .95, far.div(radius)), uv = vec2(turn.mul(4), at.z.div(.45).add(far.div(.45))) as unknown as V2;
@@ -192,6 +327,7 @@ export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, 
     const n = normalize(cross(dFdx(at), dFdy(at))).abs(), top = step(max(n.x, n.z), n.y), side = step(n.x, n.z);
     const uv = select(top.greaterThan(.5), at.xz, select(side.greaterThan(.5), at.xy, at.zy)) as unknown as V2;
     picture = texture(map, uv.div(.9)) as unknown as V4;
+    hurt = beaten(uv, picture, base, old.name, top as unknown as N, side as unknown as N);
     const small = texture(map, uv.div(.37).add(.43)) as unknown as V4;
     // thickest low down, behind each wheel, and on the tail, where the air whirls it back; little of it on the roof
     const low = smoothstep(.25, .95, at.y).oneMinus(), behind = (x: number) => smoothstep(x - 1.05, x - .15, at.x).mul(smoothstep(x - .02, x + .22, at.x).oneMinus());
@@ -200,8 +336,9 @@ export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, 
     // not in the cabin
     const out = max(max(smoothstep(.6, .66, at.z.abs()), smoothstep(.36, .4, at.y).oneMinus()), max(max(smoothstep(.72, .8, at.x), smoothstep(-1.62, -1.7, at.x)), smoothstep(1.24, 1.28, at.y)));
     const settled = top.mul(.3), streaks = (texture(map, vec2(uv.x.div(1.9), uv.y.div(.6))) as unknown as V4).y;
-    dust = saturate(own.x.mul(reach.mul(1.15).add(settled).add(.12)).mul(picture.y.mul(.8).add(streaks.mul(.5)).add(.3))).mul(out) as unknown as N;
-    const flung = own.y.mul(reach).toVar() as unknown as N;
+    const { dent } = hurt, kept = dirtU.kept as unknown as V3;
+    dust = saturate(max(own.x, kept.x.mul(dent)).mul(reach.mul(1.15).add(dent.mul(.55)).add(settled).add(.12)).mul(picture.y.mul(.8).add(streaks.mul(.5)).add(.3))).mul(out) as unknown as N;
+    const flung = own.y.mul(reach).add(kept.y.mul(dent).mul(.6)).toVar() as unknown as N;
     mud = max(covers(max(picture.x, small.x.mul(.94)).add(small.y.sub(.5).mul(.22)) as unknown as N, flung.mul(.85).min(.92) as unknown as N, .09), smoothstep(.45, 1.15, flung.add(picture.y.sub(.5).mul(.6)).add(small.y.sub(.5).mul(.3))).mul(.9)).mul(out) as unknown as N;
     wet = own.z.mul(out) as unknown as N;
     grass = own.w.mul(reach).mul(out) as unknown as N;
@@ -209,14 +346,17 @@ export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, 
   }
   const soil = mix(DRY_MUD, DAMP_MUD, saturate(wet.mul(1.5))).mul(picture.x.mul(.5).add(picture.y.mul(.5)).add(.5));
   const film = dust.mul(float(1).sub(wet.mul(.75))), stuck = covers(blades, grass.mul(.5) as unknown as N, .02);
-  let tone = mix(base, (dirtU.tone as unknown as V3).mul(picture.y.mul(.25).add(.72)), film.mul(.88)) as unknown as V3;
+  const paint = hurt ? hurt.over(base) : base;
+  let tone = mix(paint, (dirtU.tone as unknown as V3).mul(picture.y.mul(.25).add(.72)), film.mul(.88)) as unknown as V3;
   tone = mix(tone, soil, mud) as unknown as V3;
   tone = mix(tone, mix(vec3(.14, .19, .05), vec3(.5, .42, .2), picture.y), stuck.mul(.9)) as unknown as V3;
   // drops stand on the paint for a while
   const drop = covers(picture.z as unknown as N, wet.mul(.8) as unknown as N).mul(float(1).sub(mud));
   const dull = saturate(film.add(mud).add(stuck));
   mat.colorNode = tone.mul(float(1).sub(wet.mul(.28))).mul(drop.mul(.25).add(1));
-  mat.metalnessNode = (materialMetalness as unknown as N).mul(float(1).sub(dull));
-  mat.roughnessNode = mix(mix(materialRoughness as unknown as N, float(.97), dull), float(.22), wet.mul(.55).add(drop.mul(.4)).min(.85));
+  const metal = materialMetalness as unknown as N, rough = materialRoughness as unknown as N;
+  mat.metalnessNode = (hurt ? mix(metal, float(.45), hurt.shiny) : metal).mul(float(1).sub(dull));
+  if (hurt) mat.normalNode = hurt.normal;
+  mat.roughnessNode = mix(mix(hurt ? hurt.rough(rough) : rough, float(.97), dull), float(.22), wet.mul(.55).add(drop.mul(.4)).min(.85));
   return mat;
 }

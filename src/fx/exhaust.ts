@@ -26,6 +26,8 @@ export class Exhaust {
   private smokeCfg: FxJson['smoke'];
   private smokeCols;
   private smokeAcc = 0;
+  /** What a pop still has to come: a second tongue (`long` in m) or its smoke (0), in `wait` seconds. */
+  private later: { wait: number; pipe: number; long: number }[] = [];
   /** 0..1: the engine runs rich, just after the throttle opened at low revs or a hard shift. */
   private soot = 0;
   private sparkCol;
@@ -93,6 +95,7 @@ export class Exhaust {
     } else if (this.liftTimer >= 0) {
       this.liftTimer += dt;
     }
+    if (this.later.length) this.follow(veh, dt, pos, rot);
     this.fumes(veh, dt, throttle, rpm01, gear > this.prevGear && this.prevGear >= 1, pos, rot);
     if (gear > this.prevGear && this.prevGear >= 1 && this.sequenceCooldown <= 0 && rpm01 > this.n('upshift_rpm_norm', 0.8)
       && rng.next() < this.n('upshift_chance', 0.4) * this.popScale) {
@@ -179,39 +182,68 @@ export class Exhaust {
   private own = false;
   limiterPops = 0;
 
+  /**
+   * A backfire is over in a few frames: a blue-white flash at the mouth and most times a ragged tongue, no two of the same
+   * length or direction. Some only crack and spit sparks, some fire twice. The smoke comes after it.
+   */
   private emitPop(veh: Vehicle, intensity: number, antilag: boolean, pos: THREE.Vector3, rot: THREE.Quaternion): void {
-    const rng = this.rng, V = veh.velocity, back = this.back;
-    const share = 1 / Math.sqrt(this.pipes.length), certain = rng.int(0, this.pipes.length - 1);
-    for (const [i, pipe] of this.pipes.entries()) {
-      if (i !== certain && rng.next() < 0.2) continue; // now and then one stays dark
-      back.copy(pipe.out).applyQuaternion(rot);
-      const at = this.at.copy(pipe.at).applyQuaternion(rot).add(pos).addScaledVector(back, 0.03);
-      // one long tongue, a shorter lick beside it now and then, and the glow they throw
-      const life = this.r('flame_life_s', 0.09, 0.17) * (antilag ? 0.8 : 1), long = this.r('flame_length_cm', 55, 95) * intensity * CM * (0.5 + 0.5 * share) * rng.range(0.8, 1.15);
-      const flame = (length: number, wide: number, bright: number, bend: number) => {
-        const u = rng.unit(this.u), along = { x: back.x + u.x * bend, y: back.y + u.y * bend + 0.06, z: back.z + u.z * bend };
-        this.flames.emit({
-          x: at.x, y: at.y, z: at.z, vx: V.x, vy: V.y, vz: V.z, life, size0: wide * 0.7, size1: wide, stretch: length / wide, along,
-          r: 1, g: 1, b: 1, emissive: bright, fadeIn: 0.12, fadeOutStart: 0.35,
-        });
-      };
-      flame(long, long * 0.42, 1, 0.08);
-      if (rng.next() < 0.6) flame(long * rng.range(0.4, 0.7), long * 0.26, 0.9, 0.3);
-      flame(long * 1.9, long * 1.9, 0.55 * share, 0);
-      this.puff(at, back, V, 0.7, 2.5);
-      const sparks = Math.round(this.n('sparks', 6) * intensity * share);
+    const rng = this.rng, V = veh.velocity, share = 1 / Math.sqrt(this.pipes.length), certain = rng.int(0, this.pipes.length - 1);
+    const kind = rng.next(), dry = kind < (antilag ? 0.35 : 0.22), twice = kind > 0.8, strong = Math.min(1.15, 0.45 + 0.6 * intensity) * (antilag ? 0.75 : 1);
+    for (const i of this.pipes.keys()) {
+      if (i !== certain && rng.next() < 0.35) continue; // the gas does not reach every pipe
+      const long = dry ? 0 : rng.range(0.24, 0.7) * strong * (i === certain ? 1 : rng.range(0.45, 0.9));
+      this.burst(i, long, V, pos, rot);
+      if (twice) this.later.push({ wait: rng.range(0.05, 0.1), pipe: i, long: Math.max(0.15, long * rng.range(0.4, 0.9)) });
+      this.later.push({ wait: rng.range(0.05, 0.09), pipe: i, long: 0 });
+      const { at, back } = this, sparks = Math.round((dry ? 7 : this.n('sparks', 2)) * intensity * share * rng.range(0.6, 1.6));
       for (let k = 0; k < sparks; k++) {
         const u = rng.unit(this.u);
-        const d = u.set(back.x + u.x * 0.6, back.y + u.y * 0.6, back.z + u.z * 0.6).normalize().multiplyScalar(rng.range(3, 8));
-        const size = rng.range(3, 5) * CM;
+        const d = u.set(back.x + u.x * 0.6, back.y + u.y * 0.6, back.z + u.z * 0.6).normalize().multiplyScalar(rng.range(3, 9));
+        const size = rng.range(1.2, 2.2) * CM;
         this.sparks.emit({
           x: at.x, y: at.y, z: at.z,
-          vx: V.x * 0.8 + d.x, vy: V.y * 0.8 + d.y + 1.5, vz: V.z * 0.8 + d.z,
-          life: rng.range(0.2, 0.45), size0: size, size1: size, stretch: 4,
+          vx: V.x * 0.8 + d.x, vy: V.y * 0.8 + d.y + 1, vz: V.z * 0.8 + d.z,
+          life: rng.range(0.1, 0.35), size0: size, size1: size, stretch: 4,
           r: this.sparkCol.r, g: this.sparkCol.g, b: this.sparkCol.b, emissive: this.n('spark_emissive', 40),
-          drag: 1, gravity: 9.8, fadeIn: 0.01, fadeOutStart: 0.6,
+          drag: 2, gravity: 9.8, fadeIn: 0.01, fadeOutStart: 0.6,
         });
       }
     }
+  }
+
+  /** Point `at` and `back` at the mouth of a pipe. */
+  private mouth(pipe: number, pos: THREE.Vector3, rot: THREE.Quaternion): void {
+    this.back.copy(this.pipes[pipe].out).applyQuaternion(rot);
+    this.at.copy(this.pipes[pipe].at).applyQuaternion(rot).add(pos).addScaledVector(this.back, 0.015);
+  }
+
+  private follow(veh: Vehicle, dt: number, pos: THREE.Vector3, rot: THREE.Quaternion): void {
+    this.later = this.later.filter((l) => {
+      if ((l.wait -= dt) > 0) return true;
+      if (this.visible) {
+        if (l.long) this.burst(l.pipe, l.long, veh.velocity, pos, rot);
+        else { this.mouth(l.pipe, pos, rot); this.puff(this.at, this.back, veh.velocity, 0.95, 2.5); }
+      }
+      return false;
+    });
+  }
+
+  /** Flash, light and, if `long` (m) is not 0, the tongue of one pipe. They move with the car: they burn at the pipe. */
+  private burst(pipe: number, long: number, V: THREE.Vector3, pos: THREE.Vector3, rot: THREE.Quaternion): void {
+    this.mouth(pipe, pos, rot);
+    const { rng, at, back } = this, life = rng.range(0.045, 0.075) + 0.06 * long;
+    const fire = (size0: number, size1: number, stretch: number, last: number, bright: number, bend = 0) => {
+      const u = rng.unit(this.u);
+      this.flames.emit({
+        x: at.x, y: at.y, z: at.z, vx: V.x, vy: V.y, vz: V.z, life: last, size0, size1, stretch, along: { x: back.x + u.x * bend, y: back.y + u.y * bend + 0.05, z: back.z + u.z * bend },
+        r: 1, g: 1, b: 1, emissive: bright, fadeIn: 0.01, fadeOutStart: 0.55,
+      });
+    };
+    fire(1.4 + long, 1.6 + 1.6 * long, 0, life, 0.35 + 0.6 * long);
+    fire(0.1, 0.16 + 0.12 * long, 1, 0.04, 1);
+    if (!long) return;
+    const wide = long * rng.range(0.42, 0.6);
+    fire(wide * 0.6, wide, long / wide, life, 1, 0.22);
+    if (rng.next() < 0.5) fire(wide * 0.35, wide * 0.6, (long * rng.range(0.5, 0.8)) / (wide * 0.6), life * 0.8, 0.8, 0.5);
   }
 }

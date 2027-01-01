@@ -2,16 +2,15 @@
 import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PathIndex } from './course';
-import { material } from './deadwood';
 import { Reeds, type Clump } from './reeds';
 import { mulberry32, noise } from './relief';
-import { stone } from './roadFloor';
+import type { Stones } from './stones';
 import { HALF_WORLD, WATER_Y } from './terrain';
 
-export function buildShore(height: (x: number, z: number) => number, roads: PathIndex[], bridge: [number, number], detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World): { group: THREE.Group; reeds: Reeds } {
+export function buildShore(height: (x: number, z: number) => number, roads: PathIndex[], bridge: [number, number], stones: Stones, rapier: typeof RAPIER, world: RAPIER.World): { group: THREE.Group; reeds: Reeds } {
   const group = new THREE.Group(), r = mulberry32(7741), o = new THREE.Object3D();
   group.name = 'shore';
-  const reeds: Clump[] = [], rocks: THREE.Matrix4[][] = [[], [], []];
+  const reeds: Clump[] = [];
   for (let i = 0; i < 420_000; i++) {
     const x = -HALF_WORLD + 5 + r() * (HALF_WORLD + 45), z = 60 + r() * (HALF_WORLD - 65), pick = r(), a = r(), b = r();
     const y = height(x, z);
@@ -24,25 +23,11 @@ export function buildShore(height: (x: number, z: number) => number, roads: Path
     } else if (pick < (gap < 25 ? .032 : .008) && wild < .52 && gap > 1.9) {
       const s = .25 + a ** 2 * 1.15;
       if (gap < s + 1.1) continue;
-      o.position.set(x, y + s * .15, z);
       o.rotation.set((b - .5) * .5, a * 40, (pick * 20 - .5) * .3);
-      o.scale.setScalar(s);
-      o.updateMatrix();
-      rocks[i % 3].push(o.matrix.clone());
+      stones.add({ x, y: y + s * .15, z, size: [s, s, s], turn: o.quaternion.clone(), sort: 'worn', warm: b * .55, moss: 0 });
       if (gap < 30) world.createCollider(rapier.ColliderDesc.ball(s * .74).setTranslation(x, y + s * .06, z));
     }
   }
 
-  const rough = material(detail, true);
-  for (const list of rocks) {
-    const g = stone(r, 3, 12, .72);
-    g.setAttribute('aWood', new THREE.Float32BufferAttribute(new Float32Array(g.getAttribute('position').count), 1));
-    const mesh = new THREE.InstancedMesh(g, rough, list.length);
-    list.forEach((m, i) => mesh.setMatrixAt(i, m));
-    mesh.name = 'shore-rocks';
-    mesh.castShadow = mesh.receiveShadow = true;
-    mesh.computeBoundingSphere();
-    group.add(mesh);
-  }
   return { group, reeds: new Reeds(reeds, height) };
 }
