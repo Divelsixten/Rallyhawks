@@ -30,6 +30,7 @@ import { createRenderer, dofOptions, gpuName, lookOverrides, type DofJson } from
 import { attachCircuit } from './game/circuit';
 import { GroundFeel } from './game/groundFeel';
 import { Mirror } from './look/mirror';
+import { showEverything } from './look/warm';
 import type { Paddle } from './world/ripples';
 import { SURFACE_ROUGHNESS } from './camera/cameraRig';
 import { buildPlayground, WATER_Y, type DemMeta, type SteppeDem } from './world/playground';
@@ -184,8 +185,10 @@ async function main() {
   for (const p of plants) p.update(chase.camera);
   look.update(0, sim.renderPos, innerWidth, innerHeight, chase.lens);
   fx.warmup();
+  const hideAgain = auto ? null : showEverything(scene); // auto quality has not chosen yet: see `lift`
   look.render();
   mirror.render(chase.camera, 1, look.freezeShadows, true);
+  hideAgain?.();
 
   const controls = new Controls();
   const mouse = new MouseLook().attach(renderer.domElement);
@@ -234,6 +237,7 @@ async function main() {
     void renderer.resolveTimestampsAsync('render').then((ms) => { gpuMs = ms || 0; }).catch(() => {}).finally(() => { reading = false; });
   };
   let rebuilt = false;
+  let final = false; // the last frame behind the boot screen
 
   let last = performance.now();
   const curtainEnd = last + CURTAIN_MS;
@@ -326,9 +330,12 @@ async function main() {
     playground.ripples.update(dt, sim.renderPos.x, sim.renderPos.z, paddles);
 
     const renderStart = performance.now();
-    mirror.render(chase.camera, dt, look.freezeShadows, rebuilt);
+    // build every shader of the chosen tier now, not in the race when a thing first comes into view
+    const hideAgain = final || (rebuilt && !curtain) ? (fx.warmup(), showEverything(scene)) : null;
+    mirror.render(chase.camera, dt, look.freezeShadows, rebuilt || final);
     rebuilt = false;
     look.render();
+    hideAgain?.();
     const renderMs = performance.now() - renderStart;
 
     if (auto) {
@@ -340,7 +347,10 @@ async function main() {
         fx.warmup();
         rebuilt = true;
       }
-      if (curtain && !rebuilt && (auto.settled || now > curtainEnd)) lift();
+      if (final) {
+        final = false;
+        lift();
+      } else final = curtain && !rebuilt && (auto.settled || now > curtainEnd);
     }
 
     pgHud.update(vehicle.speedKmh, vehicle.gear, camState.surface, clock.lap, clock.elapsed, clock.best, airDisplay);

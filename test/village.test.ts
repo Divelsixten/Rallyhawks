@@ -1,3 +1,4 @@
+import { Copies } from '../src/look/instances';
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three/webgpu';
@@ -32,21 +33,21 @@ describe('village', () => {
           const q = main.nearest(p.getX(i), p.getZ(i));
           expect(q.dist - q.half).toBeGreaterThan(.9);
         }
-      } else if (o.name.startsWith('fence')) for (let i = 0, m = new THREE.Matrix4(); i < (o as THREE.InstancedMesh).count; i++) {
-        (o as THREE.InstancedMesh).getMatrixAt(i, m);
+      } else if (o.name.startsWith('fence')) for (let i = 0, m = new THREE.Matrix4(); i < (o as Copies).shown; i++) {
+        (o as Copies).getMatrixAt(i, m);
         v.setFromMatrixPosition(m);
         const q = main.nearest(v.x, v.z);
         expect(q.dist - q.half).toBeGreaterThan(1.2);
       }
     }
     console.log('village triangles', tris, 'places', village.built.length);
-    const far = village.group.children.filter((o) => o.name === 'houses-far').reduce((n, o) => n + (o as THREE.Mesh).geometry.index!.count / 3, 0), fence = village.group.children.filter((o) => o.name.startsWith('fence')).map((o) => (o as THREE.InstancedMesh).count + 'x' + (o as THREE.Mesh).geometry.index!.count / 3);
+    const far = village.group.children.filter((o) => o.name === 'houses-far').reduce((n, o) => n + (o as THREE.Mesh).geometry.index!.count / 3, 0), fence = village.group.children.filter((o) => o.name.startsWith('fence')).map((o) => (o as Copies).shown + 'x' + (o as THREE.Mesh).geometry.index!.count / 3);
     console.log('far', far, village.group.children.length, fence.join(' '));
     expect(far).toBeLessThan(tris / 2.2);
   });
 
   it('gives in where a car drives through a fence, and stands again later', () => {
-    const mesh = village.group.children.find((o) => o.name === 'fence-tall') as THREE.InstancedMesh, m = new THREE.Matrix4();
+    const mesh = village.group.children.find((o) => o.name === 'fence-tall') as Copies, m = new THREE.Matrix4();
     mesh.getMatrixAt(0, m);
     const at = new THREE.Vector3().setFromMatrixPosition(m), across = new THREE.Vector3(m.elements[8], 0, m.elements[10]);
     let vel = across.clone().multiplyScalar(15), heard = 0;

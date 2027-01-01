@@ -830,6 +830,14 @@ The quality tiers are in `src/look/quality.ts`:
 - The low tier (`plants.plain` in `quality.ts`) uses simpler reed and stones, one batch for
   each kind of thing on a road tile, and fine soil only close to the car.
 
+### No shaders during the race
+
+- three builds a shader of its own for every `InstancedMesh`, even with a shared material. Things
+  that come in many groups use `Copies` (`src/look/instances.ts`), whose groups share one.
+- `showEverything` (`src/look/warm.ts`) draws one thing of every look in the last frame behind the
+  boot screen, and again after a tier change.
+- Rapier's wrapper looked at every collider after each physics step; `createWorld` turns that off.
+
 ### The cost of dither
 
 A shader that can discard pixels loses the early depth test of the GPU. Thus, trees
@@ -877,6 +885,8 @@ The HUD shows the tier, the scale and `(auto)`. `?quality=<tier>` pins the tier.
 
 ### Render scale and the GPU
 
+- **Only when pixels are the problem.** Where the GPU timer stays below 70% of the frame
+  time, the CPU holds the frame up, and auto quality leaves the render scale alone.
 - **Pixel density.** On an integrated GPU, auto quality draws at most 1.5 pixels for each
   CSS pixel. A discrete GPU, or a tier picked with `?quality=`, draws up to 2.
 - **No MSAA on the canvas**, except with `?post=0`: the post-processing smooths the edges.

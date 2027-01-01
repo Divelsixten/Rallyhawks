@@ -110,6 +110,8 @@ export class AutoQuality {
   private gpu: number[] = [];
   private gpuStart = 0;
   private prevDt = 0;
+  private lastGpu = 0;
+  private held = false; // too slow, but not because of the pixels: nothing left to settle
   private stalled = false; // the last frame took over 250 ms
 
   constructor(start: number, private o: AutoOptions = AUTO_DEFAULTS) {
@@ -124,7 +126,7 @@ export class AutoQuality {
 
   /** Settling has seen a full window at the current rung that held (the curtain may lift). */
   get settled(): boolean {
-    return this.playing || this.good >= this.o.settleGood || this.rung === LADDER.length - 1;
+    return this.playing || this.held || this.good >= this.o.settleGood || this.rung === LADDER.length - 1;
   }
 
   /** The curtain lifts: from now on only the render scale moves. */
@@ -169,25 +171,30 @@ export class AutoQuality {
       this.win.length = 0;
       this.winStart = this.t;
       const wg = this.gpu.slice(-n).sort((x, y) => x - y);
-      const gpuP90 = wg.length > n / 2 ? wg[Math.floor(wg.length * 0.9)] : 0;
+      // (the list starts over now and then in play: the last window's value bridges that)
+      const gpuP90 = (this.lastGpu = wg.length > n / 2 ? wg[Math.floor(wg.length * 0.9)] : gpuMs > 0 ? this.lastGpu : 0);
       this.windows.push([+this.t.toFixed(2), this.rung, this.scale, +mean.toFixed(2), +missed.toFixed(3), +gpuP90.toFixed(2)]);
       if (this.windows.length > 60) this.windows.shift();
       const isBad = missed > this.o.missShare;
       const gpuTight = gpuP90 > (this.o.missMs / 1.2) * this.o.settleGpuShare;
       const clean = missed < this.o.settleClean && !gpuTight;
+      // the GPU is done long before the frame is: fewer pixels would only blur the picture (a lower tier still helps the CPU)
+      const notPixels = gpuP90 > 0 && gpuP90 < mean * 0.7;
       this.bad = isBad ? this.bad + 1 : 0;
       this.good = clean ? this.good + 1 : 0;
       this.marginal = !clean && !isBad ? this.marginal + 1 : 0;
       const why = `mean ${mean.toFixed(1)} ms, ${(missed * 100).toFixed(0)}% of the time in missed frames${gpuP90 ? `, GPU p90 ${gpuP90.toFixed(1)} ms` : ''}`;
       if (!this.playing) {
-        if ((isBad || this.marginal >= this.o.settleMarginal) && this.rung < LADDER.length - 1) {
+        const down = (isBad || this.marginal >= this.o.settleMarginal) && this.rung < LADDER.length - 1;
+        this.held = down && isBad && notPixels && LADDER[this.rung + 1].tier === LADDER[this.rung].tier;
+        if (down && !this.held) {
           this.failed.add(this.rung);
           next = this.change(this.rung + 1, LADDER[this.rung + 1].scale, why, this.o.settleQuiet);
         } else if (this.good >= this.o.settleGood && this.rung > 0 && !this.failed.has(this.rung - 1) && gpuP90 > 0 && gpuP90 < this.o.upGpuMs) {
           // power to spare: try the next better rung, and come back if it fails
           next = this.change(this.rung - 1, LADDER[this.rung - 1].scale, why, this.o.settleQuiet);
         }
-      } else if (isBad && this.bad >= this.o.badWindows) {
+      } else if (isBad && !notPixels && this.bad >= this.o.badWindows) {
         const k = SCALES.indexOf(this.scale);
         if (k >= 0 && k < SCALES.length - 1) {
           this.failedScale.add(this.scale);

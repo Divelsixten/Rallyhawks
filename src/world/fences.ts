@@ -6,6 +6,7 @@ import { CABIN, HULL, keepOutside } from '../look/carSpace';
 import type { Vehicle } from '../sim/vehicle';
 import { Mesher, PAINT, TIN, WOOD, type Rgb } from './mesher';
 import { mulberry32, noise } from './relief';
+import { Copies, forCopies } from '../look/instances';
 import { villageMaterial } from './villageLook';
 
 export type FenceKind = 'picket' | 'tall' | 'rail' | 'iron' | 'logs' | 'snow' | 'gate';
@@ -139,27 +140,26 @@ export function bounce(b: Pick<Bit, 'p' | 'v' | 'q' | 'spin' | 'size'>, car: Pic
 
 export class Fences {
   private readonly panels: Panel[] = [];
-  private readonly drawn = new Map<string, THREE.InstancedMesh[]>();
+  private readonly drawn = new Map<string, Copies[]>();
   private readonly material: THREE.Material;
   private readonly bits: Bit[] = [];
   /** Pieces in the air and on the ground, by what they are made of. */
-  private readonly flying: Record<'wood' | 'paint' | 'tin', THREE.InstancedMesh>;
+  private readonly flying: Record<'wood' | 'paint' | 'tin', Copies>;
   /** Seconds since a piece last knocked on the car. */
   private quiet = 1;
   private readonly o = new THREE.Object3D();
   private readonly near = new THREE.Vector3();
 
   constructor(detail: THREE.DataTexture) {
-    this.material = villageMaterial(detail, true);
-    const loose = villageMaterial(detail, true);
+    this.material = forCopies(villageMaterial(detail, true));
+    const loose = forCopies(villageMaterial(detail, true));
     keepOutside(loose);
     const pieces = (surface: number, tint: Rgb) => {
       const m = new Mesher(mulberry32(5));
       m.box(0, 0, 0, 1, 1, 1, surface, tint);
       const [g] = m.build();
-      g.setAttribute('aPaint', new THREE.InstancedBufferAttribute(new Float32Array(BITS * 3).fill(1), 3));
-      const mesh = new THREE.InstancedMesh(g, loose, BITS);
-      mesh.count = 0;
+      const mesh = new Copies(g, loose, BITS, { aPaint: new THREE.InstancedBufferAttribute(new Float32Array(BITS * 3).fill(1), 3) });
+      mesh.visible = false;
       mesh.castShadow = true;
       mesh.frustumCulled = false;
       return mesh;
@@ -181,12 +181,10 @@ export class Fences {
     for (const kind of KINDS) {
       const shapes = kind === 'rail' || kind === 'snow' ? 6 : 3, shape = Array.from({ length: shapes }, (_, i) => panel(kind, r, i)), all = this.panels.filter((p) => p.kind === kind);
       for (const part of new Set(all.map((p) => p.part))) this.drawn.set(kind + part, shape.map((whole, k) => {
-        const own = all.filter((p) => p.part === part).filter((_, i) => i % shapes === k), g = new THREE.BufferGeometry().setIndex(whole.index), mesh = new THREE.InstancedMesh(g, this.material, Math.max(1, own.length));
-        for (const name in whole.attributes) g.setAttribute(name, whole.attributes[name]);
-        g.setAttribute('aPaint', new THREE.InstancedBufferAttribute(new Float32Array(own.flatMap((p) => [...p.paint])), 3));
-        own.forEach((p, i) => { p.index = i * shapes + k; mesh.setMatrixAt(i, p.matrix); });
+        const own = all.filter((p) => p.part === part).filter((_, i) => i % shapes === k), mesh = new Copies(whole, this.material, Math.max(1, own.length), { aPaint: new THREE.InstancedBufferAttribute(new Float32Array(own.length ? own.flatMap((p) => [...p.paint]) : [1, 1, 1]), 3) });
+        own.forEach((p, i) => { p.index = i * shapes + k; mesh.place(i, p.matrix); });
         mesh.name = `fence-${kind}`;
-        mesh.count = own.length;
+        mesh.shown = own.length;
         mesh.castShadow = mesh.receiveShadow = true;
         mesh.computeBoundingSphere();
         out.push(mesh);
@@ -201,8 +199,7 @@ export class Fences {
     const list = this.drawn.get(p.kind + p.part);
     if (!list) return;
     const mesh = list[p.index % list.length], i = Math.floor(p.index / list.length);
-    mesh.setMatrixAt(i, up ? p.matrix : new THREE.Matrix4().makeScale(0, 0, 0).setPosition(p.x, p.y, p.z));
-    mesh.instanceMatrix.needsUpdate = true;
+    mesh.place(i, up ? p.matrix : new THREE.Matrix4().makeScale(0, 0, 0).setPosition(p.x, p.y, p.z));
   }
 
   /** Draw only the parts near the camera. */
@@ -252,7 +249,7 @@ export class Fences {
     const { bits, flying, o } = this;
     this.quiet += dt;
     const meshes = Object.values(flying);
-    if (!bits.length && meshes.every((m) => !m.count)) return;
+    if (!bits.length && meshes.every((m) => !m.shown)) return;
     const turn = new THREE.Quaternion();
     for (let i = bits.length - 1; i >= 0; i--) {
       const b = bits[i];
@@ -272,16 +269,16 @@ export class Fences {
       const w = b.spin.length();
       if (w > .01) b.q.premultiply(turn.setFromAxisAngle(this.near.copy(b.spin).divideScalar(w), w * dt)).normalize();
     }
-    for (const m of meshes) m.count = 0;
+    for (const m of meshes) m.shown = 0;
     for (const b of bits) {
-      const mesh = flying[b.in], i = mesh.count++;
+      const mesh = flying[b.in], i = mesh.shown++;
       o.position.copy(b.p);
       o.quaternion.copy(b.q);
       o.scale.copy(b.size).multiplyScalar(Math.min(1, b.life));
       o.updateMatrix();
-      mesh.setMatrixAt(i, o.matrix);
+      mesh.place(i, o.matrix);
       (mesh.geometry.getAttribute('aPaint') as THREE.InstancedBufferAttribute).setXYZ(i, ...b.paint);
     }
-    for (const m of meshes) { m.instanceMatrix.needsUpdate = true; m.geometry.getAttribute('aPaint').needsUpdate = true; }
+    for (const m of meshes) { m.visible = m.shown > 0; m.geometry.getAttribute('aPaint').needsUpdate = true; }
   }
 }

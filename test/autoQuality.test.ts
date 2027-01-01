@@ -94,6 +94,15 @@ describe('auto quality', () => {
     expect(run(b, 8, () => (i++ % 60 === 30 ? 400 : 16.67))).toEqual([]);
   });
 
+  it('keeps its pixels when the CPU is what the frame waits for', () => {
+    const a = new AutoQuality(1);
+    expect(names(run(a, 8, 54, 28))).toEqual(['low@1']); // a lower tier helps the CPU too, a smaller picture does not
+    expect(a.settled).toBe(true);
+    a.play();
+    expect(run(a, 30, 54, 28)).toEqual([]);
+    expect(names(run(a, 9, 54, 50))).toEqual(['low@0.85']); // now it is the GPU
+  });
+
   it('is not settled while it is still stepping', () => {
     const a = new AutoQuality(0);
     run(a, 2, 33);

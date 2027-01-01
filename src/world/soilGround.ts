@@ -11,7 +11,8 @@ import type { Boulders } from './boulders';
 import { RoadFloor } from './roadFloor';
 
 const LEVELS = [2, 5, 25]; // cells per quad along; across as fine as that allows
-const RANGES = [16, 42], PLAIN = [9, 24]; // m from the camera, and on the low tier
+const RANGES = [16, 42], PLAIN = [-Infinity, 24]; // m from the camera, and on the low tier (never the finest)
+const PLAIN_REACH = 75; // m: on the low tier the plain ribbon takes over from here, each tile of the ring is a draw
 const AHEAD = 14, FORGET = 100; // m: when a finer level is built before it is needed, and when it is dropped
 const BEHIND = 18; // tiles of the ring kept behind the camera; the rest lies ahead
 const NEAR = 260; // m: a road further away needs no height map
@@ -78,8 +79,10 @@ export class SoilGround {
     let from = here, to = here; // the unbroken run of tiles around the camera
     if (dist < NEAR) {
       const first = track.closed ? here - BEHIND : 0, last = first + track.ring - 1;
-      // many at first, then no more than the frame can bear
-      soil.follow(first, last, here + 4, this.chunks.size < track.ring ? 5 : 1);
+      // many at first, then no more than the frame can bear. At a low frame rate the car covers more ground per frame:
+      // what it is about to reach must not be missing, or the physics has to wait for it.
+      const late = !soil.has(track.tile(here + 10));
+      soil.follow(first, last, here + 4, this.chunks.size < track.ring ? 5 : late ? 3 : 1);
       if (soil.has(here)) {
         while (from > first && soil.has(track.tile(from - 1))) from--;
         to = here + 1;
@@ -87,6 +90,11 @@ export class SoilGround {
       }
     }
     const long = ROWS * track.step;
+    if (this.ranges === PLAIN) {
+      const most = Math.ceil(PLAIN_REACH / long);
+      from = Math.max(from, here - most);
+      to = Math.min(to, here + most + 1);
+    }
     this.shown.middle.value = (from + to) / 2 * long;
     this.shown.half.value = (to - from) / 2 * long;
     let spare = 1;

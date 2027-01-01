@@ -15,5 +15,9 @@ export function initPhysics(): Promise<typeof RAPIER> {
 export function createWorld(rapier: typeof RAPIER): RAPIER.World {
   const world = new rapier.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = PHYSICS_DT;
+  // After every step Rapier's wrapper walks over every collider of the world (each tree, post and fence) to find the
+  // ones that soft bodies made or dropped on their own: more than half of a step's time. There are no soft bodies here,
+  // and what the game itself adds or removes is entered at once.
+  world.mapNewSoftBodies = () => {};
   return world;
 }
