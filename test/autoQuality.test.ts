@@ -20,6 +20,9 @@ describe('auto quality', () => {
     expect(initialRung('ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Laptop GPU, OpenGL 4.5)', 3840 * 1600)).toBe(1);
     expect(initialRung('ANGLE (Intel, Mesa Intel(R) Graphics, OpenGL ES 3.2)', 1920 * 1080)).toBe(2);
     expect(initialRung('ANGLE (Intel, Mesa Intel(R) Graphics, OpenGL ES 3.2)', 3840 * 1600)).toBe(4);
+    expect(initialRung('ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)', 2205 * 1434)).toBe(1);
+    expect(initialRung('webgpu apple metal-3', 2205 * 1434)).toBe(1);
+    expect(initialRung('Apple GPU', 1920 * 1080)).toBe(2);
     expect(initialRung('Google SwiftShader', 1920 * 1080)).toBe(LADDER.length - 1);
     expect(initialRung('webgl2', 1920 * 1080)).toBe(1);
   });
@@ -68,6 +71,27 @@ describe('auto quality', () => {
     const b = new AutoQuality(1);
     expect(run(b, 6, 16.67, 9)).toEqual([]);
     expect(b.settled).toBe(true);
+  });
+
+  it('climbs while settling as long as the GPU has power to spare', () => {
+    const a = new AutoQuality(2);
+    expect(names(run(a, 8, 16.67, 5))).toEqual(['medium@1', 'high@1']);
+    expect(a.settled).toBe(true);
+    // the better rung fails: back down for good
+    const b = new AutoQuality(2);
+    expect(names(run(b, 12, (q) => (q.rung < 2 ? 33 : 16.67), 5))).toEqual(['medium@1', 'low@1']);
+    expect(b.settled).toBe(true);
+    // no GPU timer: nobody knows, so it stays
+    const c = new AutoQuality(2);
+    expect(run(c, 8, 16.67, 0)).toEqual([]);
+  });
+
+  it('steps down at 3 fps, but not for a single long frame', () => {
+    const a = new AutoQuality(1);
+    expect(names(run(a, 20, (q) => (q.rung < 3 ? 333 : 16.67)))).toEqual(['low@1', 'low@0.85']);
+    const b = new AutoQuality(1);
+    let i = 0;
+    expect(run(b, 8, () => (i++ % 60 === 30 ? 400 : 16.67))).toEqual([]);
   });
 
   it('is not settled while it is still stepping', () => {

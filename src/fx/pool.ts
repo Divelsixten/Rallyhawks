@@ -8,6 +8,7 @@
 //   fx_c = (r, g, b, opacity)       linear colour; opacity already faded in and out
 //   fx_e = (emissive, stretch, age 0..1, seed 0..1) stretch scales local x (sparks and flames stretch along their velocity)
 import * as THREE from 'three/webgpu';
+import { ON_CHANGE } from '../look/buffers';
 import { Rng } from './config';
 
 /** One particle to spawn (the original's FRallyParticleSpawn, in metres). */
@@ -81,7 +82,7 @@ export class Pool {
     for (const [k, v] of Object.entries(geometry.attributes)) g.setAttribute(k, v);
     const attr = () => {
       const x = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
-      x.setUsage(THREE.DynamicDrawUsage);
+      x.setUsage(ON_CHANGE);
       return x;
     };
     g.setAttribute('fx_a', (this.a = attr()));

@@ -1,5 +1,6 @@
 // The drivable ground: one 2 m height grid shared by the mesh, the physics and the plants.
 import * as THREE from 'three/webgpu';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type RAPIER from '@dimforge/rapier3d-compat';
 
 export const WORLD_SIZE = 1800;
@@ -14,6 +15,7 @@ export const WATER_Y = 0;
 const CHUNK = 60; // cells
 const STEPS = [1, 2, 4]; // cells per quad in the three levels of detail
 const RANGES = [150, 420]; // m from the camera to the chunk's edge
+const BLOCK = 3; // chunks per side that are drawn as one where all of them are far
 const SKIRT = 1.6; // m, hides the cracks between levels
 
 export const gridToWorld = (i: number) => (i / DEM_RES - .5) * WORLD_SIZE;
@@ -93,7 +95,8 @@ function chunkGeometry(grid: Float32Array, normals: Float32Array, ci: number, cj
 
 export class TerrainMesh {
   readonly group = new THREE.Group();
-  private readonly chunks: { x: number; z: number; levels: THREE.Mesh[] }[] = [];
+  private readonly chunks: { x: number; z: number; levels: THREE.Mesh[]; level: number }[] = [];
+  private readonly blocks: { mesh: THREE.Mesh; chunks: number[] }[] = [];
 
   constructor(grid: Float32Array, normals: Float32Array, material: THREE.Material) {
     this.group.name = 'steppe-terrain';
@@ -107,7 +110,19 @@ export class TerrainMesh {
         return mesh;
       });
       this.group.add(...levels);
-      this.chunks.push({ x: gridToWorld((ci + .5) * CHUNK), z: gridToWorld((cj + .5) * CHUNK), levels });
+      this.chunks.push({ x: gridToWorld((ci + .5) * CHUNK), z: gridToWorld((cj + .5) * CHUNK), levels, level: STEPS.length - 1 });
+    }
+    const side = DEM_RES / CHUNK;
+    for (let bj = 0; bj < side; bj += BLOCK) for (let bi = 0; bi < side; bi += BLOCK) {
+      const chunks: number[] = [];
+      for (let j = bj; j < Math.min(bj + BLOCK, side); j++) for (let i = bi; i < Math.min(bi + BLOCK, side); i++) chunks.push(i + j * side);
+      const geo = mergeGeometries(chunks.map((k) => this.chunks[k].levels[STEPS.length - 1].geometry));
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      this.group.add(mesh);
+      this.blocks.push({ mesh, chunks });
     }
   }
 
@@ -116,8 +131,12 @@ export class TerrainMesh {
     const half = CHUNK * WORLD_SIZE / DEM_RES / 2;
     for (const c of this.chunks) {
       const d = Math.hypot(Math.max(Math.abs(c.x - eye.x) - half, 0), Math.max(Math.abs(c.z - eye.z) - half, 0));
-      const level = d < RANGES[0] ? 0 : d < RANGES[1] ? 1 : 2;
-      c.levels.forEach((m, l) => { m.visible = l === level; });
+      c.level = d < RANGES[0] ? 0 : d < RANGES[1] ? 1 : 2;
+      c.levels.forEach((m, l) => { m.visible = l === c.level; });
+    }
+    for (const b of this.blocks) {
+      b.mesh.visible = b.chunks.every((k) => this.chunks[k].level === STEPS.length - 1);
+      if (b.mesh.visible) for (const k of b.chunks) this.chunks[k].levels[STEPS.length - 1].visible = false;
     }
   }
 }

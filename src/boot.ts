@@ -9,11 +9,14 @@ export async function createRenderer(params: URLSearchParams, trackTimestamp: bo
   const software = !!info && (!!info.isFallbackAdapter || !!info.info?.isFallbackAdapter
     || /swiftshader|llvmpipe|software/i.test(`${info.info?.vendor ?? ''} ${info.info?.architecture ?? ''} ${info.info?.description ?? ''}`));
   const forceWebGL = !gpuAdapter || software;
+  // the post-processing smooths the edges itself (MSAA in its scene pass, or FXAA) and only lays a finished picture on
+  // the canvas: samples there would cost memory and bandwidth for nothing
+  const antialias = params.get('post') === '0';
   const canvas = document.createElement('canvas');
   const context = forceWebGL
-    ? canvas.getContext('webgl2', { powerPreference: 'high-performance', antialias: true, alpha: true, depth: true, stencil: false }) ?? undefined
+    ? canvas.getContext('webgl2', { powerPreference: 'high-performance', antialias, alpha: true, depth: true, stencil: false }) ?? undefined
     : undefined;
-  const renderer = new THREE.WebGPURenderer({ canvas, context, antialias: true, forceWebGL, powerPreference: 'high-performance', trackTimestamp });
+  const renderer = new THREE.WebGPURenderer({ canvas, context, antialias, forceWebGL, powerPreference: 'high-performance', trackTimestamp });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight);
   renderer.shadowMap.enabled = true;

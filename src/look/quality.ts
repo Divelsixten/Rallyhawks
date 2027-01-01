@@ -6,6 +6,8 @@ export interface PlantQuality {
   spacing: number;
   /** Scales how far the grass layers reach. */
   reach: number;
+  /** Plain shapes for reed and the small things on the road, coarser soil away from the car. */
+  plain?: boolean;
 }
 
 export interface Quality extends PostQuality {
@@ -27,7 +29,7 @@ export const QUALITY: Record<string, Quality> = {
   },
   low: {
     ao: 0, aoSamples: 8, dofTaps: 0, shaftTaps: 9, bloom: false, msaa: 0, cascades: 1, nightCascades: 1, headlightShadows: false,
-    shadowMap: 1024, shadowFar: 120, scale: 1, postFog: true, mirror: .33, plants: { spacing: 1.3, reach: 0.64 },
+    shadowMap: 1024, shadowFar: 120, scale: 1, postFog: true, mirror: .33, plants: { spacing: 1.3, reach: 0.64, plain: true },
   },
 };
 

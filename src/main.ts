@@ -14,14 +14,14 @@ import { FrameHud } from './hud/frameHud';
 import { PlaygroundHud } from './hud/playgroundHud';
 import { createWorld, initPhysics } from './sim/physics';
 import { loadCarTuning } from './sim/tuning';
-import { Vehicle } from './sim/vehicle';
+import { noInput, Vehicle } from './sim/vehicle';
 import { Simulation } from './sim/simulation';
 import { createArcade } from './sim/arcade';
 import { Look } from './look/look';
 import type { ConditionsJson } from './look/conditions';
 import { postU } from './look/post';
 import { QUALITY } from './look/quality';
-import { AUTO_DEFAULTS, AutoQuality, initialRung } from './look/autoQuality';
+import { AUTO_DEFAULTS, AutoQuality, discrete, initialRung } from './look/autoQuality';
 import { Fx } from './fx/fx';
 import type { FxJson } from './fx/config';
 import { CarEvents, mainSurface } from './game/carEvents';
@@ -46,6 +46,10 @@ import { loadSky } from './world/sky';
 import { startPlaygroundAudio } from './audio';
 
 const params = new URLSearchParams(location.search);
+/** Longest wait behind the boot screen for auto quality to settle (ms). */
+const CURTAIN_MS = 14000;
+/** On an integrated GPU auto quality draws at most this many pixels per CSS pixel; all others get the full 2. */
+const AUTO_PIXEL_RATIO = 1.5;
 const CAR_ID = params.get('car') === 'swift' ? 'swift' : 'vaz2108';
 
 async function loadUint16(path: string): Promise<Uint16Array> {
@@ -127,6 +131,7 @@ async function main() {
   };
 
   const gpu = gpuName(renderer);
+  if (!pinnedQuality && !discrete(gpu)) renderer.setPixelRatio(Math.min(devicePixelRatio, AUTO_PIXEL_RATIO));
   const pixels = innerWidth * innerHeight * renderer.getPixelRatio() ** 2;
   const auto = pinnedQuality ? null : new AutoQuality(initialRung(gpu, pixels), AUTO_DEFAULTS);
   const startTier = pinnedQuality ?? auto!.current.tier;
@@ -150,10 +155,14 @@ async function main() {
   carEvents.waterAt = playground.waterAt;
 
   // low plants and flying drops are too small to miss in the mirror
-  const { heightAt } = playground, mirror = new Mirror(renderer, scene, WATER_Y, (x, z) => heightAt(x, z) < WATER_Y - .05, [...playground.dry, fx.group, ...plants.slice(0, 3).map((p) => p.group)]);
+  const { heightAt } = playground, mirror = new Mirror(renderer, scene, WATER_Y, (x, z) => heightAt(x, z) < WATER_Y - .05, [...playground.dry, playground.reeds.models, fx.group, ...plants.slice(0, 3).map((p) => p.group)]);
   mirror.scale = look.quality.mirror;
 
+  playground.setQuality(look.quality.plants);
+  // these were built before the tier was known
+  for (const p of [playground.reeds, playground.deadwood, playground.village, playground.airfield]) p.setQuality(look.quality.plants);
   look.onQuality = (q, name) => {
+    playground.setQuality(q.plants);
     for (const p of plants) p.setQuality(q.plants);
     fx.setQuality(name);
     mirror.scale = q.mirror;
@@ -202,18 +211,42 @@ async function main() {
   };
   addEventListener('resize', onResize);
 
-  const boot = document.getElementById('boot');
-  if (boot) {
+  // the boot screen stays until auto quality has found its tier: a change of tier builds shaders and stops the picture
+  let curtain = true;
+  const lift = () => {
+    curtain = false;
+    auto?.play();
+    const boot = document.getElementById('boot');
+    if (!boot) return;
     boot.classList.add('gone');
     setTimeout(() => boot.remove(), 500);
-  }
+  };
+  if (!auto) lift();
+
+  /** GPU time of a recent frame (ms), 0 = the browser doesn't tell. */
+  let gpuMs = 0;
+  let reading = false, sinceRead = 0;
+  // asking makes the browser wait for the graphics process, so not every frame
+  const readGpu = () => {
+    if (reading || ++sinceRead < 10) return;
+    reading = true;
+    sinceRead = 0;
+    void renderer.resolveTimestampsAsync('render').then((ms) => { gpuMs = ms || 0; }).catch(() => {}).finally(() => { reading = false; });
+  };
+  let rebuilt = false;
 
   let last = performance.now();
+  const curtainEnd = last + CURTAIN_MS;
   const tick = (now: number) => {
-    const dt = Math.min((now - last) / 1000, 0.05);
+    const frameMs = now - last, dt = Math.min(frameMs / 1000, 0.05);
     last = now;
 
-    const { input, actions } = controls.poll();
+    const workStart = performance.now();
+    const polled = controls.poll();
+    // nobody drives what they cannot see yet
+    const input = curtain ? { ...noInput(), handbrake: true } : polled.input;
+    if (curtain) polled.actions.clear();
+    const { actions } = polled;
     if (actions.has('camera')) {
       chase.cycle();
       model.setInside(chase.inside);
@@ -293,18 +326,27 @@ async function main() {
     playground.ripples.update(dt, sim.renderPos.x, sim.renderPos.z, paddles);
 
     const renderStart = performance.now();
-    mirror.render(chase.camera, dt, look.freezeShadows);
+    mirror.render(chase.camera, dt, look.freezeShadows, rebuilt);
+    rebuilt = false;
     look.render();
     const renderMs = performance.now() - renderStart;
 
     if (auto) {
-      const next = auto.frame(dt * 1000, 0);
+      readGpu();
+      const tier = look.qualityName, next = auto.frame(frameMs, gpuMs);
       if (next) look.setQuality(next.tier, next.scale);
+      if (look.qualityName !== tier) {
+        // build the new tier's effects and mirror with the next frame, not when they are first seen
+        fx.warmup();
+        rebuilt = true;
+      }
+      if (curtain && !rebuilt && (auto.settled || now > curtainEnd)) lift();
     }
 
     pgHud.update(vehicle.speedKmh, vehicle.gear, camState.surface, clock.lap, clock.elapsed, clock.best, airDisplay);
     if (showDebug) {
-      debugHud.extra = `${CAR_ID} · ${look.qualityName} · ${chase.presetName} · lap ${clock.lap} · sim ${sim.lastStepMs.toFixed(1)} ms · draw ${renderMs.toFixed(1)} ms · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`;
+      debugHud.extra = `${CAR_ID} · ${look.qualityName} · ${chase.presetName} · lap ${clock.lap} · sim ${sim.lastStepMs.toFixed(1)} ms · draw ${renderMs.toFixed(1)} ms · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`
+        + ` · code ${(performance.now() - workStart).toFixed(0)} ms · GPU ${gpuMs ? `${gpuMs.toFixed(0)} ms` : '?'} · scale ${look.scale} · ${gpu}`;
       debugHud.frame(now, innerWidth, innerHeight);
     }
     requestAnimationFrame(tick);

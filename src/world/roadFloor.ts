@@ -342,6 +342,9 @@ export class RoadFloor {
   /** Loose stones by half metre of road, for the wheels to kick. */
   private readonly loose = new Map<number, { batch: Batch; i: number }[]>();
   private readonly shapes: Record<string, THREE.BufferGeometry[]>;
+  /** The same kinds of stone from fewer triangles. */
+  private readonly plainShapes: Record<string, THREE.BufferGeometry[]>;
+  private plain = false;
   private readonly rocky: THREE.Material;
   private readonly green: THREE.Material;
   private kicks = 1;
@@ -357,6 +360,8 @@ export class RoadFloor {
       litter: [mergeGeometries([stick(r, .34, .0055, .06, 5, 4), stick(r, .16, .0035, .04, 4, 3).translate(.07, 0, .05)]), stick(r, .22, .004, .05, 4, 4), cone(r)],
       root: [stick(r, 2.5, .034, .22, 26, 7)],
     };
+    const q = mulberry32(90211);
+    this.plainShapes = { ...this.shapes, grit: [0, 1, 2].map(() => stone(q, 0, 5, .62)), cobble: [0, 1, 2, 3].map(() => stone(q, 1, 9, .66)), rock: [0, 1, 2, 3].map(() => stone(q, 2, 13, .74)) };
     soil.onTile.push(({ tile, lots }, replaced) => {
       this.strip(replaced);
       this.lots.delete(replaced);
@@ -377,6 +382,12 @@ export class RoadFloor {
     soil.onWork = (s, l, ds, dl, slip) => this.kick(s, l, ds, dl, slip);
   }
 
+  setPlain(plain: boolean): void {
+    if (plain === this.plain) return;
+    this.plain = plain;
+    for (const tile of [...this.dressed.keys()]) this.strip(tile); // `update` dresses them again
+  }
+
   private dress(tile: number): void {
     const shown: Shown[] = [], lots = { ...this.lots.get(tile)! };
     // the finest stones are simpler and vanish earlier
@@ -390,7 +401,7 @@ export class RoadFloor {
     lots.grit = pick((v) => v >= .02);
     const several: Record<string, number> = { rock: 2, cobble: 2, grit: 2, litter: 3 };
     for (const [name, list] of Object.entries(lots)) {
-      const shapes = this.shapes[name], kinds = several[name] ?? 1, stony = name in { rock: 1, cobble: 1, grit: 1, chips: 1 };
+      const shapes = (this.plain ? this.plainShapes : this.shapes)[name], kinds = this.plain ? 1 : several[name] ?? 1, stony = name in { rock: 1, cobble: 1, grit: 1, chips: 1 };
       for (let k = 0; k < kinds; k++) {
         const mine: number[] = [];
         for (let i = k; i * LOT < list.length; i += kinds) mine.push(...list.subarray(i * LOT, (i + 1) * LOT));
