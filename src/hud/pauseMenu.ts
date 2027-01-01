@@ -1,4 +1,5 @@
 // Atmospheric native <dialog> Pause Menu overlay matching the Altai / Direction D rally UI.
+import { WEATHER_NAMES, WEATHERS, type WeatherKind } from '../world/weather';
 import { fmtDelta, fmtTime } from './playgroundHud';
 
 export interface PauseSnapshot {
@@ -11,6 +12,7 @@ export interface PauseSnapshot {
   muted: boolean;
   cameraName: string;
   assistOn: boolean;
+  weather: WeatherKind;
 }
 
 export interface PauseActions {
@@ -20,6 +22,7 @@ export interface PauseActions {
   onToggleMute: () => boolean;
   onCycleCamera: () => string;
   onToggleAssist: () => boolean;
+  onWeather: (kind: WeatherKind) => void;
 }
 
 const CONTROLS_LIST: readonly [string, string][] = [
@@ -90,7 +93,7 @@ export class PauseMenu {
     this.dialog.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
       if (!btn) return;
-      this.handleAction(btn.dataset.act!);
+      this.handleAction(btn.dataset.act!, btn.dataset.kind);
     });
 
     this.dialog.addEventListener('keydown', (e) => {
@@ -135,8 +138,13 @@ export class PauseMenu {
     if (this.dialog.open) this.dialog.close();
   }
 
-  private handleAction(act: string): void {
+  private handleAction(act: string, kind?: string): void {
     switch (act) {
+      case 'weather':
+        if (this.snapshot) this.actions.onWeather(this.snapshot.weather = kind as WeatherKind);
+        this.renderDetail();
+        this.detailEl.querySelector<HTMLButtonElement>(`[data-kind="${kind}"]`)?.focus();
+        break;
       case 'resume':
         this.close();
         break;
@@ -196,6 +204,10 @@ export class PauseMenu {
         <button type="button" class="pause-opt" data-act="toggle-mute"><span>Ton</span><strong>${s.muted ? 'Aus' : 'Ein'}</strong></button>
         <button type="button" class="pause-opt" data-act="cycle-camera"><span>Kamera</span><strong>${s.cameraName}</strong></button>
         <button type="button" class="pause-opt" data-act="toggle-assist"><span>Traktionshilfe</span><strong>${s.assistOn ? 'Ein' : 'Aus'}</strong></button>
+      </div>
+      <h2 class="pause-detail-title pause-weather-title">Wetter</h2>
+      <div class="pause-weather" role="group" aria-label="Wetter">
+        ${WEATHERS.map((k) => `<button type="button" class="pause-opt" data-act="weather" data-kind="${k}" aria-pressed="${k === s.weather}"><span>${WEATHER_NAMES[k]}</span></button>`).join('')}
       </div>
     `;
   }

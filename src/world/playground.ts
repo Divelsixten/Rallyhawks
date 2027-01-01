@@ -13,6 +13,7 @@ import { railed, railRuns, Rails, type RailRun } from './rails';
 import { courseMarks } from './courseMarks';
 import { Deadwood } from './deadwood';
 import { forestAt, plantForest, type Tree } from './forest';
+import { Felling } from './felling';
 import { still } from '../look/still';
 import { Bridge } from './bridge';
 import { buildLake } from './lake';
@@ -283,6 +284,7 @@ export interface Playground {
   soil: Soil;
   soils: Soils;
   trees: Tree[];
+  felling: Felling;
   reeds: Reeds;
   /** The waves the wheels make in the lake. */
   ripples: Ripples;
@@ -371,7 +373,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   tread(baked.maskTex, [...village.worn, ...airfield.worn]);
   const wayside = new Wayside(course, dem.course, heightAt, [main, forks], detail, rapier, world);
   const runs = railRuns(course, forest, heightAt), rails = new Rails(course, runs, heightAt, [forks], detail, rapier, world);
-  const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
+  const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees], felling = new Felling(trees, heightAt);
   const ripples = new Ripples(), lake = buildLake(ground, reach * .75, ripples);
   const bridge = new Bridge(course, heightAt, detail, rapier, world);
   const shore = buildShore(heightAt, [main, forks], course.bridge, stones, rapier, world);
@@ -400,7 +402,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const spawnPos = new THREE.Vector3(start.x, heightAt(start.x, start.z) + .35, start.z);
   const spawnYawDeg = Math.atan2(start.tz, start.tx) * 180 / Math.PI;
   return {
-    group, boulders, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, surfaceAt, heightAt,
+    group, boulders, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
@@ -418,6 +420,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
       wayside.collide(car, dt);
       rails.collide(car, dt);
       boulders.update(car, dt);
+      felling.step(car, dt);
       const v = car.body.linvel(), up = soil.hop(car.wheels, v, dt);
       if (up) car.body.setLinvel({ x: v.x, y: Math.max(v.y, 0) + up, z: v.z }, true);
       soil.track.slabs?.step(dt);

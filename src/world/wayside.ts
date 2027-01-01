@@ -17,6 +17,9 @@ const X = new THREE.Vector3(1, 0, 0);
 /** How far the crossbar of each kind of pole has turned (rad), and which insulators are gone. */
 const WORN: { roll: number; gone: number[]; brace?: boolean }[] = [{ roll: .015, gone: [] }, { roll: -.11, gone: [2] }, { roll: .06, gone: [0], brace: true }];
 
+/** The strut that props some of them: its middle, half its length and how it leans towards the pole. */
+const BRACE = { at: [0, 2.6, 1.35] as [number, number, number], half: 2.9, tilt: -.46 };
+
 /** A larch pole, grey and crooked after fifty years, bound to a concrete stub with rusty wire. Crossbar along z. */
 function pole(kind: number): THREE.BufferGeometry {
   const r = mulberry32(911 + kind * 7), m = new Mesher(r), { roll, gone, brace } = WORN[kind], old = (): Rgb => { const k = .27 + r() * .14; return [k, k * .99, k * .97]; };
@@ -37,7 +40,7 @@ function pole(kind: number): THREE.BufferGeometry {
   m.at(.21, 0, 0, 0, () => m.box(0, .5, 0, .17, 2.7, .19, PLASTER, [.36, .35, .32], 'y', 'b'), 0, .02);
   const rust: Rgb = [.3, .22, .17];
   for (const y of [1, 1.07, 1.52, 1.6]) m.at(.06, y, 0, 0, () => m.box(0, 0, 0, .36, .022, .33, TIN, rust), (r() - .5) * .07, (r() - .5) * .07);
-  if (brace) m.at(0, 2.6, 1.35, 0, () => timber(-2.9, 2.9, .1, .075, .03), -.46);
+  if (brace) m.at(...BRACE.at, 0, () => timber(-BRACE.half, BRACE.half, .1, .075, .03), BRACE.tilt);
   m.at(.11, TOP - .12, 0, 0, () => {
     m.box(0, 0, 0, .1, .12, 2 * ARM + .24, WOOD, old(), 'z');
     m.at(-.01, -.35, .36, 0, () => m.box(0, 0, 0, .035, .95, .035, TIN, rust, 'y'), .85);
@@ -89,7 +92,7 @@ type Height = (x: number, z: number) => number;
 function powerLine(course: Course, wires: CourseData['wires'], height: Height, roads: PathIndex[], detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
   const group = new THREE.Group(), r = mulberry32(5519), o = new THREE.Object3D(), poles: [number, THREE.Matrix4][] = [], line: number[] = [];
   group.name = 'wayside';
-  const a = new THREE.Vector3(), b = new THREE.Vector3(), p = new THREE.Vector3(), q = new THREE.Vector3();
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), p = new THREE.Vector3(), q = new THREE.Vector3(), turn = new THREE.Quaternion();
   /** Where wire `i` hangs on a pole of some kind: its bar may have turned. */
   const hold = (v: THREE.Vector3, i: number, [kind, m]: [number, THREE.Matrix4]) => v.set(0, .2, WIRES[i]).applyAxisAngle(X, WORN[kind].roll).add(p.set(.11, TOP - .12, 0)).applyMatrix4(m);
   const strand = (at: (t: number, v: THREE.Vector3) => THREE.Vector3) => { for (let k = 0; k < 10; k++) line.push(...at(k / 10, p).toArray(), ...at((k + 1) / 10, q).toArray()); };
@@ -106,7 +109,13 @@ function powerLine(course: Course, wires: CourseData['wires'], height: Height, r
       o.updateMatrix();
       const here: [number, THREE.Matrix4] = [kind, o.matrix.clone()];
       poles.push(here);
-      world.createCollider(rapier.ColliderDesc.cylinder(4, .16).setTranslation(x, o.position.y + 4, z));
+      // they lean, and so does what one runs into
+      const mid = a.set(0, 4, 0).applyMatrix4(o.matrix);
+      world.createCollider(rapier.ColliderDesc.cylinder(4, .16).setTranslation(mid.x, mid.y, mid.z).setRotation(o.quaternion));
+      if (WORN[kind].brace) {
+        const at = a.set(...BRACE.at).applyMatrix4(o.matrix);
+        world.createCollider(rapier.ColliderDesc.cylinder(BRACE.half, .11).setTranslation(at.x, at.y, at.z).setRotation(turn.setFromAxisAngle(X, BRACE.tilt).premultiply(o.quaternion)));
+      }
       if (last) for (let w = 0; w < WIRES.length; w++) {
         hold(a, w, last);
         hold(b, w, here);

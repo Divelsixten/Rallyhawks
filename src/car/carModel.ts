@@ -183,12 +183,11 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     }
     if (glass) {
       scratched = scratchedGlass(glass, mulberry32(31));
-      scratched.position.y -= LOW;
       const dirt = dirtyGlass(glass);
       const named = (what: RegExp) => { const all: THREE.Mesh[] = []; gltf.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && what.test((m.material as THREE.Material).name)) all.push(m); }); return all; };
       glazing = new Glazing(glass, [scratched, dirt], named(/_glass_|^lights$/), named(DECALS));
-      glazing.cracks.position.y -= LOW;
-      dirt.position.y -= LOW;
+      // not before: the glazing tells by its place which window a triangle belongs to
+      for (const m of [scratched, dirt, glazing.cracks]) m.position.y -= LOW;
       shell.add(scratched, dirt, glazing.cracks);
       panes = [glass, scratched, dirt];
     }
