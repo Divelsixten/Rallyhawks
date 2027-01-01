@@ -4,6 +4,8 @@
 
 The sky (`public/assets/sky.webp`) is **[Table Mountain 1 (Pure Sky)](https://polyhaven.com/a/table_mountain_1_puresky)** by Greg Zaal and Jarod Guest, Poly Haven, [CC0](https://creativecommons.org/publicdomain/zero/1.0/). Changes: cropped, turned, tone-mapped (`tools/convert/sky.py`).
 
+The mountains on the skyline (`public/assets/mountains.webp`, `mountains.json`) are painted by the game's own tool (`tools/convert/mountains.py`) from the heights of the [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) (Mapzen/Tilezen), which the relief around the track comes from as well. Terrain Tiles contain SRTM and GMTED2010 data courtesy of the U.S. Geological Survey, and ETOPO1 courtesy of NOAA. [All sources](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
+
 Bark and spruce twigs (`public/assets/bark.webp`, `public/assets/twigs.webp`) come from Poly Haven as well, all [CC0](https://creativecommons.org/publicdomain/zero/1.0/): [Tree Bark 03](https://polyhaven.com/a/tree_bark_03) and [Bark Brown 01](https://polyhaven.com/a/bark_brown_01) by Rob Tuytel, [Pine Bark](https://polyhaven.com/a/pine_bark) by Dimitrios Savva, [Sakura Bark](https://polyhaven.com/a/sakura_bark) by Charlotte Baglioni and the twigs of [Fir Tree 01](https://polyhaven.com/a/fir_tree_01) by Rob Tuytel and Rico Cilliers. Changes: recoloured, the twigs composed into boughs, birch marks added (`tools/convert/foliage.py`).
 
 The grass (`public/assets/grass.webp`) is composed from blades and panicles of [Grass Medium 01](https://polyhaven.com/a/grass_medium_01) by Rob Tuytel and Rico Cilliers and [Grass Medium 02](https://polyhaven.com/a/grass_medium_02) by Rico Cilliers, Poly Haven, CC0 (`tools/convert/grass.py`).

@@ -110,6 +110,7 @@ All of them share the gusts of `breeze` in `meadow.ts`.
 - The season is early summer, when the poppies bloom: colours of the grass in `meadow.ts`, of the leaves in `forest.ts`.
 - The chase camera (`KEEP` in `chaseCamera.ts`) never comes nearer than 5 m to the car's middle or lower than 2.1 m above it.
 - `src/world/sky.ts`: a photographed sky (`public/assets/sky.webp`, made by `tools/convert/sky.py` from a Poly Haven HDRI) with its sun turned to the game's. The lake reflects it. The clouds do not move. Another panorama needs its sun near 13 degrees of elevation, like the sun in `conditions.json`.
+- `src/world/mountains.ts`: the ranges on the skyline are real ones, the Kuray basin in the Altai with the North Chuya range, seen from its floor. `tools/convert/mountains.py` paints them from public elevation data (about a minute, `--draft <name>` for a quick look) with the light, the shadows and the haze of `conditions.json`: run it again after a change of the sun there; a test compares the two. Three ranges stand behind each other as rings 7 to 8.6 km away, one draw in all. They leave no depth, so the post chain takes them for sky. Without the picture `panorama.ts` shows its own plain ranges.
 - `src/look/mirror.ts` draws shore, trees and car once more from below the lake, into a picture of .33 to .5 of the screen's width (`mirror` in `quality.ts`). It only runs while water lies ahead of the camera, keeps the shadow maps as they are, and leaves out low plants, ground and particles. The reed has a plain stand of its own there (`MIRROR_LAYER`). Without it the lake shows the plain sky.
 - `src/world/ripples.ts` is a wave tank of 16 m around the car. Wheels push water, spray falls back into it, and foam stays in the track. It is for the eye only; the physics does not read it.
 - `src/world/square.ts` builds the monument and the shop on the village square and loads the downloaded models (`public/assets/village.glb`, made by `tools/convert/props.mjs`). The village drives the same if they fail to load; their colliders come from `PROPS`.
@@ -849,7 +850,7 @@ The quality tiers are in `src/look/quality.ts`:
 - Attributes that change use `ON_CHANGE` (`src/look/buffers.ts`), never `DynamicDrawUsage`:
   three uploads those in full for every frame, changed or not.
 - Terrain chunks that are all far away are drawn in blocks of 3 × 3. The panorama is drawn
-  in 12 sectors, so the ones behind the camera are culled.
+  in 9 sectors, so the ones behind the camera are culled.
 - The low tier (`plants.plain` in `quality.ts`) uses simpler reed and stones, one batch for
   each kind of thing on a road tile, and fine soil only close to the car.
 

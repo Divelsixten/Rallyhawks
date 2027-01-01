@@ -53,6 +53,7 @@ import { GrassField } from './world/grass';
 import { PoppyField } from './world/poppies';
 import { loadPuffs } from './fx/materials';
 import { loadStones } from './world/stones';
+import { loadMountains } from './world/mountains';
 import { loadFoliage } from './world/foliage';
 import { loadSky } from './world/sky';
 import { startPlaygroundAudio, type AudioHandle } from './audio';
@@ -99,7 +100,7 @@ async function main() {
   scene.add(playground.group);
 
   // a village without its parked cars, a sky without clouds or painted twigs is no reason not to drive
-  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e))]);
+  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e))]);
   scene.add(model.root);
   const lean = new BodyLean(), dirt = new Dirt(), wipers = new Wipers();
   const passenger = model.seat ? await Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)) : null;
