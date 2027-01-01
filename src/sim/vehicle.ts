@@ -424,7 +424,7 @@ export class Vehicle {
 
   /** The puddle under a wheel. Its edge is soft: a tyre is longer than the rim of a puddle. */
   private wade(w: WheelState, dt: number): void {
-    const water = w.surface === 'water' || w.surface === 'rock' ? 0 : Math.max(0, this.standing!(w.contactPoint.x, w.contactPoint.z));
+    const water = w.surface === 'water' || w.surface === 'rock' ? 0 : Math.max(0, this.standing!(w.contactPoint.x, w.contactPoint.z) || 0);
     w.deep += (water - w.deep) * (1 - Math.exp(-dt / .035));
     if (w.deep < .001) { w.deep = w.afloat = 0; w.wading = Math.max(0, w.wading - 2 * dt); return; }
     w.wading += dt;

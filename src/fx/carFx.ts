@@ -18,8 +18,8 @@ const STALKS = ['#dcc078', '#cdb066', '#b9a552', '#93a046', '#74893a'];
 const CLODS = ['#2b1a11', '#38241a', '#4a3021', '#63442d'];
 
 /** The haze of water that tyres tear off a wet road: clean off concrete, tinted by what it washes out of gravel. */
-const HAZE = ['#c9d0d4', '#bcc4c9'], SILT = ['#b3aa9c', '#a69b8b'];
-const HAZE_PUFF: Pick<DustSurface, 'size0_cm' | 'size1_cm' | 'life_s'> = { size0_cm: [16, 30], size1_cm: [150, 330], life_s: [.6, 1.5] };
+const HAZE = ['#c9d0d4', '#bcc4c9'], SILT = ['#bdbab4', '#aeaaa2'];
+const HAZE_PUFF: Pick<DustSurface, 'size0_cm' | 'size1_cm' | 'life_s'> = { size0_cm: [24, 44], size1_cm: [170, 340], life_s: [.6, 1.4] };
 /** How much of it each ground gives; soil and grass swallow the water. */
 const HAZES: Partial<Record<Surface, number>> = { tarmac: 1, rock: 1, gravel: .8, dirt: .3, grass: .12 };
 /** Water of a puddle: clear, and with the mud that it stood on. */
@@ -256,10 +256,10 @@ export class CarFx {
     if (much < .01) return;
     const at = this.v2.set(w.contactPoint.x - F.x * .36 + R.x * out * .05, w.contactPoint.y + .06, w.contactPoint.z - F.z * .36 + R.z * out * .05), cols = clean ? this.cols('haze', HAZE) : this.cols('silt', SILT);
     this.hazeAcc[i] += (rear ? 44 : 16) * (.35 + .65 * fast) * Math.min(1, much * 3) * dt;
-    for (; this.hazeAcc[i] >= 1; this.hazeAcc[i]--) this.puff(at, (.1 + .36 * much) * rng.range(.6, 1.15), cols, HAZE_PUFF, .34, V, R.x * out * .7, R.z * out * .7, 7, .05, .6 + .5 * fast);
+    for (; this.hazeAcc[i] >= 1; this.hazeAcc[i]--) this.puff(at, (.12 + .36 * much) * rng.range(.6, 1.15), cols, HAZE_PUFF, .66, V, R.x * out * .7, R.z * out * .7, 7, .05, .6 + .5 * fast);
     // and the drops that the tread flings off its back
-    if (!this.pools.spray || rng.next() > (rear ? 46 : 30) * much * this.spray * dt) return;
-    const size = rng.range(.1, .24) * (.6 + .6 * fast), ago = rng.range(0, dt), up = rng.range(.4, 1.1) + 2.4 * fast * rng.next();
+    if (!this.pools.spray || rng.next() > (rear ? 75 : 40) * much * this.spray * dt) return;
+    const size = rng.range(.14, .34) * (.6 + .6 * fast), ago = rng.range(0, dt), up = rng.range(.4, 1.1) + 2.4 * fast * rng.next();
     this.pools.spray.emit({
       x: at.x - V.x * ago, y: at.y + up * ago, z: at.z - V.z * ago, vx: V.x * rng.range(.35, .6) + R.x * out * rng.range(-.2, .9), vy: up, vz: V.z * rng.range(.35, .6) + R.z * out * rng.range(-.2, .9),
       life: rng.range(.25, .5), size0: size, size1: size * 2.6, stretch: 1.5, r: 1, g: 1, b: 1, opacity: .28 + .3 * much, gravity: 9.8, drag: 1, fadeIn: .08, fadeOutStart: .4,
@@ -270,21 +270,21 @@ export class CarFx {
   private fan(veh: Vehicle, i: number, deep: number, dt: number): void {
     const V = veh.velocity, force = Math.min(1, Math.hypot(V.x, V.z) / 24);
     if (force < .07 || !this.pools.spray) return;
-    this.sprayAcc[i] += (i < 2 ? 24 + 150 * force : 12 + 62 * force) * this.spray * ramp(deep, .003, .04) * dt;
+    this.sprayAcc[i] += (i < 2 ? 26 + 190 * force : 12 + 66 * force) * this.spray * ramp(deep, .003, .035) * dt;
     for (; this.sprayAcc[i] >= 1; this.sprayAcc[i]--) this.sheet(veh, i, force, deep, this.rng.range(0, dt));
   }
 
   private sheet(veh: Vehicle, i: number, force: number, deep: number, ago: number): void {
     const { velocity: V, forward: F, right: R } = veh, w = veh.wheels[i], rng = this.rng, front = i < 2, much = .45 + .55 * ramp(deep, .01, .07), mist = rng.next() < .28;
     // most of it leaves outwards, a little under the car, and the edge of the sheet rises highest
-    const edge = rng.next(), out = (i % 2 ? 1 : -1) * (rng.next() < .14 ? -.5 : 1) * (front ? 1 : .55), side = (.5 + (1.2 + 5 * force) * much * (.25 + .75 * edge)) * out, up = (.35 + 4.4 * force * much * (.25 + .75 * edge) * rng.range(.6, 1.1)) * (front ? 1 : .7);
+    const edge = rng.next(), out = (i % 2 ? 1 : -1) * (rng.next() < .14 ? -.5 : 1) * (front ? 1 : .55), side = (.5 + (1.2 + 5 * force) * much * (.25 + .75 * edge)) * out, up = (.35 + 5.3 * force * much * (.25 + .75 * edge) * rng.range(.6, 1.1)) * (front ? 1 : .7);
     const along = rng.range(.3, .68), clean = w.surface === 'tarmac' || w.surface === 'rock', muddy = mist ? .25 : clean ? .2 * rng.next() : .35 + .65 * rng.next(), size = lerp(.14, .48, force * much) * rng.range(.7, 1.35) * (mist ? 1.7 : 1);
     const tint = (k: 0 | 1 | 2): number => lerp(CLEAR[k], MUDDY[k], muddy), y = w.contactPoint.y + deep;
     this.pools.spray!.emit({
       x: w.contactPoint.x + F.x * .08 + R.x * out * .13 - V.x * ago, y: y + .02 + up * ago, z: w.contactPoint.z + F.z * .08 + R.z * out * .13 - V.z * ago,
       vx: V.x * along + R.x * side + rng.range(-.35, .35), vy: up, vz: V.z * along + R.z * side + rng.range(-.35, .35),
       life: Math.min(1.1, 2 * up / 9.8 + .14) * (mist ? 1.4 : 1), size0: size, size1: size * rng.range(2.4, 3.8), stretch: mist ? 1.1 : 1.7, r: tint(0), g: tint(1), b: tint(2),
-      opacity: lerp(.45, .95, force * much), gravity: mist ? 5 : 9.8, drag: mist ? 1.8 : .7, emissive: mist ? 1 : 0, fadeIn: .06, fadeOutStart: .5,
+      opacity: lerp(.5, 1, force * much), gravity: mist ? 5 : 9.8, drag: mist ? 1.8 : .7, emissive: mist ? 1 : 0, fadeIn: .06, fadeOutStart: .5,
     });
   }
 

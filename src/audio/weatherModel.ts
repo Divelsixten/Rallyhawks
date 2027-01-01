@@ -34,7 +34,7 @@ export function weatherMix(w: Weathered): WeatherMix {
 /** A flash `far` metres away: seconds until it is heard, how loud, nothing above `bright` (Hz), and whether it cracks or only rolls. */
 export function thunderAt(far: number): { late: number; level: number; bright: number; near: boolean } {
   const d = Math.max(0, far) || 0;
-  return { late: d / 340, level: 1.5 / (1 + d / 900), bright: 190 + 9000 * Math.exp(-d / 520), near: d < 1300 };
+  return { late: d / 340, level: 2.4 / (1 + d / 800), bright: 190 + 9000 * Math.exp(-d / 520), near: d < 1300 };
 }
 
 /** To a loudness (rms), with single peaks rounded off. */
