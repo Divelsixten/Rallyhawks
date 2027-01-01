@@ -267,6 +267,8 @@ export class Glazing {
   /** The pieces of broken lamps, for the same place as `cracks`. They follow dents by themselves (`settle`), so they must not be dented. */
   readonly shards: THREE.Group;
   readonly webs: Web[] = [];
+  /** Blows that are not drawn yet. */
+  private readonly due = new Set<Web>();
   readonly picture = new CrackPicture();
   private readonly map: THREE.DataTexture;
   private readonly broken: Cutout;
@@ -322,9 +324,7 @@ export class Glazing {
     const fresh = !near || (this.webs.length < 5 && Math.hypot(near.u - u, near.v - v) > .13);
     if (!fresh) near.force = Math.min(1.5, near.force + .6 * force);
     else this.webs.push({ u, v, force, seed: 1 + Math.floor((u + 2) * 7919 + v * 104729) });
-    this.picture.draw(near && !fresh ? near : this.webs[this.webs.length - 1]);
-    this.map.needsUpdate = true;
-    this.show();
+    this.due.add(near && !fresh ? near : this.webs[this.webs.length - 1]);
   }
 
   /** The pane bursts. */
@@ -341,9 +341,31 @@ export class Glazing {
   lamp(lamp: Lamp): LampState { return this.lamps.state(lamp); }
 
   /** Call when dents have moved the metal round a broken lamp. */
-  settle(): void { this.lamps.settle(true); }
+  settle(): void { this.lamps.settle(true, 1); }
+
+  /** Once a frame: draws one blow on the windscreen or cuts one lamp, for a crash has enough to do in its first frame. */
+  step(): void {
+    const [web] = this.due;
+    if (!web) return this.lamps.step();
+    this.due.delete(web);
+    this.picture.draw(web);
+    this.map.needsUpdate = true;
+    this.show();
+  }
+
+  /** Break and mend some glass behind the boot screen: code that has never run is slow, and the first crash would stutter. */
+  rehearse(): void {
+    for (let i = 0; i < 2; i++) {
+      this.hit('windscreen', LOW.clone().addScaledVector(UP, .3), .6);
+      for (const l of ['frontLeft', 'extraRightTop'] as const) this.breakLamp(l, new THREE.Vector3(1.9, .6, 0), .5);
+      this.step();
+      this.lamps.settle();
+      this.reset();
+    }
+  }
 
   reset(): void {
+    this.due.clear();
     if (this.webs.length) {
       this.webs.length = 0;
       this.picture.clear();

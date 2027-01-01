@@ -63,6 +63,11 @@ export class CarEvents {
 
   constructor(private cfg: CarEventsConfig = DEFAULT_CAR_EVENTS) {}
 
+  /** The car is put somewhere else (reset, recover, restart), however near: the speed it loses is no crash. */
+  snap(): void {
+    this.prevP.set(1e9, 0, 0);
+  }
+
   /** Once per physics step (before it), with the state the last step left. */
   step(veh: Vehicle, dt: number): void {
     const v = veh.velocity, p = veh.position;
@@ -76,7 +81,7 @@ export class CarEvents {
     } else {
       this.air = 0;
       this.maxFall = 0;
-      this.pending = false;
+      this.pending = this.marked = false;
       this.inWater = false;
     }
     this.prevV.copy(v);

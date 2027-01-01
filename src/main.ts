@@ -147,6 +147,8 @@ async function main() {
       dents.scrape(at, dir, .5, wide + .1, .35);
     };
   }
+  // a door takes its window along
+  fxEvents.on('panel', ({ panel, what }) => { if (what === 'tear' && (panel === 'doorLeft' || panel === 'doorRight')) damage.glass[panel] = 'gone'; });
   const repair = () => {
     damage.repair();
     dents?.repair();
@@ -165,9 +167,12 @@ async function main() {
 
   let lastAirPeak = 0;
   let airHoldTimer = 0;
+  const carEvents = new CarEvents();
   const { clock, recover } = attachCircuit(sim, arcade, playground, () => {
     chase.snap();
     wheelDamage.snap();
+    carEvents.snap();
+    panels?.snap();
     lastAirPeak = airHoldTimer = 0;
   });
   const feel = new GroundFeel(), watch = sim.onStep;
@@ -199,7 +204,6 @@ async function main() {
 
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, playground.detail, { enabled: params.get('fx') !== '0', dampAt: playground.woodsAt });
   fx.setQuality(look.qualityName);
-  const carEvents = new CarEvents();
   carEvents.onHit = beat;
   carEvents.waterAt = playground.waterAt;
 
@@ -233,6 +237,7 @@ async function main() {
   for (const p of plants) p.update(chase.camera);
   look.update(0, sim.renderPos, innerWidth, innerHeight, chase.lens);
   fx.warmup();
+  glazing?.rehearse();
   const hideAgain = auto ? null : showEverything(scene); // auto quality has not chosen yet: see `lift`
   look.render();
   mirror.render(chase.camera, 1, look.freezeShadows, true);
@@ -361,7 +366,7 @@ async function main() {
       wipers.step(dt, dirt.glass, dirt.arrival, dirt.dry);
       model.wipers.pose(wipers.swing);
       showFilm(wipers);
-      model.jets?.show(wipers.jet, dt);
+      model.jets?.show(panels?.hinges.all.bonnet.torn ? 0 : wipers.jet, dt); // the nozzles are on the bonnet
     }
     if (switches) {
       const { board } = switches;
@@ -376,6 +381,7 @@ async function main() {
       // broken lamps are cut again from the bent metal
       if (!dents.busy) glazing?.settle();
     }
+    glazing?.step();
     model.root.updateMatrixWorld(true);
     postU.toCar.value.copy(model.root.matrixWorld).invert();
 

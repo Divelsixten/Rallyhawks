@@ -81,6 +81,11 @@ export class CrashAudio {
         }
       }),
       events.on('lamp', (e) => this.play('lamp', .6, 1, this.body, e.pos, .01 + .03 * Math.random())),
+      events.on('panel', ({ panel, what }) => {
+        if (what !== 'tear' || (panel !== 'doorLeft' && panel !== 'doorRight')) return;
+        this.gone.add(panel);
+        this.open = draught(this.gone);
+      }),
       events.on('repair', () => {
         this.worn = this.open = this.heat = this.hush = this.tired = 0;
         this.gone.clear();

@@ -113,6 +113,29 @@ describe('broken glass', () => {
     expect(lamps.state('extraRightLow').stage).toBe('whole');
   });
 
+  it('sends a mended lamp to the graphics card even if the next one breaks first, and cuts one lamp a frame', () => {
+    const { lamps: [front], glazing } = build(), from = (z: number) => at(1.9, .6, z), edges = glazing.shards.getObjectByName('lamp-cracks') as THREE.Mesh, pos = edges.geometry.getAttribute('position') as THREE.BufferAttribute;
+    glazing.breakLamp('frontLeft', from(-.55), .5);
+    glazing.step();
+    const [sent] = pos.updateRanges;
+    expect(pos.array.subarray(sent.start, sent.start + sent.count).some((v) => v !== 0)).toBe(true);
+    pos.clearUpdateRanges(); // as the renderer does after sending
+    glazing.reset();
+    glazing.breakLamp('frontRight', from(.55), .5);
+    glazing.step();
+    expect(pos.updateRanges.some((r) => r.start === sent.start)).toBe(true);
+    expect(pos.array.subarray(sent.start, sent.start + sent.count).every((v) => v === 0)).toBe(true);
+    glazing.reset();
+    const whole = drawn(front);
+    glazing.breakLamp('frontLeft', from(-.55), 1);
+    glazing.breakLamp('frontRight', from(.55), 1);
+    glazing.step();
+    const one = drawn(front);
+    glazing.step();
+    expect(whole - one).toBeGreaterThan(0);
+    expect(one - drawn(front)).toBeGreaterThan(0);
+  });
+
   it('breaks no two lamps alike', () => {
     const box = new THREE.Box3(at(1.8, .58, -.1), at(1.8, .74, .1)), cut = (seed: number) => JSON.stringify(pieces({ at: at(1.8, .66, 0), harm: .6, seed }, box).map((p) => p.corners));
     expect(cut(1)).not.toBe(cut(2));
@@ -124,13 +147,14 @@ describe('broken glass', () => {
     let last = 0;
     for (const force of [.1, .4, .8]) {
       glazing.hit('windscreen', at(.6, 1.1, .3), force);
+      glazing.step();
       expect(amount()).toBeGreaterThan(last * 1.3);
       last = amount();
     }
     expect(glazing.webs).toHaveLength(1);
     glazing.hit('doorLeft', at(0, 1, -.7), 1); // tempered: whole or gone
     expect(glazing.webs).toHaveLength(1);
-    for (let i = 0; i < 20; i++) glazing.hit('windscreen', at(.6, .95 + .018 * i, Math.sin(i * 7) * .6), 1);
+    for (let i = 0; i < 20; i++) { glazing.hit('windscreen', at(.6, .95 + .018 * i, Math.sin(i * 7) * .6), 1); glazing.step(); }
     expect(glazing.webs.length).toBeLessThanOrEqual(5);
     glazing.reset();
     expect(amount()).toBe(0);
@@ -142,7 +166,7 @@ describe('broken glass', () => {
       for (let u = -.64; u < .1; u += .002) for (let v = .08; v < .42; v += .002) if (inside === inSight(u, v) > .1) { const p = picture.at(u, v); line += p.line; milk += p.milk; n++; }
       return { line: line / n, milk: milk / n };
     };
-    for (let k = 0; k < 4; k++) for (const [y, z] of [[1.09, -.35], [1.05, -.6], [1.15, -.1], [1, -.3], [1.09, .1], [1.2, -.35]]) glazing.hit('windscreen', at(.6, y, z), 1);
+    for (let k = 0; k < 4; k++) for (const [y, z] of [[1.09, -.35], [1.05, -.6], [1.15, -.1], [1, -.3], [1.09, .1], [1.2, -.35]]) { glazing.hit('windscreen', at(.6, y, z), 1); glazing.step(); }
     for (const w of glazing.webs) expect(inSight(w.u, w.v)).toBe(0);
     const road = mean(true), around = mean(false);
     expect(road.line).toBeLessThan(.06);

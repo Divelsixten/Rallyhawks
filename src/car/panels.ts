@@ -222,6 +222,9 @@ export class Panels {
   }
 
   /** Once per physics step. Nothing to do while everything is shut. */
+  /** The car is put somewhere else: what it does then throws no door. */
+  snap(): void { this.before.x = Infinity; }
+
   step(car: Carrier, dt: number): void {
     this.car = car;
     if (!this.hinges.busy) { this.before.x = Infinity; return; }

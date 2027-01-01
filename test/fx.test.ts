@@ -271,6 +271,14 @@ describe('car events', () => {
     v.position.x += 50;
     v.velocity.set(0, 0, 0);
     for (let i = 0; i < 40; i++) ce.step(v, dt);
+    // put back onto the road from two metres beside it
+    v.velocity.set(28, 0, 0);
+    ce.snap();
+    for (let i = 0; i < 40; i++) ce.step(v, dt);
+    v.position.x += 2;
+    v.velocity.set(0, 0, 0);
+    ce.snap();
+    for (let i = 0; i < 40; i++) ce.step(v, dt);
     off();
     expect(got.length).toBe(1);
   });
