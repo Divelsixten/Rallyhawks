@@ -6,6 +6,7 @@ import * as THREE from 'three/webgpu';
 import { attribute, cameraPosition, dFdx, dFdy, length, mix, positionWorld, saturate, smoothstep, texture, uv, vec2 } from 'three/tsl';
 import { publicUrl } from '../data';
 import { fogPixel } from '../look/fog';
+import { loadHills } from './hills';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -90,7 +91,10 @@ export function whenMountains(f: () => void): void {
   if (mountains.visible) f(); else waiting.push(f);
 }
 
-export async function loadMountains(): Promise<void> {
+/** The ranges, and the hills in front of them. Either does without the other. */
+export const loadMountains = (): Promise<unknown> => Promise.all([loadRanges(), loadHills().catch((e) => console.warn('hills', e))]);
+
+async function loadRanges(): Promise<void> {
   const [meta, map] = await Promise.all([
     fetch(publicUrl('assets/mountains.json')).then((r) => { if (!r.ok) throw new Error(`mountains.json: ${r.status}`); return r.json() as Promise<RangesMeta>; }),
     new THREE.TextureLoader().loadAsync(publicUrl('assets/mountains.webp')),
