@@ -15,7 +15,7 @@ import {
   SURFACE_TIRE_PROFILE, applyInputCurve, applyLoadSensitivity, applyLsDiff, computeDynamicWheelLoads, pacejkaGrip,
 } from './tireModel';
 import {
-  computeDriftForwardPush, computeLandingBoostDuration, computeLaunchImpulse, computeMagneticDownforce,
+  computeDriftForwardPush, computeLandingBoostDuration, computeStick,
 } from './arcadeHero';
 
 export interface DriverInput {
@@ -143,7 +143,12 @@ export const TYRE = {
   slipAngleRefSpeed: 1.5,
   rollingResistance: 0.012, // share of the load
   suspensionHz: 1.8, // natural frequency per corner; Chaos' spring rates don't map 1:1 (handoff §5.1)
-  bumpStopRate: 8, // x the spring rate past full compression
+  /** The rubber stop: where it starts (share of the travel), how much stiffer than the spring it gets, and what it gives back. */
+  bumpStart: .55, bumpStopRate: 9, bumpReturn: .25,
+  /** Most a wheel can push up (x its share of the weight): a kerb or a hard landing does not catapult the car. */
+  mostLoad: 5,
+  /** Over a crest: drop of the wheels (m) at which the whole help with the grip holds the car down, its strength, and extra weight in the air (g). */
+  hangDrop: .04, hangPull: 1.5, airWeight: .2,
   wheelInertia: 0.8, // kg m^2 per wheel (tyre + rim + hub + brake)
   engineInertia: 0.05, // kg m^2, reflected through the gearing to the driven wheels
   /** Chaos wheel traction control: drive torque cap over what the tyre passes on. */
@@ -256,7 +261,6 @@ export class Vehicle {
   /** Remaining duration (s) of landing compression speed + grip boost reward. */
   compressionBoostTimer = 0;
   private prevAirTime = 0;
-  private launchCooldown = 0;
   private wasGrounded = true;
   clutchKickTimer = 0;
   private prevFwdSpeed = 0;
@@ -419,7 +423,7 @@ export class Vehicle {
     this.hasPrevAccel = false;
     this.clutchKickTimer = this.clutchKickCooldown = 0;
     this.prevClutchKick = false;
-    this.airTime = this.compressionBoostTimer = this.prevAirTime = this.launchCooldown = 0;
+    this.airTime = this.compressionBoostTimer = this.prevAirTime = 0;
     this.wasGrounded = true;
     this.readBody();
   }
@@ -464,28 +468,12 @@ export class Vehicle {
   }
 
   private updateArcadeHero(dt: number): void {
-    if (this.launchCooldown > 0) this.launchCooldown = Math.max(0, this.launchCooldown - dt);
     if (this.compressionBoostTimer > 0) this.compressionBoostTimer = Math.max(0, this.compressionBoostTimer - dt);
 
     const grounded = this.wheelsInContact >= 1;
     // Track airtime & reward big landings with a snappy compression speed/grip boost!
     if (!grounded) {
       this.airTime += dt;
-      // Boosted Group B launch impulse when cresting a hill at speed
-      const impulse = computeLaunchImpulse({
-        wasGrounded: this.wasGrounded,
-        isGrounded: false,
-        forwardSpeedMs: this.forwardSpeed,
-        verticalVelMs: this.velocity.y,
-        forwardUpY: this.forward.y,
-        cooldownS: this.launchCooldown,
-      });
-      if (impulse > 0) {
-        const lv = this.body.linvel();
-        this.body.setLinvel({ x: lv.x, y: lv.y + impulse, z: lv.z }, true);
-        this.velocity.y += impulse;
-        this.launchCooldown = 0.65;
-      }
       this.prevAirTime = this.airTime;
     } else {
       if (!this.wasGrounded && this.prevAirTime > 0.28) {
@@ -624,10 +612,12 @@ export class Vehicle {
       const prev = this.hadContact[i] ? this.prevCompression[i] : w.compression;
       const vel = (w.compression - prev) / dt;
       let f = d.staticLoad + d.k * w.compression + d.c * (vel < 0 ? d.axle.rebound_scale ?? 1 : 1) * vel;
-      if (w.compression > d.raise) f += d.k * TYRE.bumpStopRate * (w.compression - d.raise);
+      // the stop swallows a hard landing instead of throwing the car up again
+      const into = w.compression - d.raise * TYRE.bumpStart;
+      if (into > 0) f += d.k * TYRE.bumpStopRate * into * Math.min(1, into / (d.raise * (1 - TYRE.bumpStart))) * (vel < 0 ? TYRE.bumpReturn : 1);
       const other = this.wheels[i ^ 1];
       if (other.inContact) f += d.axle.rollbar_scaling * d.k * (w.compression - other.compression);
-      w.load = Math.max(0, f);
+      w.load = clamp(f, 0, d.staticLoad * TYRE.mostLoad);
       this.prevCompression[i] = w.compression;
       this.hadContact[i] = true;
     }
@@ -881,6 +871,7 @@ export class Vehicle {
 
   /** throttle: what the engine gets (Chaos: the rate-limited input squared); brake, handbrake: 0..1. */
   private applyWheelForces(dt: number, throttle: number, brake: number, handbrake: number): void {
+    const stick = computeStick(this.t.massKg, this.velocity.length()) / 4 * Math.max(.35, this.wheelsInContact / 4);
     const t = this.t;
     const body = this.body;
     body.resetForces(true);
@@ -1002,7 +993,7 @@ export class Vehicle {
       const launch = driveT > 0 ? lerp(this.a.launch_grip, 1, clamp(this.speedKmh / this.a.launch_fade_kmh, 0, 1)) : 1;
       const muLong = muBase * tireProf.longMult * boostGrip * launch;
       // Blend dynamic suspension compression load with explicit accel/cornering weight transfer + load sensitivity
-      const blendedLoad = w.load * 0.65 + this.dynLoads[i] * 0.35;
+      const blendedLoad = (w.load + stick) * 0.65 + this.dynLoads[i] * 0.35;
       const fz = applyLoadSensitivity(lerp(d.staticLoad, blendedLoad, d.axle.wheel_load_ratio), d.staticLoad);
       const fMax = muLat * slide * Math.max(0, fz);
       const fMaxLong = muLong * slide * Math.max(0, fz) * TYRE.longPeak;
@@ -1097,10 +1088,12 @@ export class Vehicle {
     this.fx.copy(v).multiplyScalar((-q * t.dragCoefficient) / speed);
     this.body.addForce(this.fx, true);
     if (this.wheelsInContact > 0) {
-      const magDown = computeMagneticDownforce(t.massKg, speed, this.wheelsInContact);
-      this.fx.copy(this.up).multiplyScalar(-(q * t.downforceCoefficient + magDown));
+      // the help with the grip (see computeStick) never loads the springs; only wheels hanging over a crest pull the car after the road
+      let hang = 0;
+      for (const w of this.wheels) if (w.inContact) hang += clamp(-w.compression / TYRE.hangDrop, 0, 1) / 4;
+      this.fx.copy(this.up).multiplyScalar(-(q * t.downforceCoefficient + computeStick(t.massKg, speed) * hang * TYRE.hangPull));
       this.body.addForce(this.fx, true);
-    }
+    } else this.body.addForce(this.fx.set(0, -t.massKg * G * TYRE.airWeight, 0), true);
   }
 
   /** UE AddTorqueInDegrees(..., bAccelChange): a yaw acceleration (deg/s^2, + = right) about the car's up. */

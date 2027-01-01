@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu';
 import { cameraPosition, dot, float, uniform, length, mix, positionWorld, saturate, sin, smoothstep, texture, time, vec2, vec3, vec4 } from 'three/tsl';
 import { buildCoverMap } from './relief';
 import { U } from '../look/uniforms';
+import { keepOutside } from '../look/carSpace';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -165,5 +166,6 @@ export function terrainMaterial(maskTex: THREE.DataTexture, slopeTex: THREE.Data
   mat.colorNode = terrainTone(maskTex,slopeTex,detail,size).mul(float(1).sub(carShade(vec2(positionWorld.x,positionWorld.z))));
   const at = positionWorld.xz.div(size).add(.5).mul(slopeTex.image.width - 1).add(.5).div(slopeTex.image.width);
   mat.maskNode = texture(slopeTex, at).b.lessThan(1.1 / 8);
+  keepOutside(mat);
   return mat;
 }

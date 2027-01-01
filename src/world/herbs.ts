@@ -12,6 +12,7 @@ import {
   Field, GroundIndex, TileLayer, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean, rangeFade,
   groundNormal, litLikeGround, rotated, woodAt, worldCell, type Ground, type N, type V2, type V3, type V4,
 } from './vegetation';
+import { keepOutside } from '../look/carSpace';
 
 type Rng = () => number;
 type Colour = [number, number, number];
@@ -177,6 +178,7 @@ function herbMaterial(g: Ground, atlas: THREE.DataTexture, spacing: number, from
   const shade = smoothstep(-.1, .3, local.y).mul(.6).add(.4);
   const lit = tint.mul(rnd.x.mul(.4).add(.8)).mul(shade).mul(into.mul(.7).add(1)).mul(gust.mul(.2).add(.9));
   mat.colorNode = varying(lit).mul(mix(float(1), picture.r.mul(1.5).add(.45), drawn));
+  keepOutside(mat);
   return mat;
 }
 

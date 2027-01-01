@@ -11,6 +11,7 @@ import type { PlantQuality } from '../look/quality';
 import { U } from '../look/uniforms';
 import { mulberry32 } from './relief';
 import { WIND, carContact, gustAt, type N, type V2, type V3, type V4 } from './vegetation';
+import { keepOutside } from '../look/carSpace';
 
 export interface Clump { x: number; y: number; z: number; yaw: number; wide: number; tall: number; tone: number; hue: number }
 type P = [number, number, number];
@@ -116,6 +117,7 @@ function reedMaterial(from: [number, number] | null, to: [number, number] | null
   const through = mix(vec3(1), vec3(.8, .92, .32).mul(into.mul(1.5).add(.7)), behind);
   const hue = mix(vec3(.82, .98, 1.02), vec3(1.2, 1.02, .86), how.w);
   mat.colorNode = varying(attribute('aColour', 'vec3').mul(hue).mul(how.z).mul(gust.mul(.16).add(.9))).mul(through);
+  keepOutside(mat);
   return mat;
 }
 

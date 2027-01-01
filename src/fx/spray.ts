@@ -8,6 +8,7 @@ import {
 import { fogU } from '../look/fog';
 import { fxU } from './materials';
 import { Rng } from './config';
+import { fadeOutside } from '../look/carSpace';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -65,6 +66,6 @@ export function sprayMaterial(): THREE.MeshBasicNodeMaterial {
   const lit = state.y.mul(17).fract().mul(.5).add(.62), top = p.x.mul(.25).add(.85);
   m.colorNode = (fxU.sun as unknown as V3).mul(drops.mul(.3).add(.2).mul(lit).mul(top).add(into.mul(.5))).add((fxU.sky as unknown as V3).mul(drops.mul(.3).add(.5)).mul(lit.mul(.5).add(.55))).mul(vec3(.92, .97, 1));
   const behind = perspectiveDepthToViewZ(viewportDepthTexture(), cameraNear, cameraFar);
-  m.opacityNode = body.mul(state.z).mul(saturate(positionView.z.sub(behind).div(.12))).mul(smoothstep(1.2, 4.5, positionView.z.negate()));
+  m.opacityNode = fadeOutside(body.mul(state.z).mul(saturate(positionView.z.sub(behind).div(.12))).mul(smoothstep(1.2, 4.5, positionView.z.negate())) as unknown as N);
   return m;
 }

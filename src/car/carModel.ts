@@ -38,6 +38,8 @@ export interface CarModel {
 }
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+/** How high the body stands over its drawn height (m), and the free space over the tyres front and rear. */
+const RIDE = .035, ROOM = { f: .115, r: .075 };
 /** Turns of the steering wheel per turn of the front wheels. */
 const STEERING_RATIO = 9;
 /** What the driver has around him (cabin.ts), and what else is shaded by the roof. */
@@ -83,7 +85,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
   const steeringWheel = gltf.scene.getObjectByName('steering_wheel'), lean = steeringWheel?.quaternion.clone(), roll = new THREE.Quaternion(), AXIS = new THREE.Vector3(1, 0, 0);
 
   // everything but the wheels leans, about a point low in the middle of the car
-  const shell = new THREE.Group(), frame = hubs.fl.parent!, LOW = .3;
+  const squeezed = [0, 0, 0, 0], shell = new THREE.Group(), frame = hubs.fl.parent!, LOW = .3;
   shell.position.y = LOW;
   for (const o of [...frame.children]) if (!Object.values(hubs).includes(o)) {
     shell.add(o);
@@ -168,13 +170,20 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       if (scratched) scratched.visible = on;
       for (const s of seats) s.geometry.setIndex(on ? s.cut : s.whole);
     },
-    lean(roll, pitch) { shell.rotation.set(roll, 0, pitch); },
+    lean(roll, pitch) {
+      shell.rotation.set(roll, 0, pitch);
+      // the arches ride on the tyres: where a wheel would come through the metal, the body is lifted instead
+      let lift = RIDE;
+      WHEELS.forEach((k, i) => { const { x, z } = hubs[k].position; lift = Math.max(lift, squeezed[i] - ROOM[k[0] as 'f' | 'r'] + z * Math.sin(roll) - x * Math.sin(pitch)); });
+      shell.position.y = LOW + lift;
+    },
     pose(steer, state, tug = 0) {
       WHEELS.forEach((k, i) => {
         const w = wheels[k], hub = hubs[k];
         w.rotation.z = -state[i].angle; // rolling forward (+X) turns the wheel about -Z
         hub.rotation.y = k[0] === 'f' ? -steer : 0;
         hub.position.y = hub.userData.restY + state[i].compression;
+        squeezed[i] = state[i].compression;
       });
       if (steeringWheel) steeringWheel.quaternion.copy(lean!).multiply(roll.setFromAxisAngle(AXIS, steer * STEERING_RATIO + tug * .12));
     },

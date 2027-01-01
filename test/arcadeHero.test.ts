@@ -4,40 +4,20 @@ import {
   computeDriftForwardPush,
   computeLandingAlignWeight,
   computeLandingBoostDuration,
-  computeLaunchImpulse,
-  computeMagneticDownforce,
+  computeStick,
   computeWallDeflection,
 } from '../src/sim/arcadeHero';
 
 describe('arcadeHero physics', () => {
-  it('fires boosted launch impulse only when leaving a crest at high speed', () => {
-    expect(computeLaunchImpulse({
-      wasGrounded: true, isGrounded: true, forwardSpeedMs: 30, verticalVelMs: 3, forwardUpY: 0.2, cooldownS: 0,
-    })).toBe(0);
-    expect(computeLaunchImpulse({
-      wasGrounded: true, isGrounded: false, forwardSpeedMs: 8, verticalVelMs: 3, forwardUpY: 0.2, cooldownS: 0,
-    })).toBe(0);
-    expect(computeLaunchImpulse({
-      wasGrounded: true, isGrounded: false, forwardSpeedMs: 30, verticalVelMs: 3, forwardUpY: 0.2, cooldownS: 0.2,
-    })).toBe(0);
-    const imp = computeLaunchImpulse({
-      wasGrounded: true, isGrounded: false, forwardSpeedMs: 30, verticalVelMs: 3.2, forwardUpY: 0.2, cooldownS: 0,
-    });
-    expect(imp).toBeGreaterThan(2.5);
-    expect(imp).toBeLessThanOrEqual(4.8);
-  });
-
   it('rewards meaningful airtime with a landing compression boost', () => {
     expect(computeLandingBoostDuration(0.1)).toBe(0);
     expect(computeLandingBoostDuration(0.5)).toBeGreaterThanOrEqual(0.4);
     expect(computeLandingBoostDuration(2.0)).toBeLessThanOrEqual(0.78);
   });
 
-  it('applies magnetic downforce on ground and cuts it immediately airborne', () => {
-    expect(computeMagneticDownforce(1200, 30, 0)).toBe(0);
-    expect(computeMagneticDownforce(1200, 2, 4)).toBe(0);
-    const f = computeMagneticDownforce(1200, 32, 4);
-    expect(f).toBeGreaterThan(8000);
+  it('gives the tyres more load with speed', () => {
+    expect(computeStick(1200, 2)).toBe(0);
+    expect(computeStick(1200, 32)).toBeGreaterThan(8000);
   });
 
   it('pushes forward during sideways throttle drifts without activating on straights', () => {

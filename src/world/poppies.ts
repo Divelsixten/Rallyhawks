@@ -12,6 +12,7 @@ import {
   Field, GroundIndex, TileLayer, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean, rangeFade,
   groundNormal, litLikeGround, rotated, worldCell, type Ground, type N, type V2, type V3, type V4,
 } from './vegetation';
+import { keepOutside } from '../look/carSpace';
 
 const STEM = 0, HEART = .45, PETAL = 1;
 
@@ -113,6 +114,7 @@ function poppyMaterial(g: Ground, spacing: number, from: [number, number] | null
   const into = pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 3).mul(smoothstep(.5, 1, part));
   mat.colorNode = mix(vec3(.12, .14, .055).mul(t.mul(.7).add(.3)), head, smoothstep(.15, .35, part))
     .mul(into.mul(vec3(.7, .4, .3)).add(1)).mul(gust.mul(.2).add(.9)).toVarying('v_poppyCol');
+  keepOutside(mat);
   return mat;
 }
 

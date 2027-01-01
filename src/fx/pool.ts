@@ -321,6 +321,15 @@ function fixWinding(g: THREE.BufferGeometry): THREE.BufferGeometry {
 /** The chip: a rounded, uneven stone. The shader flattens and stretches each one differently. */
 export const chipGeometry = (): THREE.BufferGeometry => icosphere(1, 0.13, new Rng(77), false);
 
+/** A torn stalk or leaf, 2 long along x: two slim halves with a bend between them. */
+export function scrapGeometry(): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -.25, 0, -.2, .1, .21, -.2, .1, -.21, 1, -.35, 0], 3));
+  g.setIndex([0, 1, 2, 1, 3, 2]);
+  g.computeVertexNormals();
+  return g;
+}
+
 /** A unit square the shader turns to the camera (dust, smoke, flames). */
 export function quadGeometry(): THREE.BufferGeometry {
   const g = new THREE.PlaneGeometry(1, 1);

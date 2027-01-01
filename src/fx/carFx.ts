@@ -12,6 +12,8 @@ import type { SkidMarks } from './skids';
 const CM = 0.01;
 /** Needles and birch leaves of the forest floor. */
 const LITTER = ['#8a5a2c', '#6e4524', '#a5803a', '#4f5a2a'];
+/** Torn grass: straw, and the green parts near the root. */
+const STALKS = ['#dcc078', '#cdb066', '#b9a552', '#93a046', '#74893a'];
 /** Clods torn out of living soil (world/soil.ts), damp humus to dry crust. */
 const CLODS = ['#2b1a11', '#38241a', '#4a3021', '#63442d'];
 
@@ -20,6 +22,8 @@ export interface CarFxPools {
   chip: Pool;
   spark: Pool;
   spray?: Pool;
+  /** Stalks, needles and leaves. */
+  scrap?: Pool;
 }
 
 export class CarFx {
@@ -36,6 +40,7 @@ export class CarFx {
   private dustAcc = [0, 0, 0, 0];
   private veilAcc = [0, 0, 0, 0];
   private chipAcc = [0, 0, 0, 0];
+  private scrapAcc = [0, 0, 0, 0];
   /** 1 = the wheel comes straight out of the water. */
   private wet = [0, 0, 0, 0];
   private skidActive = [false, false, false, false];
@@ -61,6 +66,7 @@ export class CarFx {
     this.dustAcc.fill(0);
     this.veilAcc.fill(0);
     this.chipAcc.fill(0);
+    this.scrapAcc.fill(0);
     this.sprayAcc.fill(0);
     this.wet.fill(0);
     this.skidActive.fill(false);
@@ -101,9 +107,10 @@ export class CarFx {
       const damp = Math.max(w.soilEarth, this.dampAt(cp.x, cp.z));
       if (S) {
         // under the trees the ground is moist: earth flies there, dust doesn't
-        const dry = (1 - this.wet[i]) * (1 - ramp(damp, 0.1, 0.65));
+        const dry = (1 - this.wet[i]) * (1 - ramp(damp, 0.05, 0.35));
         const speed01 = ramp(kmh, S.min_kmh ?? D.min_kmh, D.full_kmh), level = S.slip_only ? speed01 * slip01 : Math.min(1, 0.45 * speed01 + slip01);
         // one unbroken trail at any speed: how much dust there is shows in how thick it is, not in how many clouds
+        // grass holds the earth together: only tyres that tear it open raise dust
         const flowing = S.slip_only ? level : Math.max(level, speed01);
         const cols = this.cols(`dust:${surface}`, S.color);
         // thrown the way the tyre scrapes
@@ -129,10 +136,14 @@ export class CarFx {
       const fleckS = chipS ? undefined : flecks.surfaces[surface];
       const src = chipS ?? fleckS;
       let rate = 0;
-      const soft = w.soilEarth >= 0, wet = damp > 0.5;
+      const soft = w.soilEarth >= 0, wet = damp > 0.35 || surface === 'grass';
       if (chipS) rate = soft ? chipS.rate * (2.6 * slip01 + 0.25 * ramp(kmh, 25, 90)) : chipS.rate * slip01 * ramp(kmh, 8, 40);
-      else if (fleckS) rate = fleckS.rate * ramp(kmh, flecks.min_kmh, flecks.full_kmh) * (1 + slip01);
-      this.chipAcc[i] += rate * dt;
+      else if (fleckS) rate = fleckS.rate * slip01 * ramp(kmh, 6, 30); // clods under the torn grass
+      this.chipAcc[i] += rate * (wet ? 1.8 : 1) * dt;
+      const woods = soft ? w.soilEarth > .3 : damp > .4, grass = surface === 'grass' && !soft;
+      // earth and stalks: torn out by sliding, a few loose ones picked up by rolling over them
+      if (woods || grass) this.scraps(veh, i, slip01, ramp(kmh, 15, 90), woods, dt);
+      if (this.wet[i] > .2) this.drip(veh, i, dt);
       if (src && this.chipAcc[i] >= 1) {
         const cols = wet ? this.cols('clods', CLODS) : this.cols(`chip:${surface}`, src.colors);
         // flung back along the slide: against the contact-patch slip, plus the wheel's backward spray
@@ -142,15 +153,14 @@ export class CarFx {
           this.chipAcc[i] -= 1;
           const u = rng.unit(this.v2);
           const spread = this.v.set(sd.x + u.x * 0.45, sd.y + u.y * 0.45, sd.z + u.z * 0.45).normalize().multiplyScalar(rng.pick(src.speed_cms, 350, 900) * CM);
-          const litter = wet && rng.next() < 0.35, pick = litter ? this.cols('litter', LITTER) : cols;
-          const col = pick[rng.int(0, pick.length - 1)];
-          const size = litter ? rng.range(1.5, 3) * CM : rng.pick(src.size_cm, 4, 11) * CM * (soft ? 0.35 + 1.3 * rng.next() ** 3 : 1);
+          const col = cols[rng.int(0, cols.length - 1)];
+          const size = rng.pick(src.size_cm, 4, 11) * CM * (wet ? 0.16 + 0.75 * rng.next() ** 3 : soft ? 0.35 + 1.3 * rng.next() ** 3 : 1); // earth crumbles
           this.pools.chip.emit({
             x: cp.x + rng.range(-15, 15) * CM, y: cp.y + 8 * CM, z: cp.z + rng.range(-15, 15) * CM,
             // horizontal spread (three y is up), plus the upward flick
             vx: V.x * 0.45 + spread.x, vy: V.y * 0.45 + rng.pick(src.up_cms, 200, 550) * CM, vz: V.z * 0.45 + spread.z,
             life: rng.pick(src.life_s, 0.9, 1.6),
-            size0: size, size1: size, stretch: litter ? 4 : fleckS ? 3 : 1,
+            size0: size, size1: size, stretch: 1,
             r: col.r * this.tint.r, g: col.g * this.tint.g, b: col.b * this.tint.b,
             emissive: chips.night_emissive * this.night,
             drag: 0.6,
@@ -163,6 +173,34 @@ export class CarFx {
         }
       }
     }
+  }
+
+  /** Stalks on grass, needles and leaves in the woods: light things that fly up, turn over and sail back down. */
+  private scraps(veh: Vehicle, i: number, slip: number, roll: number, woods: boolean, dt: number): void {
+    const pool = this.pools.scrap, w = veh.wheels[i], rng = this.rng, { velocity: V, forward: F, right: R } = veh, cp = w.contactPoint;
+    if (!pool) return;
+    this.scrapAcc[i] += (woods ? 14 * roll + 110 * slip * Math.max(.3, roll) : 45 * roll + 210 * slip * Math.max(.3, roll)) * (i < 2 ? .5 : 1) * dt;
+    const cols = woods ? this.cols('litter', LITTER) : this.cols('stalks', STALKS), side = -Math.sign(w.latSlipCms) * slip;
+    for (; this.scrapAcc[i] >= 1; this.scrapAcc[i]--) {
+      const col = cols[rng.int(0, cols.length - 1)], size = (woods ? rng.range(1.6, 3.6) : rng.range(4, 10)) * CM, throwing = (1.2 + 4.5 * slip) * rng.range(.4, 1.1), ago = rng.range(0, dt);
+      pool.emit({
+        x: cp.x - V.x * ago + rng.range(-.12, .12), y: cp.y + .05, z: cp.z - V.z * ago + rng.range(-.12, .12),
+        vx: V.x * .4 + R.x * side * throwing - F.x * throwing * .5 + rng.range(-.9, .9), vy: ((woods ? 1.3 : 2.6) + 2.8 * slip + 1.2 * roll) * rng.range(.5, 1.25), vz: V.z * .4 + R.z * side * throwing - F.z * throwing * .5 + rng.range(-.9, .9),
+        life: rng.range(1.3, 2.6), size0: size, size1: size, r: col.r * this.tint.r, g: col.g * this.tint.g, b: col.b * this.tint.b,
+        drag: 1.5, gravity: 5.5, spin: rng.range(200, 900), floorY: cp.y + .015, fadeIn: .01, fadeOutStart: .75,
+      });
+    }
+  }
+
+  /** A wheel fresh out of the water throws its last drops. */
+  private drip(veh: Vehicle, i: number, dt: number): void {
+    const w = veh.wheels[i], V = veh.velocity, rng = this.rng, size = rng.range(.07, .16);
+    if (!this.pools.spray || rng.next() > 34 * this.wet[i] ** 2 * Math.min(1, V.length() / 6) * dt) return;
+    this.pools.spray.emit({
+      x: w.contactPoint.x - veh.forward.x * .25, y: w.contactPoint.y + .08, z: w.contactPoint.z - veh.forward.z * .25,
+      vx: V.x * .5 + rng.range(-.5, .5), vy: rng.range(.6, 2), vz: V.z * .5 + rng.range(-.5, .5),
+      life: .4, size0: size, size1: size * 2.4, stretch: 1.4, r: 1, g: 1, b: 1, opacity: .5 * this.wet[i], gravity: 9.8, drag: .7, fadeIn: .05, fadeOutStart: .5,
+    });
   }
 
   /** A wheel in the water: the front ones cut it open and throw it aside, the rear ones drag it up behind them. */
