@@ -11,6 +11,7 @@ import { ChaseCamera, type CarState } from './camera/chaseCamera';
 import { Controls } from './input/controls';
 import { MouseLook } from './input/mouseLook';
 import { FrameHud } from './hud/frameHud';
+import { PauseMenu } from './hud/pauseMenu';
 import { PlaygroundHud } from './hud/playgroundHud';
 import { Recorder } from './hud/recorder';
 import { createWorld, initPhysics } from './sim/physics';
@@ -20,6 +21,7 @@ import { Simulation } from './sim/simulation';
 import { createArcade } from './sim/arcade';
 import { Look } from './look/look';
 import type { ConditionsJson } from './look/conditions';
+import { lampU } from './look/lamps';
 import { postU } from './look/post';
 import { QUALITY } from './look/quality';
 import { AUTO_DEFAULTS, AutoQuality, discrete, initialRung } from './look/autoQuality';
@@ -52,7 +54,7 @@ import { loadPuffs } from './fx/materials';
 import { loadStones } from './world/stones';
 import { loadFoliage } from './world/foliage';
 import { loadSky } from './world/sky';
-import { startPlaygroundAudio } from './audio';
+import { startPlaygroundAudio, type AudioHandle } from './audio';
 
 const params = new URLSearchParams(location.search);
 /** Longest wait behind the boot screen for auto quality to settle (ms). */
@@ -167,15 +169,12 @@ async function main() {
   fxEvents.on('thump', (e) => { if (!e.from) chase.triggerImpact(.15 + .3 * e.strength); });
   fxEvents.on('breakable', (e) => { if (e.sound === 'stone' ) chase.triggerImpact(.2); });
 
-  let lastAirPeak = 0;
-  let airHoldTimer = 0;
   const carEvents = new CarEvents();
-  const { clock, recover } = attachCircuit(sim, arcade, playground, () => {
+  const { clock, recover, restart } = attachCircuit(sim, arcade, playground, () => {
     chase.snap();
     wheelDamage.snap();
     carEvents.snap();
     panels?.snap();
-    lastAirPeak = airHoldTimer = 0;
   });
   const feel = new GroundFeel(), watch = sim.onStep;
   sim.onStep = (dt) => {
@@ -262,9 +261,44 @@ async function main() {
   fxEvents.on('repair', () => { wipers.bare = false; });
   camState.free = mouse;
   const pgHud = new PlaygroundHud(document.body);
+  fxEvents.on('landing', (e) => pgHud.jolt(e.strength));
+  fxEvents.on('impact', (e) => pgHud.jolt(Math.min(e.speed / 70, 1.1)));
   const debugHud = new FrameHud(document.body, backend);
   const recorder = new Recorder(document.body, () => ({ backend, gpu, tier: look.qualityName, scale: look.scale, width: innerWidth, height: innerHeight, pixelRatio: renderer.getPixelRatio(), car: CAR_ID }));
-  void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params, () => chase.inside).catch(() => {});
+  let audioHandle: AudioHandle | null = null;
+  void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params, () => chase.inside).then((h) => { audioHandle = h; }).catch(() => {});
+
+  let roadHint = 0;
+  let stageDistM = 0;
+  let pauseClosedAt = 0;
+  const pauseMenu = new PauseMenu(document.body, {
+    onResume: () => {
+      pauseClosedAt = performance.now();
+      audioHandle?.sys.setPaused(false);
+    },
+    onRestart: () => {
+      repair();
+      restart();
+      roadHint = 0;
+      stageDistM = 0;
+    },
+    onRepair: () => repair(),
+    onToggleMute: () => {
+      if (!audioHandle) return true;
+      audioHandle.sys.volumes.muted = !audioHandle.sys.volumes.muted;
+      audioHandle.sys.applyVolumes(false, false);
+      return audioHandle.sys.volumes.muted;
+    },
+    onCycleCamera: () => {
+      chase.cycle();
+      model.setInside(chase.inside);
+      return chase.presetName;
+    },
+    onToggleAssist: () => {
+      vehicle.setTractionAssist(!vehicle.tractionAssist);
+      return vehicle.tractionAssist;
+    },
+  });
 
   addEventListener('keydown', (e) => {
     if (e.repeat) return;
@@ -322,6 +356,29 @@ async function main() {
     const input = curtain ? { ...noInput(), handbrake: true } : polled.input;
     if (curtain) polled.actions.clear();
     const { actions } = polled;
+
+    if (pauseMenu.open) {
+      if (controls.device === 'pad' && actions.has('pause')) pauseMenu.close();
+      requestAnimationFrame(tick);
+      return;
+    }
+    if (!curtain && actions.has('pause') && now - pauseClosedAt > 120) {
+      audioHandle?.sys.setPaused(true);
+      pauseMenu.show({
+        carName: car.name,
+        stageName: 'Altai Steppe',
+        stageDistM,
+        stageLenM: playground.road.length,
+        lapTimeS: clock.elapsed,
+        sectorDelta: clock.sectorDelta,
+        muted: audioHandle?.sys.volumes.muted ?? false,
+        cameraName: chase.presetName,
+        assistOn: vehicle.tractionAssist,
+      });
+      requestAnimationFrame(tick);
+      return;
+    }
+
     if (actions.has('camera')) {
       chase.cycle();
       model.setInside(chase.inside);
@@ -344,15 +401,6 @@ async function main() {
     });
 
     recorder.done('physics');
-
-    // Track live air-time and briefly hold peak jump time on touchdown
-    if (vehicle.airTime >= 0.25) {
-      lastAirPeak = vehicle.airTime;
-      airHoldTimer = 1.25;
-    } else if (airHoldTimer > 0) {
-      airHoldTimer = Math.max(0, airHoldTimer - dt);
-    }
-    const airDisplay = vehicle.airTime >= 0.25 ? vehicle.airTime : airHoldTimer > 0 ? lastAirPeak : 0;
 
     model.root.position.copy(sim.renderPos);
     model.root.quaternion.copy(sim.renderRot);
@@ -459,7 +507,34 @@ async function main() {
       } else final = curtain && !rebuilt && (auto.settled || now > curtainEnd);
     }
 
-    pgHud.update(vehicle.speedKmh, vehicle.gear, camState.surface, clock.lap, clock.elapsed, clock.best, airDisplay);
+    const proj = playground.road.project(sim.renderPos, roadHint);
+    roadHint = proj.index;
+    stageDistM = proj.s;
+    const board = switches?.board;
+    const pedals = { brake: vehicle.input.brake > .05, reverse: vehicle.gear < 0, handbrake: vehicle.input.handbrake };
+    pgHud.update({
+      dt,
+      speedKmh: vehicle.speedKmh,
+      rpm: vehicle.rpm,
+      maxRpm: vehicle.t.maxRpm,
+      gear: vehicle.gear,
+      waterC: instruments?.water ?? 88,
+      stageDistM,
+      stageLenM: playground.road.length,
+      lapTimeS: clock.elapsed,
+      sectorDelta: clock.sectorDelta,
+      sectorDeltaAge: clock.sectorDeltaAge,
+      telltales: {
+        turnLeft: board ? board.signal('left', pedals) : false,
+        turnRight: board ? board.signal('right', pedals) : false,
+        handbrake: vehicle.input.handbrake,
+        lowBeam: board ? board.on.lights : false,
+        highBeam: board ? board.on.spots : false,
+        hazard: board ? board.on.hazard && board.blink : false,
+      },
+      dark: look.cond.name === 'night' ? 1 : Math.min(1, Math.max(0, look.cond.mpc.nightGlow)),
+      dash: lampU.dash.value,
+    });
     if (showDebug) {
       debugHud.extra = `${CAR_ID} · ${look.qualityName} · ${chase.presetName} · lap ${clock.lap} · sim ${sim.lastStepMs.toFixed(1)} ms · draw ${renderMs.toFixed(1)} ms · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`
         + ` · code ${(performance.now() - workStart).toFixed(0)} ms · GPU ${gpuMs ? `${gpuMs.toFixed(0)} ms` : '?'} · scale ${look.scale} · ${gpu}`;

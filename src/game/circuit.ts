@@ -23,6 +23,11 @@ export class CircuitClock {
   lap = 1;
   elapsed = 0;
   best: number | null = null;
+  /** Difference (s) against the best recorded split at the last crossed intermediate sector; negative = faster. */
+  sectorDelta: number | null = null;
+  /** Seconds elapsed since the last sector delta was recorded. */
+  sectorDeltaAge = Infinity;
+  private bestSectors: (number | null)[] = [null, null, null];
   private started = false;
   private next = 0;
   private readonly lines: Line[];
@@ -42,20 +47,44 @@ export class CircuitClock {
     this.z = position.z;
   }
 
+  /** Reset the current run back to the start line (used by pause menu stage restart). */
+  reset(position: Point): void {
+    this.lap = 1;
+    this.elapsed = 0;
+    this.started = false;
+    this.next = 0;
+    this.sectorDelta = null;
+    this.sectorDeltaAge = Infinity;
+    this.snap(position);
+  }
+
   step(dt: number, position: Point, velocity: Point): void {
     // Vertical settling at spawn can exceed 5 km/h with no driver input.
     if (Math.hypot(velocity.x, velocity.z) * 3.6 > 5) this.started = true;
+    if (this.sectorDelta !== null) this.sectorDeltaAge += dt;
     if (this.started) {
       const f = crossing(this.x, this.z, position, this.lines[this.next]);
       this.elapsed += dt;
-      if (f !== null) this.next++;
-      if (f !== null && this.next === this.lines.length) {
+      if (f !== null) {
+        const idx = this.next;
         const carry = dt * (1 - f);
-        const result = this.elapsed - carry;
-        this.best = Math.min(this.best ?? Infinity, result);
-        this.lap++;
-        this.elapsed = carry;
-        this.next = 0;
+        const split = this.elapsed - carry;
+        this.next++;
+        if (this.next === this.lines.length) {
+          this.best = Math.min(this.best ?? Infinity, split);
+          this.lap++;
+          this.elapsed = carry;
+          this.next = 0;
+        } else {
+          const prevBest = this.bestSectors[idx];
+          if (prevBest !== null) {
+            this.sectorDelta = split - prevBest;
+            this.sectorDeltaAge = 0;
+            this.bestSectors[idx] = Math.min(prevBest, split);
+          } else {
+            this.bestSectors[idx] = split;
+          }
+        }
       }
     }
     this.snap(position);
@@ -83,6 +112,13 @@ export function attachCircuit(sim: Simulation, arcade: Arcade, pg: Playground, o
     vehicle.teleport(pose.position, pose.yawDeg);
     snap();
   };
+  const spawn = pg.spawn();
+  const restart = () => {
+    vehicle.teleport(spawn.position, spawn.yawDeg);
+    sim.snap();
+    clock.reset(vehicle.position);
+    onSnap();
+  };
   // Arcade.recover adds its own drop distance to the supplied pose.
   arcade.findReset = () => roadPose(0.35 - vehicle.a.recover_drop_cm / 100);
   arcade.onRecovered = snap;
@@ -90,8 +126,7 @@ export function attachCircuit(sim: Simulation, arcade: Arcade, pg: Playground, o
     if (outsideTerrain(vehicle.position)) recover();
     else clock.step(dt, vehicle.position, vehicle.velocity);
   };
-  const spawn = pg.spawn();
   vehicle.teleport(spawn.position, spawn.yawDeg);
   snap();
-  return { clock, recover };
+  return { clock, recover, restart };
 }
