@@ -13,8 +13,8 @@ export const lowered = (full: number): number => full > 0 ? DROP * (1 - full) **
 export const LOWERED = { drop: DROP, power: 1.5, none: 10 };
 
 const GRID = .5, ACROSS = Math.round(2 * HALF / GRID) + 1; // m, and points across the road
-const EVERY = 1.7; // m along the road between two places where water may stand
-const FLAT = .02, STEEP = .06; // rise per metre: up to here water stays, from here on it runs off
+const EVERY = 1.25; // m along the road between two places where water may stand
+const FLAT = .024, STEEP = .065; // rise per metre: up to here water stays, from here on it runs off
 
 export class PuddleField {
   /** Height of the water over the plain road at every GRID metres when all puddles are full. */
@@ -37,12 +37,12 @@ export class PuddleField {
       const mid = height(s, 0), steep = Math.abs(height(s + 2.5, 0) - height(s - 2.5, 0)) / 5, calm = 1 - ease(sat((steep - FLAT) / (STEEP - FLAT)));
       if (mid < lowest) continue;
       // water runs together where the road goes down and up again
-      const sag = sat(((height(s + 9, 0) + height(s - 9, 0)) / 2 - mid) / .25), chance = calm * (.6 + .4 * sag);
+      const sag = sat(((height(s + 9, 0) + height(s - 9, 0)) / 2 - mid) / .25), chance = calm * (.55 + .45 * sag);
       if (r(2) > chance) continue;
       const half = track.frame(s).half, beside = r(3) < .22 && !(airstrip && s > airstrip[0] - 4 && s < airstrip[1] + 4);
       const l = beside ? (half + .2 + r(4) * 1.1) * (r(5) < .5 ? -1 : 1) : (r(4) - .5) * 2 * Math.max(half - .8, .5);
       if (track.margin(s, l) < 2.5) continue;
-      const big = r(6) ** 1.7 * (.45 + .55 * sag) * (.3 + .7 * calm), size = .8 + 3.4 * big, lift = (beside ? .024 : -.01) + .022 * r(7) + .03 * big;
+      const big = r(6) ** 1.7 * (.6 + .4 * sag) * (.4 + .6 * calm), size = .8 + 3.4 * big, lift = (beside ? .024 : -.01) + .022 * r(7) + .03 * big;
       this.fill(s, l, height(s, l) + lift, size, size * (1.2 + 1.2 * r(8)), (r(9) - .5) * .9, height);
     }
   }

@@ -230,8 +230,8 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown, 
   // Still water by Fresnel's law; on wet ground a broken film that shines only towards the horizon, most where it is packed hard.
   // Under trees there is little sky to shine.
   const flat = float(1).sub(steepness()).toVar() as unknown as N, glance = flat.mul(flat).toVar();
-  const film = glance.mul(glance).mul(pack.mul(.16).add(.05)).mul(weatherU.wet as unknown as N);
-  mat.outputNode = mirroring(mix(film.mul(ours), glance.mul(glance).mul(flat).mul(.9).add(.045), level).mul(float(1).sub(earth.mul(.35))) as unknown as N);
+  const film = glance.mul(glance).mul(pack.mul(.2).add(.08)).mul(weatherU.wet as unknown as N);
+  mat.outputNode = mirroring(mix(film.mul(ours), glance.mul(glance).mul(flat.mul(.6).add(.4)).mul(.92).add(.05), level).mul(float(1).sub(earth.mul(.35))) as unknown as N);
   mat.userData.wet = true; // it does all this itself
   keepOutside(mat);
   return mat;

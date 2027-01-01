@@ -41,8 +41,8 @@ const waves = Fn(([p, far]: [V2, N]) => {
       const c = p.div(size).add(shift).toVar(), cell = c.floor().toVar(), seed = hash(cell.x.mul(157.31).add(cell.y.mul(311.7)).add(shift)).toVar();
       const clock = t.mul(1.35).add(seed.mul(7)).toVar(), turn = clock.floor(), age = fract(clock).toVar(), lot = hash(turn.mul(13.7).add(seed.mul(953))).toVar();
       const mid = vec2(fract(lot.mul(7.13)), fract(lot.mul(31.7))).mul(.4).add(.3), d = c.sub(cell).sub(mid).mul(size).toVar(), r = length(d).max(1e-4).toVar();
-      const ring = r.sub(age.mul(size * .34)).toVar(), high = exp(ring.mul(ring).mul(-9000)).mul(sin(ring.mul(330))).mul(float(1).sub(age)).mul(select(lot.lessThan(rain.mul(.9)), 1, 0));
-      out.addAssign(d.div(r).mul(high).mul(1));
+      const ring = r.sub(age.mul(size * .34)).toVar(), high = exp(ring.mul(ring).mul(-9000)).mul(sin(ring.mul(330))).mul(float(1).sub(age)).mul(select(lot.lessThan(rain.mul(.65)), 1, 0));
+      out.addAssign(d.div(r).mul(high).mul(.6));
     }
     out.mulAssign(float(1).sub(smoothstep(12, 22, far).mul(.7)));
   });
