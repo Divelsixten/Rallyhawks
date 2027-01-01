@@ -892,6 +892,9 @@ The HUD shows the tier, the scale and `(auto)`. `?quality=<tier>` pins the tier.
 
 ### Render scale and the GPU
 
+- **Upscaling.** On the low tier the picture is enlarged by FSR 1. A new render scale only resizes
+  its targets, nothing is compiled. `?upscale=browser` leaves the enlarging to the browser.
+
 - **Only when pixels are the problem.** Where the GPU timer stays below 70% of the frame
   time, the CPU holds the frame up, and auto quality leaves the render scale alone.
 - **Pixel density.** On an integrated GPU, auto quality draws at most 1.5 pixels for each

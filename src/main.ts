@@ -143,6 +143,8 @@ async function main() {
     scale: startScale,
     post: params.get('post') !== '0',
     override: lookOverrides(params),
+    // FSR keeps edges that the browser's own enlarging blurs
+    upscale: params.get('upscale') === 'browser' ? 'browser' : 'fsr',
     dof: dofOptions(camCfg.dof, params),
   });
   look.setCondition('afternoon');

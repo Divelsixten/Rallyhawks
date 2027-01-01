@@ -42,6 +42,8 @@ export interface PostQuality {
   nightCascades: number;
   /** Night: let a headlight cast shadows (the condition says how many). */
   headlightShadows: boolean;
+  /** Build the FSR 1 upscaler, so that `setScale` can change the render scale without building anything anew. */
+  upscale?: boolean;
   /** Render scale: below 1 the scene and the post chain run on fewer pixels and FSR 1 upscales. */
   scale: number;
   /** Steps of the light shafts towards the sun, 0 = none. */
@@ -157,6 +159,8 @@ export class Post {
   private bloomNode: ReturnType<typeof bloom> | null = null;
   /** Nodes that own render targets, for dispose(). */
   private owned: { dispose(): void }[] = [];
+  /** What is drawn at the render scale, if the picture is scaled up by FSR. */
+  private readonly scaled: { setResolutionScale(k: number): unknown }[] = [];
 
   constructor(private renderer: THREE.WebGPURenderer, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera,
     readonly quality: PostQuality) {
@@ -307,13 +311,14 @@ export class Post {
     c = c.mul(float(1).add(n.mul(postU.grain))) as V3;
 
     let out: THREE.Node = vec4(saturate(c), 1);
-    if (scale < 1) {
+    if (quality.upscale) {
       // composite at the render scale, anti-alias there, then FSR 1 (edge-adaptive upscale + sharpen)
       const low = rtt(out as THREE.Node<'vec4'>, null, null, { resolutionScale: scale, type: THREE.HalfFloatType });
       const aa = fxaa(low);
       const aaLow = rtt(aa as unknown as THREE.Node<'vec4'>, null, null, { resolutionScale: scale, type: THREE.HalfFloatType });
       const up = fsr1(aaLow, 0.25);
       this.owned.push(low, aa, aaLow, up);
+      this.scaled.push(scenePass, low, aaLow);
       out = up as unknown as THREE.Node;
     } else if (msaa === 0) {
       const aa = fxaa(out as THREE.Node<'vec4'>); // FXAA wherever the scene pass has no MSAA
@@ -326,6 +331,11 @@ export class Post {
     // the pipeline's own output transform encodes sRGB; the tone mapping is done above
     this.pipeline.outputColorTransform = true;
   }
+
+  /** Whether `setScale` works here. */
+  get upscales(): boolean { return this.scaled.length > 0; }
+
+  setScale(scale: number): void { for (const n of this.scaled) n.setResolutionScale(scale); }
 
   /** Strength and threshold for the condition (the original: 0.55 / 1, sunset 0.8). */
   setBloom(strength: number, threshold: number): void {

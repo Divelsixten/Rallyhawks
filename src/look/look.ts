@@ -58,10 +58,16 @@ export class Look {
     return this.quality.scale;
   }
 
+  /** FSR costs a little on every pixel of the screen. The low tier has it at any scale, because building it in the race would stop the game; the others, whose scale seldom moves, only if they start below 1. */
+  private wantsFsr(name: string, scale: number): boolean {
+    return this.opts.upscale === 'fsr' && (name === 'low' || (!this.post && scale < 1));
+  }
+
   setQuality(name: string, scale = 1): void {
-    if (this.quality && name === this.qualityName && this.opts.upscale !== 'fsr') {
+    if (this.quality && name === this.qualityName && (this.post.upscales || !this.wantsFsr(name, scale))) {
       this.quality.scale = scale;
-      this.renderer.setPixelRatio(this.basePixelRatio * scale);
+      if (this.post.upscales) this.post.setScale(scale);
+      else this.renderer.setPixelRatio(this.basePixelRatio * scale);
       return;
     }
     this.qualityName = QUALITY[name] ? name : 'high';
@@ -79,10 +85,10 @@ export class Look {
     this.scene.add(sun, sun.target);
     const postOn = this.post?.enabled ?? true;
     this.post?.dispose();
-    const fsr = this.opts.upscale === 'fsr';
+    const fsr = this.wantsFsr(this.qualityName, scale);
     const ratio = this.basePixelRatio * (fsr ? 1 : q.scale);
     if (Math.abs(this.renderer.getPixelRatio() - ratio) > 1e-6) this.renderer.setPixelRatio(ratio);
-    this.post = new Post(this.renderer, this.scene, this.camera, { ...q, scale: fsr ? q.scale : 1, postFog: q.postFog && !this.fogOff });
+    this.post = new Post(this.renderer, this.scene, this.camera, { ...q, scale: fsr ? q.scale : 1, upscale: fsr, postFog: q.postFog && !this.fogOff });
     this.post.enabled = postOn;
     this.placeFog();
     if (this.cond) this.setCondition(this.cond.name);
