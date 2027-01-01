@@ -99,6 +99,7 @@ class Copies {
   readonly mesh: THREE.Mesh;
   private readonly slots: Slots;
   private readonly geometry = new THREE.InstancedBufferGeometry();
+  private readonly shown: Tree[] = [];
 
   constructor(name: string, shape: THREE.BufferGeometry, material: THREE.Material, room: number) {
     this.geometry.setIndex(shape.index);
@@ -111,13 +112,17 @@ class Copies {
     this.mesh = new THREE.Mesh(this.geometry, material);
     this.mesh.name = name;
     this.mesh.frustumCulled = false;
-    this.fill([]);
+    this.geometry.instanceCount = 0;
+    this.mesh.visible = false;
   }
 
   fill(trees: readonly Tree[]): void {
-    const { aAt, aHow, aKind } = this.slots;
+    const { aAt, aHow, aKind } = this.slots, { shown } = this;
+    if (trees.length === shown.length && trees.every((t, i) => t === shown[i])) return;
+    shown.length = trees.length;
     trees.forEach((t, i) => {
       const f = frame(TREES[t.variant]);
+      shown[i] = t;
       aAt.setXYZW(i, t.x, t.y, t.z, t.yaw);
       aHow.setXYZW(i, t.scale, t.scale * t.stretch, t.tone, t.lean);
       aKind.setXYZW(i, TREES[t.variant].kind, t.variant, f.half, f.tall);
@@ -283,6 +288,9 @@ export class Forest {
   private readonly ball = new THREE.Sphere();
   /** Trees around the camera, chosen anew every few metres. */
   private around: Tree[] = [];
+  /** In view by kind, as models and as coarse models. */
+  private readonly nearby: Tree[][] = TREES.map(() => []);
+  private readonly beyond: Tree[][] = TREES.map(() => []);
 
   constructor(private readonly trees: Tree[], quality: PlantQuality) {
     this.group.name = 'forest';
@@ -292,7 +300,7 @@ export class Forest {
   setQuality(q: PlantQuality): void {
     for (const c of [...this.near, ...this.mid, ...this.shade, this.far]) if (c) { this.group.remove(c.mesh); c.dispose(); }
     const near: [number, number] = [36 * q.reach, 52 * q.reach], mid: [number, number] = [104 * q.reach, 136 * q.reach];
-    this.reach = { near: near[1], mid: mid[1], shade: 135 * q.reach };
+    this.reach = { near: near[1], mid: mid[1], shade: 135 * Math.max(q.reach, .9) }; // as far as the widest shadow map: a shadow must not appear inside it
     const count = TREES.map((_, v) => this.trees.filter((t) => t.variant === v).length);
     const layer = (name: string, d: Detail, material: THREE.Material) => TREES.map((_, v) => {
       const c = new Copies(name, this.shapes[v][d], material, count[v]);
@@ -315,7 +323,7 @@ export class Forest {
   /** After the camera moved. */
   update(camera: THREE.PerspectiveCamera): void {
     const eye = camera.position, SLACK = 5, { reach } = this;
-    const from = (t: Tree) => Math.hypot(t.x - eye.x, t.z - eye.z);
+    const from = (t: Tree) => Math.sqrt((t.x - eye.x) ** 2 + (t.z - eye.z) ** 2);
     if (!(Math.hypot(this.settled.x - eye.x, this.settled.z - eye.z) < SLACK)) {
       this.settled.copy(eye);
       const near = this.trees.filter((t) => from(t) < Math.max(reach.mid, reach.shade + THROW) + SLACK);
@@ -326,7 +334,8 @@ export class Forest {
     }
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
-    const near: Tree[][] = TREES.map(() => []), mid: Tree[][] = TREES.map(() => []);
+    const near = this.nearby, mid = this.beyond;
+    for (const lists of [near, mid]) for (const list of lists) list.length = 0;
     for (const t of this.around) {
       const o = TREES[t.variant], half = o.tall * t.scale * t.stretch / 2, d = from(t);
       this.ball.center.set(t.x, t.y + half, t.z);

@@ -4,7 +4,7 @@
 // what wheels changed is kept and laid over it again.
 import * as THREE from 'three/webgpu';
 import type { SoilContact, SoilHit, WheelState } from '../sim/vehicle';
-import { blend, cellHash as hash, sat } from './numbers';
+import { blend, cellHash as hash, sat, toHalf } from './numbers';
 import { EARTH, encode, LAYERS, PATCH, REACH, SoilMaker, SPREAD, TYRE_HALF, type Layers, type Tile } from './soilMaker';
 import { CELL, HALF, NL, ROWS, Track, type Frame, type Spot, type TrackData } from './soilTrack';
 
@@ -17,7 +17,6 @@ export const sinkAt = (dist: number) => dist < COVER ? SINK : 0;
 export const insideAt = (dist: number) => sat((HALF - dist) / HALF) * HALF;
 
 const TILE = ROWS * NL;
-const toHalf = THREE.DataUtils.toHalfFloat;
 /** The changed columns of a tile: height in 0.05 mm, the three states in 1/255. */
 interface Saved { from: number; wide: number; h: Int16Array; rest: Uint8Array }
 interface Patch { i0: number; i1: number; j0: number; j1: number }
@@ -48,7 +47,9 @@ export class Soil implements SoilContact, Layers {
   private worker: Worker | null = null;
   private readonly asked = new Set<number>();
   private readonly ready: Tile[] = [];
-  private stage: THREE.DataTexture | null = null;
+  private readonly texels = new Uint16Array(4 * TILE);
+  /** Tiles nothing has touched since the worker made them, as their texels. */
+  private readonly made = new Map<number, Uint16Array>();
 
   constructor(data: TrackData, private readonly base: (x: number, z: number) => number) {
     const track = this.track = new Track(data), rows = track.ring * ROWS;
@@ -79,13 +80,14 @@ export class Soil implements SoilContact, Layers {
     if (t >= 0 && t < this.track.tiles && !this.has(t)) this.place((this.maker ??= new SoilMaker(this.track)).make(t));
   }
 
-  /** Tiles from..to (beyond the ends of a lap: numbers go on) are wanted, the ones nearest to `middle` first. Places at most `few`. */
-  follow(from: number, to: number, middle: number, few: number): void {
+  /** Tiles from..to (beyond the ends of a lap: numbers go on) are wanted, the ones nearest to `middle` first. Places at most `few`, and returns how many. */
+  follow(from: number, to: number, middle: number, few: number): number {
     const { track } = this, wanted: number[] = [];
     for (let t = from; t <= to; t++) if (track.closed || (t >= 0 && t < track.tiles)) wanted.push(t);
     wanted.sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle));
     const all = new Set(wanted.map((t) => track.tile(t)));
-    for (let n = few; n > 0 && this.ready.length; ) {
+    let n = few;
+    while (n > 0 && this.ready.length) {
       const tile = this.ready.shift()!;
       this.asked.delete(tile.tile);
       if (this.has(tile.tile) || !all.has(tile.tile)) continue;
@@ -95,11 +97,12 @@ export class Soil implements SoilContact, Layers {
     for (const w of wanted) {
       const t = track.tile(w);
       if (this.has(t) || this.asked.has(t)) continue;
-      if (!this.worker) { this.need(t); return; }
-      if (this.asked.size >= 6) return;
+      if (!this.worker) { this.need(t); return few - n + 1; }
+      if (this.asked.size >= 6) break;
       this.asked.add(t);
       this.worker.postMessage(t);
     }
+    return few - n;
   }
 
   private place(tile: Tile): void {
@@ -119,6 +122,8 @@ export class Soil implements SoilContact, Layers {
       this.touched.set(tile.tile, [old.from, old.from + old.wide]);
     }
     this.dirty.delete(before);
+    this.made.delete(before);
+    if (tile.texels && !old) this.made.set(tile.tile, tile.texels);
     this.dirty.set(tile.tile, { i0: 0, i1: NL, j0: 0, j1: ROWS });
     for (const f of this.onTile) f(tile, before);
   }
@@ -130,7 +135,9 @@ export class Soil implements SoilContact, Layers {
     for (let j = 0; j < ROWS; j++) for (let i = 0; i < wide; i++) {
       const k = at + j * NL + from + i, q = j * wide + i;
       out.h[q] = Math.round(this.h[k] * 20000);
-      out.rest.set([this.fresh[k] * 255 + .5, this.pack[k] * 255 + .5, this.cover[k] * 255 + .5], 3 * q);
+      out.rest[3 * q] = this.fresh[k] * 255 + .5;
+      out.rest[3 * q + 1] = this.pack[k] * 255 + .5;
+      out.rest[3 * q + 2] = this.cover[k] * 255 + .5;
     }
     this.saved.set(tile, out);
     this.touched.delete(tile);
@@ -141,6 +148,7 @@ export class Soil implements SoilContact, Layers {
     for (let t = Math.floor(j0 / ROWS); t <= Math.floor((j1 - 1) / ROWS); t++) {
       const tile = this.track.tile(t), a = Math.max(0, j0 - t * ROWS), b = Math.min(ROWS, j1 - t * ROWS), p = this.dirty.get(tile), c = this.touched.get(tile);
       this.dirty.set(tile, p ? { i0: Math.min(p.i0, i0), i1: Math.max(p.i1, i1), j0: Math.min(p.j0, a), j1: Math.max(p.j1, b) } : { i0, i1, j0: a, j1: b });
+      this.made.delete(tile);
       this.touched.set(tile, c ? [Math.min(c[0], i0), Math.max(c[1], i1)] : [i0, i1]);
     }
   }
@@ -367,18 +375,38 @@ export class Soil implements SoilContact, Layers {
   /** Send the cells that changed since the last frame. */
   upload(renderer: THREE.Renderer): void {
     if (!this.dirty.size) return;
-    const stage = this.stage ??= Object.assign(new THREE.DataTexture(new Uint16Array(4 * TILE), NL, ROWS, THREE.RGBAFormat, THREE.HalfFloatType), { colorSpace: THREE.NoColorSpace });
-    const region = new THREE.Box2(), to = new THREE.Vector2(), out = stage.image.data as unknown as Uint16Array;
+    const write = textureWriter(renderer, this.texture), out = this.texels;
     for (const [tile, { i0, i1, j0, j1 }] of this.dirty) if (this.has(tile)) {
-      const first = tile % this.track.ring * ROWS;
-      for (let j = j0; j < j1; j++) encode(out.subarray(4 * ((j - j0) * NL)), this, (first + j) * NL + i0, i1 - i0, toHalf);
-      stage.needsUpdate = true;
-      region.min.set(0, 0);
-      region.max.set(i1 - i0, j1 - j0);
-      renderer.copyTextureToTexture(stage, this.texture, region, to.set(i0, first + j0));
+      const first = tile % this.track.ring * ROWS, wide = i1 - i0, made = this.made.get(tile);
+      if (!made) for (let j = j0; j < j1; j++) encode(out.subarray(4 * (j - j0) * wide), this, (first + j) * NL + i0, wide, toHalf);
+      write(made ?? out, i0, first + j0, wide, j1 - j0);
     }
+    this.made.clear();
     this.dirty.clear();
   }
+}
+
+/**
+ * Writes half floats, four to a texel, into a part of a texture that is on the GPU already. three can only copy from another
+ * texture, which it would first send whole: 400 kB and a submit of its own for the few cells under a wheel, in every frame.
+ */
+function textureWriter(renderer: THREE.Renderer, texture: THREE.Texture): (texels: Uint16Array, x: number, y: number, wide: number, high: number) => void {
+  const backend = renderer.backend as unknown as {
+    device?: { queue: { writeTexture(to: object, data: Uint16Array, layout: object, size: number[]): void } };
+    gl?: WebGL2RenderingContext; state?: { bindTexture(type: number, t: unknown): void; unbindTexture(): void };
+    get(t: THREE.Texture): { texture?: unknown; textureGPU?: unknown };
+  };
+  renderer.initTexture(texture);
+  const { device, gl, state } = backend, { texture: inGpu, textureGPU } = backend.get(texture);
+  if (device) return (texels, x, y, wide, high) => device.queue.writeTexture({ texture: inGpu, origin: [x, y] }, texels.subarray(0, 4 * wide * high), { bytesPerRow: 8 * wide }, [wide, high]);
+  return (texels, x, y, wide, high) => {
+    state!.bindTexture(gl!.TEXTURE_2D, textureGPU);
+    gl!.pixelStorei(gl!.UNPACK_FLIP_Y_WEBGL, false);
+    gl!.pixelStorei(gl!.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl!.pixelStorei(gl!.UNPACK_ALIGNMENT, 8);
+    gl!.texSubImage2D(gl!.TEXTURE_2D, 0, x, y, wide, high, gl!.RGBA, gl!.HALF_FLOAT, texels.subarray(0, 4 * wide * high));
+    state!.unbindTexture();
+  };
 }
 
 /** Several maps as one ground for the wheels. Where two meet, the first one counts. */

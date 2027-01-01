@@ -73,7 +73,7 @@ export class PathIndex {
       if (d >= d2) continue;
       d2 = d;
       best.y = a.y + (b.y - a.y) * t;
-      best.s = a.s + Math.hypot(ux, uz) * t;
+      best.s = a.s + Math.sqrt(ux * ux + uz * uz) * t;
       best.bend = a.curvature + (b.curvature - a.curvature) * t;
       best.half = a.half + (b.half - a.half) * t;
       best.side = ux * dz - uz * dx >= 0 ? 1 : -1;

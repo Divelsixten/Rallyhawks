@@ -31,7 +31,7 @@ export type Layers = Record<typeof LAYERS[number], Float32Array>;
 /** Things lying on a tile, eight numbers each: s, l, scale, lift, yaw, tilt, tone, need. */
 export type Lots = Record<string, Float32Array>;
 export const LOT = 8;
-export interface Tile extends Layers { tile: number; lots: Lots }
+export interface Tile extends Layers { tile: number; lots: Lots; /** The layers as the texture wants them, if they were made beside the game (see `encode`). */ texels?: Uint16Array }
 
 const bell = (d: number, w: number) => Math.exp(-((d / w) ** 2));
 

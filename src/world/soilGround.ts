@@ -13,6 +13,7 @@ import { RoadFloor } from './roadFloor';
 const LEVELS = [2, 5, 25]; // cells per quad along; across as fine as that allows
 const RANGES = [16, 42], PLAIN = [-Infinity, 24]; // m from the camera, and on the low tier (never the finest)
 const PLAIN_REACH = 75; // m: on the low tier the plain ribbon takes over from here, each tile of the ring is a draw
+const FADE = [85, 170], PLAIN_FADE = [36, 70]; // m from the camera: the soil turns into the plain ribbon's look before that starts
 const AHEAD = 14, FORGET = 100; // m: when a finer level is built before it is needed, and when it is dropped
 const BEHIND = 18; // tiles of the ring kept behind the camera; the rest lies ahead
 const NEAR = 260; // m: a road further away needs no height map
@@ -32,7 +33,7 @@ export class SoilGround {
 
   constructor(private readonly soil: Soil, private readonly base: Height, plain: THREE.Node<'vec3'>, detail: THREE.DataTexture, boulders: Boulders) {
     this.group.name = 'living-soil';
-    this.material = soilMaterial(soil, detail, plain);
+    this.material = soilMaterial(soil, detail, plain, this.shown);
     const far = farMaterial(soil, detail, plain, this.shown), { track } = soil;
     for (let t = 0; t < track.tiles; t += GROUP) {
       const parts = Array.from({ length: Math.min(GROUP, track.tiles - t) }, (_, i) => t + i).filter((i) => !track.bare(i)).map((i) => ribbon(track, base, i, 25, 20, undefined, track.slabs && (i + 1) * ROWS * track.step > track.slabs.from && i * ROWS * track.step < track.slabs.to ? .06 : 0));
@@ -48,6 +49,7 @@ export class SoilGround {
   /** `plain`: fewer triangles (the low tier). */
   setPlain(plain: boolean): void {
     this.ranges = plain ? PLAIN : RANGES;
+    this.shown.fade.value.fromArray(plain ? PLAIN_FADE : FADE);
     this.floor.setPlain(plain);
   }
 
@@ -76,13 +78,14 @@ export class SoilGround {
   /** Bring in the tiles around the camera and choose their levels, building at most one finer level per frame ahead of time. */
   update(eye: THREE.Vector3): void {
     const { soil } = this, { track } = soil, { tile: here, dist } = track.closest(eye.x, eye.z);
+    let spare = 1; // one costly thing per frame
     let from = here, to = here; // the unbroken run of tiles around the camera
     if (dist < NEAR) {
       const first = track.closed ? here - BEHIND : 0, last = first + track.ring - 1;
       // many at first, then no more than the frame can bear. At a low frame rate the car covers more ground per frame:
       // what it is about to reach must not be missing, or the physics has to wait for it.
       const late = !soil.has(track.tile(here + 10));
-      soil.follow(first, last, here + 4, this.chunks.size < track.ring ? 5 : late ? 3 : 1);
+      if (soil.follow(first, last, here + 4, this.chunks.size < track.ring ? 5 : late ? 3 : 1)) spare = 0;
       if (soil.has(here)) {
         while (from > first && soil.has(track.tile(from - 1))) from--;
         to = here + 1;
@@ -97,13 +100,12 @@ export class SoilGround {
     }
     this.shown.middle.value = (from + to) / 2 * long;
     this.shown.half.value = (to - from) / 2 * long;
-    let spare = 1;
     for (const [tile, c] of this.chunks) {
       const visible = !track.bare(tile) && (track.closed ? ((tile - from) % track.tiles + track.tiles) % track.tiles : tile - from) < to - from && tile - from >= (track.closed ? -Infinity : 0);
-      const d = Math.hypot(c.x - eye.x, c.y - eye.y, c.z - eye.z), level = d < this.ranges[0] ? 0 : d < this.ranges[1] ? 1 : 2;
+      const d = Math.sqrt((c.x - eye.x) ** 2 + (c.y - eye.y) ** 2 + (c.z - eye.z) ** 2), level = d < this.ranges[0] ? 0 : d < this.ranges[1] ? 1 : 2;
       if (visible && !c.levels[level]) this.build(tile, c, level);
-      for (const [i, range] of this.ranges.entries()) {
-        const mesh = c.levels[i];
+      for (let i = 0; i < this.ranges.length; i++) {
+        const range = this.ranges[i], mesh = c.levels[i];
         if (!mesh && spare && visible && d < range + AHEAD) {
           this.build(tile, c, i);
           spare--;
@@ -112,9 +114,9 @@ export class SoilGround {
           c.levels[i] = null;
         }
       }
-      c.levels.forEach((m, i) => { if (m) m.visible = visible && i === level; });
+      for (let i = 0; i < c.levels.length; i++) { const m = c.levels[i]; if (m) m.visible = visible && i === level; }
     }
-    this.floor.update(eye, plantReach.value as number);
+    this.floor.update(eye, plantReach.value as number, spare);
   }
 }
 
@@ -135,15 +137,17 @@ function ribbon(track: Track, base: Height, tile: number, step: number, wide: nu
     }
     for (let i = 0; i <= nl; i++, k++) {
       const l = i * wide * CELL - HALF, x = f.x - f.tz * l, z = f.z + f.tx * l, edge = track.rim(s, l);
-      position.set([x, base(x, z), z], 3 * k);
-      uv.set([(l + HALF) / (2 * HALF), (slot + row) / all], 2 * k);
+      // plain assignments: this runs while driving, and an array for every vertex would be thrown away again
+      const k2 = 2 * k, k3 = 3 * k, k4 = 4 * k;
+      position[k3] = x; position[k3 + 1] = base(x, z); position[k3 + 2] = z;
+      uv[k2] = (l + HALF) / (2 * HALF); uv[k2 + 1] = (slot + row) / all;
       const q = Math.min((l + HALF) / SLOPE, lots - 1.001), a = Math.floor(q), t = q - a;
-      const dx = slopes[2 * a] * (1 - t) + slopes[2 * a + 2] * t, dz = slopes[2 * a + 1] * (1 - t) + slopes[2 * a + 3] * t, m = Math.hypot(dx, 1, dz);
-      up.set([-dx / m, 1 / m, -dz / m], 3 * k);
-      along.set([f.tx, 0, f.tz], 3 * k);
+      const dx = slopes[2 * a] * (1 - t) + slopes[2 * a + 2] * t, dz = slopes[2 * a + 1] * (1 - t) + slopes[2 * a + 3] * t, m = Math.sqrt(dx * dx + 1 + dz * dz);
+      up[k3] = -dx / m; up[k3 + 1] = 1 / m; up[k3 + 2] = -dz / m;
+      along[k3] = f.tx; along[k3 + 2] = f.tz;
       // where a fork goes on into its own map the soil keeps its look up to the rim
-      spot.set([i === 0 || i === nl ? rim : low, Math.min(Math.abs(l), 5.5 + 2 * Math.max(0, edge)), track.margin(s, l), earth], 4 * k);
-      way.set([s, l, track.verge(s, l)], 3 * k);
+      spot[k4] = i === 0 || i === nl ? rim : low; spot[k4 + 1] = Math.min(Math.abs(l), 5.5 + 2 * Math.max(0, edge)); spot[k4 + 2] = track.margin(s, l); spot[k4 + 3] = earth;
+      way[k3] = s; way[k3 + 1] = l; way[k3 + 2] = track.verge(s, l);
     }
   };
   // the rim dives under the terrain
