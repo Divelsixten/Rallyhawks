@@ -3,6 +3,7 @@
 import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { events } from '../game/events';
+import { fromCar } from '../game/damage';
 import type { Vehicle } from '../sim/vehicle';
 import type { Course, Station } from './course';
 import { Mesher, TIN, WOOD, type Rgb } from './mesher';
@@ -138,7 +139,8 @@ export class Rails {
       car.body.setAngvel({ x: w.x * .5, y: Math.abs(off) > .05 ? Math.max(-3, Math.min(3, off * 6)) : w.y * .5, z: w.z * .5 }, true);
       if (into > 1.5 && this.quiet > .25) {
         const pos = new THREE.Vector3(c.x + f.x * kf + s.x * ks, c.y, c.z + f.z * kf + s.z * ks);
-        events.emit('impact', { speed: Math.max(20, into * 3.6), hard: into > 9, pos, normal: new THREE.Vector3(p.nx, 0, p.nz) });
+        const normal = new THREE.Vector3(p.nx, 0, p.nz);
+        events.emit('impact', { speed: Math.max(20, into * 3.6), hard: into > 9, pos, normal, hit: fromCar(car, into * 3.6, normal, { points: [pos.clone().setY(c.y + .55)], by: 'iron' }, pos) });
       }
       this.quiet = 0;
       return;

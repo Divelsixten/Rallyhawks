@@ -5,7 +5,7 @@ import { attribute, float, fract, mix, normalWorld, positionLocal, positionWorld
 import type { PlantQuality } from '../look/quality';
 import type { PathIndex } from './course';
 import { LOOSE, type Boulder, type Boulders } from './boulders';
-import { stone } from './roadFloor';
+import type { Stone, Stones } from './stones';
 import { forestAt } from './forest';
 import { mulberry32, noise } from './relief';
 import { HALF_WORLD } from './terrain';
@@ -65,15 +65,14 @@ function stump(r: Rng, snapped: boolean): THREE.BufferGeometry {
   return shape(parts);
 }
 
-export function material(detail: THREE.DataTexture, rock: boolean): THREE.MeshLambertNodeMaterial {
+function material(detail: THREE.DataTexture): THREE.MeshLambertNodeMaterial {
   const mat = new THREE.MeshLambertNodeMaterial(), p = positionWorld, l = positionLocal;
   const grain = texture(detail, vec2(p.x.add(p.y.mul(.7)), p.z.sub(p.y.mul(.6))).div(3.1)), fine = texture(detail, vec2(p.x.sub(p.y), p.z.add(p.y)).div(.9));
   const wood = attribute('aWood', 'float') as unknown as N;
   const ribs = sin(l.y.mul(47).add(l.z.mul(39)).add(grain.r.mul(9))).mul(.5).add(.5);
-  const stoneTone = mix(vec3(.115, .11, .1), vec3(.27, .25, .22), grain.g.mul(.7).add(fine.g.mul(.5)).sub(.1));
   const bark = mix(vec3(.05, .037, .028), vec3(.17, .125, .092), ribs.mul(.55).add(fine.g.mul(.5)).sub(.05));
   const face = mix(vec3(.2, .13, .07), vec3(.4, .285, .165), fract(l.y.mul(l.y).add(l.z.mul(l.z)).sqrt().mul(24)).mul(.6).add(fine.g.mul(.4)));
-  const base = rock ? stoneTone : mix(bark, face, wood);
+  const base = mix(bark, face, wood);
   // moss sits on everything that looks up, thickest where the ground is damp
   const moss = smoothstep(.62, .95, normalWorld.y.mul(.62).add(grain.r.mul(.55)).add(fine.g.mul(.16))).mul(float(1).sub(wood.mul(.7)));
   mat.colorNode = mix(base, mix(vec3(.052, .072, .018), vec3(.15, .17, .042), fine.g.mul(1.3).sub(.15)), moss.mul(.92));
@@ -86,9 +85,9 @@ export class Deadwood {
   private readonly settled = new THREE.Vector3(Infinity, 0, 0);
   private reach = 120;
 
-  constructor(height: (x: number, z: number) => number, roads: PathIndex[], detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World, boulders: Boulders) {
+  constructor(height: (x: number, z: number) => number, roads: PathIndex[], detail: THREE.DataTexture, private readonly stones: Stones, rapier: typeof RAPIER, world: RAPIER.World, boulders: Boulders) {
     this.group.name = 'deadwood';
-    const r = mulberry32(3391), o = new THREE.Object3D(), logs: Item[][] = [[], []], stumps: Item[][] = [[], []], rocks: Item[][] = [[], [], []];
+    const r = mulberry32(3391), o = new THREE.Object3D(), logs: Item[][] = [[], []], stumps: Item[][] = [[], []];
     const gap = (x: number, z: number) => Math.min(...roads.map((q) => { const n = q.nearest(x, z); return n.dist - n.half; }));
     const put = (list: Item[]) => { o.updateMatrix(); list.push({ matrix: o.matrix.clone(), x: o.position.x, z: o.position.z }); };
     for (let i = 0; i < 9000; i++) {
@@ -114,29 +113,20 @@ export class Deadwood {
         if (free < 40) world.createCollider(rapier.ColliderDesc.cylinder(.45 * s, .4 * s).setTranslation(x, h + .3 * s, z));
       } else {
         const s = .22 + a ** 3 * 1.5;
-        o.position.set(x, h + s * .12, z);
         o.rotation.set((b - .5) * .5, yaw, (c - .5) * .5, 'XYZ');
-        o.scale.setScalar(s);
-        put(rocks[i % 3]);
+        const turn = o.quaternion.clone(), lie: Stone = { x, y: h + s * .12, z, size: [s, s, s], turn, sort: i % 3 ? 'broken' : 'worn', warm: a * .3, moss: 1 }, moved = stones.add(lie);
         if (s < LOOSE.to) {
-          const item = rocks[i % 3][rocks[i % 3].length - 1], it: Boulder = { x, y: h + s * .12, z, size: s, yaw, tilt: (c - .5) * .5 }, tip = (b - .5) * .5;
+          const it: Boulder = { x, y: h + s * .12, z, size: s, yaw, tilt: (c - .5) * .5 }, tip = (b - .5) * .5;
           it.draw = () => {
-            o.position.set(it.x, it.y, it.z);
-            o.rotation.set(tip, it.yaw, it.tilt, 'XYZ');
-            o.scale.setScalar(s);
-            o.updateMatrix();
-            item.matrix.copy(o.matrix);
-            [item.x, item.z] = [it.x, it.z];
-            this.settled.x = Infinity;
+            [lie.x, lie.y, lie.z] = [it.x, it.y, it.z];
+            turn.setFromEuler(o.rotation.set(tip, it.yaw, it.tilt, 'XYZ'));
+            moved();
           };
           boulders.add(it);
         } else if (free < 40) world.createCollider(rapier.ColliderDesc.ball(s * .72).setTranslation(x, h + s * .05, z));
       }
     }
-    const rough = material(detail, true), woody = material(detail, false), lump = () => {
-      const g = stone(r, 3, 12, .72);
-      return g.setAttribute('aWood', new THREE.Float32BufferAttribute(new Float32Array(g.getAttribute('position').count), 1));
-    };
+    const woody = material(detail);
     const add = (items: Item[], geometry: THREE.BufferGeometry, mat: THREE.Material) => {
       const mesh = new THREE.InstancedMesh(geometry, mat, Math.max(1, items.length));
       mesh.castShadow = mesh.receiveShadow = true;
@@ -146,16 +136,18 @@ export class Deadwood {
     };
     logs.forEach((q) => add(q, log(r), woody));
     stumps.forEach((q, i) => add(q, stump(r, i === 1), woody));
-    rocks.forEach((q) => add(q, lump(), rough));
   }
 
   setQuality(q: PlantQuality): void {
+    this.stones.setQuality(q);
     this.reach = 120 * q.reach;
     this.settled.x = Infinity;
   }
 
   /** After the camera moved. */
-  update({ position: eye }: THREE.Camera): void {
+  update(camera: THREE.Camera): void {
+    const { position: eye } = camera;
+    this.stones.update(camera);
     if (Math.hypot(this.settled.x - eye.x, this.settled.z - eye.z) < 6) return;
     this.settled.copy(eye);
     for (const { items, mesh } of this.kinds) {

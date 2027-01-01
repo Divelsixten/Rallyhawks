@@ -127,27 +127,38 @@ export function dustMaterial(noise: THREE.Texture): THREE.MeshBasicNodeMaterial 
 }
 
 /**
- * Flames from the exhaust: a tongue along local x, blue at the pipe, yellow in the core, orange to red where it tears
- * off. A particle without stretch is the soft glow around it. Added to the picture, never brighter than its colour can stay.
+ * Backfires. By its stretch a particle is one of three things: above 1.5 a tongue of fire along local x, torn to rags that
+ * leave the pipe as it burns out; at 1 the flash at the mouth of the pipe; at 0 the light that both throw on ground and car,
+ * drawn on whatever the depth buffer holds there and hardly seen by day. Added to the picture, never brighter than its colour can stay.
  */
 export function flameMaterial(noise: THREE.Texture): THREE.MeshBasicNodeMaterial {
   const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
   m.name = 'FxFlame';
   const local = positionGeometry as unknown as V3, a = fxA(), state = fxE();
   const axis = (cameraViewMatrix.mul(vec4(qrot(vec3(1, 0, 0) as unknown as V3, fxQ()), 0)) as unknown as V4).xyz as unknown as V3;
-  const flat = length(axis.xy), d = axis.xy.div(max(flat, 1e-3)), long = a.w.mul(state.y), tongue = step(1.5, state.y);
+  const flat = length(axis.xy), d = axis.xy.div(max(flat, 1e-3)), tongue = step(1.5, state.y), light = step(state.y, .5), long = a.w.mul(max(state.y, 1));
   const x = local.x.add(tongue.mul(.5)), run = d.mul(x).mul(long.mul(mix(float(1), max(flat, .5), tongue)));
-  m.positionNode = a.xyz.add(toWorld(vec4(run.add(vec2(d.y.negate(), d.x).mul(local.y.mul(a.w))), axis.z.mul(x).mul(long).mul(tongue), 0) as unknown as V4));
+  // the light stands in front of all it falls on
+  const ahead = axis.z.mul(x).mul(long).mul(tongue).add(light.mul(a.w).mul(.5));
+  m.positionNode = a.xyz.add(toWorld(vec4(run.add(vec2(d.y.negate(), d.x).mul(local.y.mul(a.w))), ahead, 0) as unknown as V4));
   const c = fxC().toVarying('v_flameColour') as unknown as V4, e = state.toVarying('v_flameState') as unknown as V4, p = square();
-  const u = p.x.mul(.5).add(.5), age = e.z as unknown as N;
-  const lick = texture(noise, vec2(u.mul(.22).sub(age.mul(.25)).add(e.w.mul(9.1)), p.y.mul(.11).add(e.w.mul(5.7)))).r.sub(.5);
-  const wide = u.mul(5).min(1).sqrt().mul(float(1).sub(u)).mul(1.05).add(lick.mul(u).mul(1.5));
-  const heat = saturate(float(1).sub(p.y.add(lick.mul(u).mul(1.6)).abs().div(max(wide, .02)))).mul(smoothstep(0, .06, u)).mul(float(1.25).sub(u)).mul(c.w);
-  const fire = mix(vec3(1.5, .13, .008), vec3(2.6, .6, .035), smoothstep(.1, .5, heat)), core = mix(fire, vec3(3.6, 1.5, .2), smoothstep(.62, 1.05, heat));
-  const blue = vec3(.12, .3, 1.5).mul(smoothstep(.26, .02, u));
-  const jet = core.mul(smoothstep(0, .28, heat)).add(blue.mul(heat));
-  const halo = pow(saturate(float(1).sub(length(p))), 2.2).mul(c.w);
-  m.colorNode = mix(vec3(.8, .2, .02).mul(halo), jet.mul(.62), step(1.5, e.y)).mul(e.x);
+  const u = p.x.mul(.5).add(.5), age = e.z as unknown as N, seed = e.w as unknown as N;
+  const big = texture(noise, vec2(u.mul(.2).sub(age.mul(.22)).add(seed.mul(9.1)), p.y.mul(.07).add(seed.mul(5.7)))).r.sub(.5);
+  const fine = texture(noise, vec2(u.mul(.62).sub(age.mul(.7)).add(seed.mul(3.3)), p.y.mul(.3).add(seed.mul(7.9)))).g.sub(.5);
+  // a narrow jet that swells, sways and ends in rags
+  const wide = mix(float(.2), float(.72), smoothstep(0, .5, u)).mul(float(1).sub(u).sqrt()), sway = p.y.add(big.mul(u).mul(1.5));
+  const ragged = big.mul(1.1).add(fine.mul(1.3)).mul(u.mul(1.5).add(.25));
+  const burnt = smoothstep(0, .3, u.sub(age.sub(.4).mul(1.3))), rim = smoothstep(1, .8, p.y.abs()).mul(smoothstep(1, .85, u));
+  const heat = saturate(float(1).sub(sway.abs().div(max(wide, .02))).add(ragged).sub(age.mul(u.mul(.5).add(.15))).mul(1.5)).mul(burnt).mul(rim).mul(c.w);
+  const fire = mix(vec3(1.3, .16, .012), vec3(2.5, .72, .06), smoothstep(.15, .6, heat)), core = mix(fire, vec3(3.3, 1.9, .55), smoothstep(.65, 1, heat));
+  // unburnt gas at the mouth: blue-white
+  const jet = mix(core, vec3(1.5, 2, 3.4), smoothstep(.3, .03, u)).mul(smoothstep(.02, .3, heat));
+  const r = length(p), flash = mix(vec3(1.6, .6, .12), vec3(2, 2.5, 3.6), smoothstep(.75, .2, r.add(fine.mul(.5)))).mul(pow(saturate(float(1).sub(r.add(fine.mul(r).mul(.9)))), 1.6)).mul(c.w);
+  const view = positionView as unknown as V3, sceneZ = perspectiveDepthToViewZ(viewportDepthTexture(), cameraNear, cameraFar);
+  const centre = (cameraViewMatrix.mul(vec4(a.xyz, 1)) as unknown as V4).xyz.toVarying('v_flameCentre') as unknown as V3, reach = a.w.mul(.5).toVarying('v_flameReach');
+  const near = saturate(float(1).sub(length(view.mul(sceneZ.div(view.z)).sub(centre)).div(reach))), thrown = vec3(.6, .24, .06).mul(near.mul(near)).mul(U.nightGlow.mul(.8).add(.2)).mul(c.w);
+  const soft = saturate(view.z.sub(sceneZ).div(.05));
+  m.colorNode = mix(mix(thrown, flash.mul(soft), step(.5, e.y)), jet.mul(.7).mul(soft), step(1.5, e.y)).mul(e.x);
   return m;
 }
 

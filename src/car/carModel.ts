@@ -14,7 +14,16 @@ import { carMaterial } from '../look/materials';
 import { mulberry32 } from '../world/relief';
 import { dressCabin, loadCabinDetail } from './cabin';
 import { dirtU, dirty, place } from './dirt';
+import { EngineBay } from './engineBay';
+import { Glazing } from './glazing';
+import { Panels } from './panels';
 import { dirtyGlass, scratchedGlass } from './windscreen';
+import { rubber, stand, type Tyres } from './tyres';
+import type { Bent } from '../game/wheelDamage';
+import { Cutout } from './cutout';
+import { Dents, refine } from './dents';
+import { Switches } from './switches';
+import { Jets, WiperArms } from './wipers';
 
 export type WheelKey = 'fl' | 'fr' | 'rl' | 'rr';
 export const WHEELS: WheelKey[] = ['fl', 'fr', 'rl', 'rr'];
@@ -27,13 +36,23 @@ export interface CarModel {
   /** Paint lerped toward `dirt` by `amount` 0..1 (the original's SetPaintGrime: damage and dust; rims stay clean). */
   setGrime(amount: number, dirt: string): void;
   /** `tug`: how the engine pulls at the steering wheel, -1..1. Front-wheel angle (rad, + = right) and each wheel's spin angle (rad) and suspension compression (m). */
-  pose(steer: number, wheels: { angle: number; compression: number }[], tug?: number): void;
+  pose(steer: number, wheels: { angle: number; compression: number }[], tug?: number, tyres?: Tyres, bent?: Bent[]): void;
   /** Lean the body on its wheels (rad): roll + = to the right, pitch + = nose up. */
   lean(roll: number, pitch: number): void;
   /** The driver's eyes, if the car has a cabin (`eye_cm`: ahead, right, up). */
   seat: THREE.Object3D | null;
+  wipers: WiperArms | null;
+  jets: Jets | null;
+  switches: Switches | null;
   /** Put something into the cabin, placed in the car's own coordinates. */
   board(o: THREE.Object3D): void;
+  /** The body's metal, if this car can be dented. */
+  dents: Dents | null;
+  /** Its windows and lamp glasses, if they can break. */
+  glazing: Glazing | null;
+  /** Doors, hatch and bonnet, if they can open, and what runs under the bonnet. */
+  panels: Panels | null;
+  engine: EngineBay | null;
   /** Seen from inside, the cabin is shaded by its roof. */
   setInside(on: boolean): void;
 }
@@ -47,6 +66,12 @@ const STEERING_RATIO = 9;
 const SHADED = /^stickers$/, SHADE = .85, SEATS = /^(salon_\d|things)$/, CABIN = /^(salon_\d|things|tubes|carcass_inner)$/;
 /** Parts the road throws its dirt on. */
 const OUTSIDE = /^(carcass_2108R|carcass_2|outer|stickers|lights|frontlights|rearlights|wheels)$/;
+/** Parts with large flat triangles, which are split so that they can bend. */
+const PANELS = /^(carcass_2108R|outer|glass)$/;
+/** What may be stuck to a window and goes with it. */
+const DECALS = /^(stickers|outer|salon_2)$/;
+/** What lies inside the bent metal and gives way with it. */
+const BEHIND = /^(glass|(inn|out)er_glass_\w+|carcass_inner|salon_1|things|engine|suspention|tubes)$/;
 /** Parts of a textured car that close its outline in the shadow maps; the rest would only cost triangles. */
 const CASTS = /^(carcass_2108R|carcass_2|outer|wheels|salon_[23]|tubes)$/;
 
@@ -86,19 +111,27 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     wheels[k] = w;
   }
   root.updateMatrixWorld(true);
+  const shelled = !!gltf.scene.getObjectByName('hub_fl'), dents = shelled ? new Dents() : null;
+  if (shelled) gltf.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && /^body/.test(m.name) && PANELS.test((m.material as THREE.Material).name)) refine(m.geometry, m.matrixWorld.getMaxScaleOnAxis(), .085); });
   const radius = cm(car.wheel_radius_cm), axles = [hubs.fl, hubs.rl].map((h) => root.worldToLocal(h.getWorldPosition(new THREE.Vector3())).x) as [number, number], coats = new Map<string, THREE.Material>();
   gltf.scene.traverse((o) => {
     const mesh = o as THREE.Mesh, old = mesh.material as THREE.MeshStandardMaterial | undefined;
     if (!mesh.isMesh || !old?.map || old.transparent || !OUTSIDE.test(old.name)) return;
     const i = WHEELS.findIndex((k) => { for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (p === wheels[k]) return true; return false; });
     place(mesh, i < 0 ? root : wheels[WHEELS[i]]);
+    if (i < 0) dents?.add(mesh, root, true, 0);
     const key = `${old.name}${i}`;
-    if (!coats.has(key)) coats.set(key, dirty(old, axles, radius, dirtU.tyres[i]));
+    if (!coats.has(key)) {
+      const coat = dirty(old, axles, radius, dirtU.tyres[i]);
+      if (i >= 0) rubber(coat, i, radius, mesh.scale.x);
+      coats.set(key, coat);
+    }
     mesh.material = coats.get(key)!;
   });
   const steeringWheel = gltf.scene.getObjectByName('steering_wheel'), lean = steeringWheel?.quaternion.clone(), roll = new THREE.Quaternion(), AXIS = new THREE.Vector3(1, 0, 0);
 
   // everything but the wheels leans, about a point low in the middle of the car
+  let sag = 0;
   const squeezed = [0, 0, 0, 0], shell = new THREE.Group(), frame = hubs.fl.parent!, LOW = .3;
   shell.position.y = LOW;
   for (const o of [...frame.children]) if (!Object.values(hubs).includes(o)) {
@@ -108,9 +141,12 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
   frame.add(shell);
   const { eye_cm: eye } = car as unknown as { eye_cm?: number[] }, seat = eye ? new THREE.Object3D() : null;
   const cabin: THREE.MeshStandardMaterial[] = [];
-  let scratched: THREE.Mesh | null = null;
+  let wipers: WiperArms | null = null;
+  let jets: Jets | null = null;
+  let switches: Switches | null = null;
+  let scratched: THREE.Mesh | null = null, glazing: Glazing | null = null, panes: THREE.Mesh[] = [];
   /** The driver's own seat would stand in front of the eyes: seen from inside its upper half is left out. */
-  const seats: { geometry: THREE.BufferGeometry; whole: THREE.BufferAttribute; cut: THREE.BufferAttribute }[] = [];
+  const seats: Cutout[] = [];
   if (seat) {
     root.updateMatrixWorld(true);
     // the car's own coordinates hold only until the shell is moved, so everything measured in them comes first
@@ -127,21 +163,34 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       return Math.abs(p.z - eye![1] / 100) < .3 && p.x > -.6 && p.x < -.05 && p.y > .5 && p.y < 1.21;
     };
     gltf.scene.traverse((o) => {
-      const mesh = o as THREE.Mesh, whole = mesh.geometry?.index;
-      if (!whole || !SEATS.test((mesh.material as THREE.Material).name)) return;
-      const keep: number[] = [];
-      for (let t = 0; t < whole.count; t += 3) {
-        const tri = [whole.getX(t), whole.getX(t + 1), whole.getX(t + 2)];
-        if (!tri.every((i) => hides(mesh.geometry, i, mesh.matrixWorld))) keep.push(...tri);
-      }
-      seats.push({ geometry: mesh.geometry, whole, cut: new THREE.Uint32BufferAttribute(keep, 1) });
+      const mesh = o as THREE.Mesh;
+      if (!mesh.geometry?.index || !SEATS.test((mesh.material as THREE.Material).name)) return;
+      seats.push(Cutout.of(mesh.geometry).mark('seat', (a, b, c) => [a, b, c].every((i) => hides(mesh.geometry, i, mesh.matrixWorld))));
     });
+    const outer = gltf.scene.getObjectByName('bodyouter') as THREE.Mesh | undefined;
+    if (glass && outer) {
+      wipers = new WiperArms(outer, glass);
+      wipers.root.position.y -= LOW;
+      jets = new Jets();
+      jets.mesh.position.y -= LOW;
+      shell.add(wipers.root, jets.mesh);
+    }
+    const panel = gltf.scene.getObjectByName('bodysalon_3') as THREE.Mesh | undefined, lenses: THREE.Mesh[] = [];
+    gltf.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && /(outer_glass_FRONT|inner_glass_REAR)/.test((m.material as THREE.Material).name)) lenses.push(m); });
+    if (panel) {
+      switches = new Switches(panel, lenses);
+      for (const m of [switches.cabin, switches.outside]) { m.position.y -= LOW; shell.add(m); }
+    }
     if (glass) {
       scratched = scratchedGlass(glass, mulberry32(31));
       scratched.position.y -= LOW;
       const dirt = dirtyGlass(glass);
+      const named = (what: RegExp) => { const all: THREE.Mesh[] = []; gltf.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && what.test((m.material as THREE.Material).name)) all.push(m); }); return all; };
+      glazing = new Glazing(glass, [scratched, dirt], named(/_glass_|^lights$/), named(DECALS));
+      glazing.cracks.position.y -= LOW;
       dirt.position.y -= LOW;
-      shell.add(scratched, dirt);
+      shell.add(scratched, dirt, glazing.cracks);
+      panes = [glass, scratched, dirt];
     }
     // sharper ones take their place (instruments.ts)
     const needles = gltf.scene.getObjectByName('needles');
@@ -149,6 +198,33 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     seat.position.set(eye![0] / 100, eye![2] / 100 - LOW, eye![1] / 100);
     shell.add(seat);
     gltf.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m && SHADED.test(m.name) && !cabin.includes(m)) cabin.push(m); });
+  }
+
+  // the shell has been moved by now, but nothing has turned: the parts are where the straight car has them
+  if (dents) {
+    root.updateMatrixWorld(true);
+    shell.traverse((o) => {
+      const mesh = o as THREE.Mesh, name = ((mesh.material as THREE.Material | undefined)?.name ?? '') || mesh.name;
+      if (mesh.isMesh && (BEHIND.test(name) || mesh.name === 'scratches' || mesh.name === 'window-dirt' || mesh.name === 'cracks' || mesh.name === 'lamp-glow')) dents.add(mesh, root, false, 1, /glass|scratches|dirt|cracks/.test(name));
+    });
+  }
+
+  // they take their triangles out of meshes that are refined, marked and ready to be dented
+  let panels: Panels | null = null, engine: EngineBay | null = null;
+  const body = root.getObjectByName('body');
+  if (dents && glazing && body) {
+    root.updateMatrixWorld(true);
+    const all = panels = new Panels(root, body, panes, glazing.cracks);
+    engine = new EngineBay(root, body, () => all.panels.bonnet.open);
+  }
+
+  // cut from glass that is bent already, so the dents leave it alone; only the mirrors go with the metal
+  if (glazing) {
+    glazing.shards.position.y -= LOW;
+    shell.add(glazing.shards);
+    const mirrors = glazing.shards.getObjectByName('lamp-bowls') as THREE.Mesh | undefined;
+    root.updateMatrixWorld(true);
+    if (mirrors) dents?.add(mirrors, root, false, 1, true);
   }
 
   let livery = car.liveries[0];
@@ -181,21 +257,33 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       o.position.y -= LOW;
       shell.add(o);
     },
+    dents,
+    glazing,
+    panels,
+    engine,
+    wipers,
+    jets,
+    switches,
     setInside(on) {
       for (const m of cabin) m.color.setScalar(on ? SHADE : 1);
       if (scratched) scratched.visible = on;
-      for (const s of seats) s.geometry.setIndex(on ? s.cut : s.whole);
+      for (const s of seats) s.hide('seat', on);
     },
     lean(roll, pitch) {
       shell.rotation.set(roll, 0, pitch);
       // the arches ride on the tyres: where a wheel would come through the metal, the body is lifted instead
-      let lift = RIDE;
+      let lift = RIDE - sag;
       WHEELS.forEach((k, i) => { const { x, z } = hubs[k].position; lift = Math.max(lift, squeezed[i] - ROOM[k[0] as 'f' | 'r'] + z * Math.sin(roll) - x * Math.sin(pitch)); });
       shell.position.y = LOW + lift;
     },
-    pose(steer, state, tug = 0) {
+    pose(steer, state, tug = 0, tyres, bent) {
+      sag = tyres?.sag ?? 0;
       WHEELS.forEach((k, i) => {
         const w = wheels[k], hub = hubs[k];
+        if (tyres && bent && hub !== w) {
+          squeezed[i] = stand(i, hub, w, radius, steer, state[i], tyres, bent[i]);
+          return;
+        }
         w.rotation.z = -state[i].angle; // rolling forward (+X) turns the wheel about -Z
         hub.rotation.y = k[0] === 'f' ? -steer : 0;
         hub.position.y = hub.userData.restY + state[i].compression;

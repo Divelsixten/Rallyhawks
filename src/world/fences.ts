@@ -1,5 +1,10 @@
 // Fences in 2 m panels, and the gates between them. One rule for all: what the car touches goes to pieces, however fast it
 // is, takes a little speed, and stands again once the car is far away. So no panel needs a collider.
+//
+// It breaks like wood: rails snap where the car goes through, the stretch in front of it is pushed over in lumps of pales
+// and rail, single pales come off, what stays on its post leans and sags, and the next panels are pulled askew. A board
+// snaps long before it is as fast as the car, so nothing sails off. Lumps are rigid bodies with their real weight; once
+// they lie still they cost nothing.
 import * as THREE from 'three/webgpu';
 import { events } from '../game/events';
 import { CABIN, HULL, keepOutside } from '../look/carSpace';
@@ -17,10 +22,39 @@ const COST = .045;
 const KINDS: FenceKind[] = ['picket', 'tall', 'rail', 'iron', 'logs', 'snow', 'gate'];
 const AGAIN = 160; // m
 const OLD: Rgb = [.5, .5, .5];
-const BITS = 96;
+/** Boxes of one material, and lumps of them, that can lie about. */
+const BOXES = 384, LUMPS = 110;
+const G = 9.81;
 
-interface Panel { kind: FenceKind; matrix: THREE.Matrix4; paint: Rgb; x: number; y: number; z: number; ux: number; uz: number; half: number; index: number; down: boolean; /** Drawn together, hidden together. */ part: string }
-interface Bit { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; spin: THREE.Vector3; floor: number; life: number; size: THREE.Vector3; in: 'wood' | 'paint' | 'tin'; paint: Rgb }
+type Stuff = 'wood' | 'paint' | 'tin';
+interface Panel {
+  kind: FenceKind; matrix: THREE.Matrix4; paint: Rgb; x: number; y: number; z: number; ux: number; uz: number; half: number; index: number; down: boolean;
+  /** Pulled askew by a neighbour that broke. */
+  bent: THREE.Matrix4 | null;
+  /** Drawn together, hidden together. */ part: string;
+}
+/** One box: its middle and size (m), first in the panel's frame, later in its lump's. */
+interface Box { at: THREE.Vector3; size: THREE.Vector3; in: Stuff; paint: Rgb; /** kg per m3 */ heavy: number }
+/** Something rigid: where it is, how it moves (m/s, rad/s), its outer size and its weight. */
+export interface Lump { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; spin: THREE.Vector3; size: THREE.Vector3; mass?: number }
+interface Piece extends Lump {
+  mass: number;
+  boxes: Box[];
+  /** The ground below it as a plane: a point and its slope. */
+  ground: { x: number; y: number; z: number; gx: number; gz: number };
+  awake: boolean;
+  /** Seconds it has lain still, since it broke off, and that the car has carried it along. */
+  still: number; age: number; carried: number;
+  /** How the air brakes it (1/m): a board is a sail. */
+  drag: number;
+  /** Seconds until it is gone; splinters only, and whatever has to make room. */
+  life: number;
+  splinter: boolean;
+  /** Still fixed at one end: turns about `at` until it has reached `goal`. A stump has no way to go. */
+  held: { at: THREE.Vector3; axis: THREE.Vector3; angle: number; speed: number; goal: number; p: THREE.Vector3; q: THREE.Quaternion } | 'stump' | null;
+  /** Its first place in each picture of boxes. */
+  slots: number[];
+}
 
 function panel(kind: FenceKind, r: () => number, nth: number): THREE.BufferGeometry {
   const m = new Mesher(r), raw = (): Rgb => { const k = .38 + r() * .2; return [k, k, k]; };
@@ -105,12 +139,69 @@ export function gate(m: Mesher, w: number, paint: Rgb, roofed: boolean): void {
   if (roofed) for (const side of [0, Math.PI]) m.at(0, h + .52, 0, side, () => { m.box(0, 0, .22, w + .5, .025, .46, TIN, OLD, 'z'); }, .5);
 }
 
-/** Kilograms of a piece: a slat weighs half a kilo, a thick board three. */
-const weight = ({ x, y, z }: THREE.Vector3) => x * y * z * 650;
-const axis = new THREE.Vector3(), away = new THREE.Vector3(), rel = new THREE.Vector3(), side = new THREE.Vector3();
-/** A piece in the air glances off the car: light ones are flung off, heavy ones thud and slide over it. Returns how hard (kg m/s). */
-export function bounce(b: Pick<Bit, 'p' | 'v' | 'q' | 'spin' | 'size'>, car: Pick<Vehicle, 'position' | 'velocity' | 'forward' | 'right'>, dt: number): number {
-  const up = side.crossVectors(car.right, car.forward), axes = [car.forward, up, car.right], light = 1 / (1 + weight(b.size) * 1.5);
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+/** kg per m3: dry pine, and a welded fence of tubes and bars. */
+const PINE = 520, IRON = 3800;
+
+/** What a panel is made of, as boxes: x along it, y up, z to the far side. */
+export function timber(kind: FenceKind, half: number, paint: Rgb, rnd: () => number = Math.random): { posts: Box[]; rails: Box[]; pales: Box[] } {
+  const out = { posts: [] as Box[], rails: [] as Box[], pales: [] as Box[] };
+  const box = (to: Box[], x: number, y: number, z: number, a: number, b: number, c: number, stuff: Stuff = 'wood', tint = paint, heavy = PINE) => { to.push({ at: V(x, y, z), size: V(a, b, c), in: stuff, paint: tint, heavy }); };
+  const l = 2 * half;
+  if (kind === 'picket' || kind === 'tall') {
+    const tall = kind === 'tall', h = tall ? 1.6 : 1.05, n = Math.max(2, Math.round(half * (tall ? 12 : 15)));
+    box(out.posts, -half, h / 2 - .2, -.05, .12, h + .5, .12);
+    for (const y of tall ? [.35, 1.3] : [.3, .78]) box(out.rails, 0, y, -.03, l, tall ? .1 : .07, .05);
+    for (let i = 0; i < n; i++) { const k = tall ? 1.6 + rnd() * .16 : 1.03; box(out.pales, ((i + .5) / n - .5) * l, k / 2 + (tall ? 0 : .06), .02, l / n * (tall ? .9 : .65), k, .024, tall ? 'wood' : 'paint'); }
+  } else if (kind === 'gate') {
+    for (const side of [-1, 1]) {
+      box(out.posts, side * (half - .06), .925, 0, .2, 2.55, .2);
+      for (const y of [.38, 1.68]) box(out.rails, side * half / 2, y, 0, half - .2, .11, .04);
+      const n = Math.max(3, Math.round(half * 4.7)), a = (half - .16) / n;
+      for (let i = 0; i < n; i++) box(out.pales, side * (.02 + (i + .5) * a), 1.07, .03, a - .01, 1.92, .03, 'paint');
+    }
+    box(out.rails, 0, 2.27, 0, l + .15, .16, .16);
+  } else if (kind === 'iron') {
+    box(out.posts, -half, .4, 0, .09, .95, .09, 'tin', paint, 1500);
+    for (const y of [.18, .6]) box(out.rails, 0, y, 0, l, .035, .035, 'tin', paint, IRON);
+    const n = Math.round(half * 9);
+    for (let i = 0; i < n; i++) box(out.pales, ((i + .5) / n - .5) * l * .9, .4, 0, .025, .66 + (i % 2) * .08, .025, 'tin', paint, IRON);
+  } else if (kind === 'logs') {
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 6; i++) box(out.pales, ((i + (j % 2) * .5 + .25) / 6 - .5) * l, .14 + j * .28, 0, .17, .17, .48);
+    box(out.rails, 0, 1.22, 0, l * 1.1, .025, .85, 'tin', paint, 1900);
+  } else if (kind === 'snow') {
+    for (const x of [-.8, .8]) box(out.posts, x * half, .68, 0, .085, 1.95, .075);
+    for (let i = 0; i < 7; i++) if (rnd() < .85) box(out.rails, 0, .28 + i * .235, -.06, l, .12, .022);
+  } else {
+    box(out.posts, -half, .45, 0, .12, 1.5, .1);
+    for (const y of [.35, .68, 1.02]) if (rnd() < .85) box(out.rails, 0, y, .06, l * 1.04, .09, .09);
+  }
+  return out;
+}
+
+const weight = (b: Lump) => b.mass ?? b.size.x * b.size.y * b.size.z * 650;
+const axis = V(), away = V(), rel = V(), side = V(), lever = V(), give = V(), kick = V(), turned = V(), local = new THREE.Quaternion(), step = new THREE.Quaternion();
+/** What a turning blow `t` (world) does to the spin of `b`: a long board hardly turns end over end, but spins easily about its length. */
+function swing(b: Lump, t: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+  const { x, y, z } = b.size, k = 12 / weight(b), least = .004;
+  out.copy(t).applyQuaternion(local.copy(b.q).invert());
+  out.set(out.x * k / (y * y + z * z + least), out.y * k / (x * x + z * z + least), out.z * k / (x * x + y * y + least));
+  return out.applyQuaternion(b.q);
+}
+/** Kilograms a push along `n` at `r` from the middle has to move. */
+const felt = (b: Lump, r: THREE.Vector3, n: THREE.Vector3): number => 1 / (1 / weight(b) + swing(b, turned.crossVectors(r, n), give).cross(r).dot(n));
+/** A blow `n` times `much` (kg m/s) at `r` from its middle. */
+function push(b: Lump, r: THREE.Vector3, n: THREE.Vector3, much: number): void {
+  b.v.addScaledVector(n, much / weight(b));
+  b.spin.add(swing(b, turned.crossVectors(r, n).multiplyScalar(much), give));
+}
+
+/**
+ * A piece meets the car: the bumper presses low ones under the car, bonnet and windscreen lift high ones over it. Wood does
+ * not spring back, a light slat a little. Returns how hard it was (kg m/s).
+ */
+export function bounce(b: Lump, car: Pick<Vehicle, 'position' | 'velocity' | 'forward' | 'right'>, dt: number): number {
+  const up = side.crossVectors(car.right, car.forward), axes = [car.forward, up, car.right], light = 1 / (1 + weight(b) * 1.5);
   let blow = 0;
   for (const [mid, half] of [HULL, CABIN]) {
     rel.subVectors(b.v, car.velocity);
@@ -124,27 +215,77 @@ export function bounce(b: Pick<Bit, 'p' | 'v' | 'q' | 'spin' | 'size'>, car: Pic
       if (time < since) { since = time; face = k; out = sign; deep = real; }
     }
     if (face < 0) continue;
-    b.p.addScaledVector(axes[face], out * Math.min(deep, Math.max(.05, rel.length() * dt * 1.5)));
-    // bonnet and windscreen slope, so what meets them goes up and over
+    const high = away.dot(up);
     axis.copy(axes[face]).multiplyScalar(out);
-    if (!face && out > 0) axis.addScaledVector(up, mid === CABIN[0] ? 1.5 : .9).normalize();
+    if (!face && out > 0) axis.addScaledVector(up, mid === CABIN[0] ? 1.5 : high < .55 ? -.8 : .9).normalize();
+    b.p.addScaledVector(axes[face], out * Math.min(deep, Math.max(.05, rel.length() * dt * 1.5)));
+    if (!face && out > 0) b.p.addScaledVector(up, Math.min(.05, Math.abs(rel.dot(axes[0])) * dt * .6) * (mid === CABIN[0] || high >= .55 ? 1 : 0));
     const into = rel.dot(axis);
     if (into >= 0) continue;
-    blow = Math.max(blow, -into * weight(b.size));
-    b.v.addScaledVector(axis, -into * (1 + .15 + .5 * light));
-    b.v.addScaledVector(rel.addScaledVector(axis, -into), -.06);
-    b.spin.addScaledVector(axis.cross(rel), .25 * light).clampLength(0, 8 + 22 * light);
+    blow = Math.max(blow, -into * weight(b));
+    // it bends, breaks and slips off instead of taking all of the car's speed at once
+    const hit = Math.min(-into * (1.05 + .3 * light), (24 + 50 * light) * dt);
+    b.v.addScaledVector(axis, hit);
+    // it grates along the metal
+    rel.addScaledVector(axis, -into);
+    const along = rel.length();
+    if (along > 1e-3) b.v.addScaledVector(rel, -Math.min(1, .22 * hit / along));
+    // over the roof, not into the sky
+    const rise = b.v.dot(up) - Math.max(0, car.velocity.dot(up)), most = 2 + 2 * light;
+    if (rise > most) b.v.addScaledVector(up, most - rise);
+    // the long end swings round
+    b.spin.addScaledVector(axis.cross(rel), .12 * light).clampLength(0, 5 + 9 * light);
   }
   return blow;
+}
+
+const UPRIGHT = new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), Math.PI / 2), THROUGH = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), Math.PI / 2);
+const corner = V(), normal = V(), at = V(), slip = V();
+/** One step on the ground: every corner that touches is stopped and rubs. Returns the number of corners that touch. */
+function land(b: Piece, dt: number): number {
+  const { ground: g, size } = b;
+  normal.set(-g.gx, 1, -g.gz).normalize();
+  const high = (x: number, y: number, z: number) => (y - g.y - g.gx * (x - g.x) - g.gz * (z - g.z)) * normal.y;
+  if (high(b.p.x, b.p.y, b.p.z) > size.length() / 2 + .02) return 0;
+  let touch = 0, deep = 0;
+  // each corner a little, twice, so that a board that falls flat does not start to rock
+  for (let pass = 0; pass < 2; pass++) for (let i = 0; i < 8; i++) {
+    corner.set(i & 1 ? size.x : -size.x, i & 2 ? size.y : -size.y, i & 4 ? size.z : -size.z).multiplyScalar(.5).applyQuaternion(b.q);
+    const h = high(b.p.x + corner.x, b.p.y + corner.y, b.p.z + corner.z);
+    if (h > .004) continue;
+    if (!pass) { touch++; deep = Math.max(deep, -h); }
+    at.crossVectors(b.spin, corner).add(b.v);
+    const into = at.dot(normal);
+    if (into >= 0) continue;
+    // dull: earth and grass swallow most of it
+    const much = -into * (into < -2.5 ? 1.16 : 1) * felt(b, corner, normal);
+    push(b, corner, normal, much);
+    at.crossVectors(b.spin, corner).add(b.v);
+    slip.copy(at).addScaledVector(normal, -at.dot(normal));
+    const fast = slip.length();
+    if (fast < 1e-4) continue;
+    slip.divideScalar(-fast);
+    push(b, corner, slip, Math.min(.8 * much, fast * felt(b, corner, slip)));
+  }
+  if (touch) {
+    b.p.addScaledVector(normal, Math.max(0, deep - .004) * .5);
+    b.spin.multiplyScalar(Math.max(0, 1 - 3.5 * dt));
+    b.v.multiplyScalar(Math.max(0, 1 - 1.2 * dt));
+  }
+  return touch;
 }
 
 export class Fences {
   private readonly panels: Panel[] = [];
   private readonly drawn = new Map<string, Copies[]>();
   private readonly material: THREE.Material;
-  private readonly bits: Bit[] = [];
+  /** Everything that broke off, oldest first. */
+  private readonly pieces: Piece[] = [];
   /** Pieces in the air and on the ground, by what they are made of. */
-  private readonly flying: Record<'wood' | 'paint' | 'tin', Copies>;
+  private readonly flying: Record<Stuff, Copies>;
+  /** A piece came or went: each needs its places anew. */
+  private changed = false;
+  private height: (x: number, z: number) => number = () => 0;
   /** Seconds since a piece last knocked on the car. */
   private quiet = 1;
   private readonly o = new THREE.Object3D();
@@ -161,21 +302,22 @@ export class Fences {
       const m = new Mesher(mulberry32(5));
       m.box(0, 0, 0, 1, 1, 1, surface, tint);
       const [g] = m.build();
-      const mesh = new Copies(g, loose, BITS, { aPaint: new THREE.InstancedBufferAttribute(new Float32Array(BITS * 3).fill(1), 3) });
+      const mesh = new Copies(g, loose, BOXES, { aPaint: new THREE.InstancedBufferAttribute(new Float32Array(BOXES * 3).fill(1), 3) });
       mesh.visible = false;
       mesh.castShadow = true;
       mesh.frustumCulled = false;
       return mesh;
     };
-    this.flying = { wood: pieces(WOOD, [.55, .5, .44]), paint: pieces(PAINT, [1, 1, 1]), tin: pieces(TIN, [.35, .35, .33]) };
+    this.flying = { wood: pieces(WOOD, [.47, .45, .42]), paint: pieces(PAINT, [1, 1, 1]), tin: pieces(TIN, [.35, .35, .33]) };
   }
 
   add(kind: FenceKind, a: [number, number], b: [number, number], height: (x: number, z: number) => number, paint: Rgb, r: () => number, part = ''): void {
+    this.height = height;
     const ya = height(...a), yb = height(...b), dx = b[0] - a[0], dz = b[1] - a[1], long = Math.hypot(dx, dz), x = (a[0] + b[0]) / 2, z = (a[1] + b[1]) / 2, y = (ya + yb) / 2, ux = dx / long, uz = dz / long;
     // the panel follows the slope by shearing, so that its pales stay upright; old ones lean
     const sway = kind === 'rail' || kind === 'snow', lean = kind === 'logs' || kind === 'gate' ? 0 : (r() - .5) * .14 + (sway ? (noise(x / 6, z / 6) - .5) * .75 : 0), k = long / 2;
     const matrix = new THREE.Matrix4().set(ux * k, uz * lean, -uz, x, (yb - ya) / 2, 1, 0, y, uz * k, -ux * lean, ux, z, 0, 0, 0, 1);
-    this.panels.push({ kind, matrix, paint, x, y, z, ux, uz, half: k, index: -1, down: false, part });
+    this.panels.push({ kind, matrix, paint, x, y, z, ux, uz, half: k, index: -1, down: false, bent: null, part });
   }
 
   /** One draw per kind of fence and part. */
@@ -197,12 +339,13 @@ export class Fences {
     return out;
   }
 
-  private show(p: Panel, up: boolean): void {
+  private show(p: Panel, up: boolean, bent: THREE.Matrix4 | null = null): void {
     p.down = !up;
+    p.bent = bent;
     const list = this.drawn.get(p.kind + p.part);
     if (!list) return;
     const mesh = list[p.index % list.length], i = Math.floor(p.index / list.length);
-    mesh.place(i, up ? p.matrix : new THREE.Matrix4().makeScale(0, 0, 0).setPosition(p.x, p.y, p.z));
+    mesh.place(i, up ? bent ?? p.matrix : new THREE.Matrix4().makeScale(0, 0, 0).setPosition(p.x, p.y, p.z));
   }
 
   /** Draw only the parts near the camera. */
@@ -216,12 +359,14 @@ export class Fences {
     const { position: c, velocity: v, forward: f, right: s } = car;
     if (this.round.distanceToSquared(c) > 15 * 15) {
       this.round.copy(c);
-      this.close = this.panels.filter((p) => p.down || (p.x - c.x) ** 2 + (p.z - c.z) ** 2 < 21 * 21);
+      for (const b of this.pieces) if (b.p.distanceToSquared(c) > AGAIN * AGAIN) b.life = 0;
+      this.close = this.panels.filter((p) => p.down || p.bent || (p.x - c.x) ** 2 + (p.z - c.z) ** 2 < 21 * 21);
     }
     const speed = v.length(), ahead = Math.min(speed * dt * 1.6, 1.2) + .06;
     for (const p of this.close) {
       const dx = p.x - c.x, dz = p.z - c.z, far = dx * dx + dz * dz;
-      if (p.down) { if (far > AGAIN * AGAIN) this.show(p, true); continue; }
+      if ((p.down || p.bent) && far > AGAIN * AGAIN) this.show(p, true);
+      if (p.down) continue;
       if (far > 25 || c.y - p.y > HEIGHT[p.kind] || p.y - c.y > 1.8) continue;
       let hit = false;
       for (let k = -p.half; k <= p.half && !hit; k += p.half / 6) {
@@ -229,64 +374,218 @@ export class Fences {
         hit = Math.abs(x * f.x + z * f.z) < 2.05 + ahead && Math.abs(x * s.x + z * s.z) < .9 + ahead * .3;
       }
       if (!hit) continue;
+      const was = p.bent ?? p.matrix;
       this.show(p, false);
       const across = Math.abs(v.x * -p.uz + v.z * p.ux) / Math.max(speed, .1), kept = 1 - COST * (.33 + .67 * across), slow = car.body.linvel();
       car.body.setLinvel({ x: slow.x * kept, y: slow.y, z: slow.z * kept }, true);
-      this.burst(p, v);
+      this.burst(p, was, car);
       events.emit('breakable', { pos: this.near.set(p.x, p.y + .5, p.z).clone(), mesh: p.kind, category: 'fence', reaction: 'fly', speed: car.speedKmh, sound: p.kind === 'iron' ? 'iron' : 'wood', volume: Math.min(1, .3 + speed / 18), pitch: PITCH[p.kind] });
     }
     this.fly(car, dt);
   }
 
-  private burst(p: Panel, v: THREE.Vector3): void {
-    // a nudge tips the boards over, speed sends them flying
-    const h = HEIGHT[p.kind], rnd = () => Math.random() - .5, wild = Math.min(1, .15 + v.length() / 14);
-    for (let i = 0; i < 9 * p.half; i++) {
-      if (this.bits.length >= BITS) this.bits.shift();
-      const k = rnd() * 1.8 * p.half, up = Math.random();
-      this.bits.push({
-        p: new THREE.Vector3(p.x + p.ux * k, p.y + .2 + up * h * .8, p.z + p.uz * k), v: new THREE.Vector3(v.x * (.45 + Math.random() * .5) + rnd() * 4 * wild, (2 + Math.random() * 4.5) * wild, v.z * (.45 + Math.random() * .5) + rnd() * 4 * wild),
-        q: new THREE.Quaternion().setFromEuler(new THREE.Euler(rnd(), Math.atan2(-p.uz, p.ux), rnd())), spin: new THREE.Vector3(rnd(), rnd(), rnd()).multiplyScalar(22 * wild), floor: p.y + .03, life: 6 + Math.random() * 3,
-        size: p.kind === 'iron' ? new THREE.Vector3(.03, h * (.5 + Math.random() * .5), .03) : p.kind === 'logs' ? new THREE.Vector3(.13, .45, .13) : new THREE.Vector3(.09 + Math.random() * .06, h * (.3 + Math.random() * .6), .025),
-        in: p.kind === 'iron' ? 'tin' : p.kind === 'picket' || (p.kind === 'gate' && Math.random() < .7) ? 'paint' : 'wood', paint: p.paint,
-      });
+  /** The panel that goes on at this end of `p`. */
+  private beside(p: Panel, end: number): Panel | undefined {
+    const x = p.x + p.ux * p.half * end, z = p.z + p.uz * p.half * end;
+    return this.close.find((o) => o !== p && o.kind === p.kind && Math.min(Math.hypot(o.x + o.ux * o.half - x, o.z + o.uz * o.half - z), Math.hypot(o.x - o.ux * o.half - x, o.z - o.uz * o.half - z)) < .5);
+  }
+
+  private burst(p: Panel, matrix: THREE.Matrix4, car: Vehicle): void {
+    const { velocity: v } = car, { half, kind, paint } = p, rnd = () => Math.random() - .5, speed = v.length(), fast = Math.min(1, speed / 25), m = matrix.elements;
+    const { posts, rails, pales } = timber(kind, half, paint);
+    // where the car goes through, along the panel
+    const across = Math.abs(v.x * -p.uz + v.z * p.ux) / Math.max(speed, .1), wide = Math.min(2.4 * half, .95 / Math.max(.25, across)), mid = Math.max(-half, Math.min(half, (car.position.x - p.x) * p.ux + (car.position.z - p.z) * p.uz));
+    let lo = Math.max(-half, mid - wide), hi = Math.min(half, mid + wide);
+    if (lo + half < .3) lo = -half;
+    if (half - hi < .3) hi = half;
+    const cuts = [-half - 1, ...(lo > -half ? [lo] : []), ...(kind !== 'iron' && hi - lo > .9 ? [(lo + hi) / 2 + rnd() * .5] : []), ...(hi < half ? [hi] : []), half + 1];
+
+    // upright like the panel: along its rails, and leaning as it leaned
+    const slope = m[1] / half, lean = m[4] * p.uz - m[6] * p.ux, stand = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(p.ux, 0, p.uz), V(0, 1, 0), V(-p.uz, 0, p.ux)));
+    stand.multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), Math.atan(slope))).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), -Math.atan(lean)));
+    const world = (q: THREE.Vector3) => q.set(q.x / half, q.y, q.z).applyMatrix4(matrix);
+    /** Make one piece of these boxes. `take`: how much of the car's speed it is given where the bumper meets it. */
+    const loose = (boxes: Box[], take: number, splinter = false): Piece | null => {
+      if (!boxes.length) return null;
+      const all = new THREE.Box3(), q = V();
+      for (const b of boxes) all.expandByPoint(q.copy(b.at).addScaledVector(b.size, .5)).expandByPoint(q.copy(b.at).addScaledVector(b.size, -.5));
+      const middle = all.getCenter(V()), size = all.getSize(V());
+      const piece: Piece = {
+        p: world(middle.clone()), v: V(), q: stand.clone(), spin: V(), size, mass: Math.max(.03, boxes.reduce((sum, b) => sum + b.size.x * b.size.y * b.size.z * b.heavy, 0)),
+        boxes: boxes.map((b) => ({ ...b, at: b.at.clone().sub(middle) })), ground: { x: Infinity, y: 0, z: 0, gx: 0, gz: 0 }, awake: true, still: 0, age: 0, carried: 0, drag: 0, life: splinter ? 2 + Math.random() * 3 : Infinity, splinter, held: null, slots: [],
+      };
+      piece.drag = .35 * boxes.reduce((sum, { size: q }) => sum + Math.max(q.x * q.y, q.y * q.z, q.x * q.z), 0) / piece.mass;
+      if (take > 0) {
+        // the bumper strikes low: a tall board's foot is kicked away and its head falls back towards the car
+        const n = kick.copy(v).setY(0).normalize(), reach = size.y / 2, r = lever.set(rnd() * .3 * Math.min(1, size.x), Math.max(-reach, Math.min(reach, car.position.y + .6 - piece.p.y)), 0);
+        push(piece, r, n, take * speed * felt(piece, r, n));
+        piece.v.x += rnd() * 1.6 * fast;
+        piece.v.z += rnd() * 1.6 * fast;
+        piece.v.y += (.3 + Math.random() * 1.3) * fast;
+        piece.spin.x += rnd() * 2 * fast;
+        piece.spin.y += rnd() * 3 * fast;
+        piece.spin.z += rnd() * 2 * fast;
+      }
+      this.pieces.push(piece);
+      return piece;
+    };
+    const part = (b: Box, from: number, to: number, y0 = -Infinity, y1 = Infinity): Box | null => {
+      const x0 = Math.max(from, b.at.x - b.size.x / 2), x1 = Math.min(to, b.at.x + b.size.x / 2), a = Math.max(y0, b.at.y - b.size.y / 2), c = Math.min(y1, b.at.y + b.size.y / 2);
+      return x1 - x0 < .01 || c - a < .01 ? null : { ...b, at: V((x0 + x1) / 2, (a + c) / 2, b.at.z), size: V(x1 - x0, c - a, b.size.z) };
+    };
+
+    for (let k = 0; k + 1 < cuts.length; k++) {
+      const from = cuts[k], to = cuts[k + 1], hit = (Math.max(from, -half) + Math.min(to, half)) / 2 > lo && (Math.max(from, -half) + Math.min(to, half)) / 2 < hi;
+      const bars = rails.map((b) => part(b, from, to)).filter((b) => b !== null), stakes = posts.filter((b) => b.at.x >= from && b.at.x < to), boards = pales.filter((b) => b.at.x >= from && b.at.x < to);
+      if (kind === 'logs') {
+        // the pile tumbles down; only what the car pushes goes anywhere
+        for (const b of boards) loose([b], hit ? .2 + Math.random() * .3 * (1.3 - b.at.y) : .05);
+        for (const b of bars) loose([b], .15);
+        continue;
+      }
+      if (!hit) { this.left(p, [...stakes, ...bars, ...boards], stakes, from < lo ? -1 : 1, v, loose, world); continue; }
+      const together: Box[] = [];
+      for (const b of boards) {
+        if (kind === 'iron' || Math.random() > .2 + .35 * fast) { together.push(b); continue; }
+        // a tall board snaps where the bumper meets it
+        const snap = b.size.y > 1.2 && Math.random() < .6 * fast ? .65 + rnd() * .35 : 0;
+        if (snap) { loose([part(b, -9, 9, -9, snap)!], .45); loose([part(b, -9, 9, snap)!], .3); } else loose([b], .4 + Math.random() * .15);
+      }
+      // without pales to hold them the bars come off one by one
+      if (kind === 'rail' || kind === 'snow') for (const b of bars) loose([b], .3 + Math.random() * .18); else {
+        const beam = bars.filter((b) => b.at.y > 2);
+        for (const b of beam) loose([b], .12);
+        loose([...bars.filter((b) => b.at.y <= 2), ...together], kind === 'iron' ? .28 : .38);
+      }
+      for (const b of stakes) {
+        // rotten at the ground it snaps there; now and then it comes out whole, with the earth around its foot
+        const out = Math.random() < .3, at = .04 + Math.random() * .16;
+        if (!out) { const stump = loose([part(b, -9, 9, -9, at)!], 0); if (stump) { stump.held = 'stump'; stump.awake = false; } }
+        loose([part(b, -9, 9, out ? -.3 : at + .01)!], (kind === 'iron' ? .16 : .24) + .1 * Math.random());
+        if (out) for (let i = 0; i < 3; i++) { const q = .05 + Math.random() * .07; loose([{ at: V(b.at.x + rnd() * .3, .06, rnd() * .3), size: V(q * 1.3, q, q), in: 'paint', paint: [.13, .09, .06], heavy: 1400 }], .1 + .2 * Math.random(), true); }
+      }
+      if (kind !== 'iron') for (let i = 0; i < 2 + 3 * fast; i++) loose([{ at: V(Math.max(from, lo) + Math.random() * (Math.min(to, hi) - Math.max(from, lo)), .3 + Math.random() * .6, 0), size: V(.012 + Math.random() * .02, .08 + Math.random() * .25, .01), in: 'wood', paint, heavy: PINE }], .3 + Math.random() * .4, true);
+    }
+
+    // the next panels hang on the same rails
+    if (kind !== 'logs' && kind !== 'gate') for (const end of [-1, 1]) {
+      let last = p, pull = (end < 0 ? lo > -half : hi < half) ? .5 : 1;
+      for (const much of [.16, .07]) {
+        const next = this.beside(last, end * Math.sign(last.ux * p.ux + last.uz * p.uz));
+        if (!next || next.down) break;
+        const way = Math.sign(v.x * -next.uz + v.z * next.ux), sway = much * pull * (.6 + .8 * Math.random()) * (.4 + .6 * fast) * way, to = (next.bent ?? next.matrix).clone(), was = to.elements[4] * -next.uz + to.elements[6] * next.ux, by = Math.max(-.45, Math.min(.45, was + sway)) - was;
+        to.elements[4] -= next.uz * by;
+        to.elements[6] += next.ux * by;
+        this.show(next, true, to);
+        last = next;
+        pull *= .8;
+      }
+    }
+    while (this.pieces.length > LUMPS) this.pieces.splice(Math.max(0, this.pieces.findIndex((b) => b.splinter || !b.awake)), 1);
+    this.changed = true;
+  }
+
+  /** What the car did not touch: it leans on its own post, sags from the neighbour's, or falls over if nothing holds it. */
+  private left(p: Panel, boxes: Box[], posts: Box[], end: number, v: THREE.Vector3, loose: (boxes: Box[], take: number) => Piece | null, world: (q: THREE.Vector3) => THREE.Vector3): void {
+    const piece = loose(boxes, 0), next = this.beside(p, end), way = Math.sign(v.x * -p.uz + v.z * p.ux) || 1, fast = Math.min(1, v.length() / 25);
+    if (!piece) return;
+    const own = posts.length > 0;
+    if (!own && (!next || next.down)) {
+      piece.v.set(-p.uz * way * .5, 0, p.ux * way * .5);
+      piece.spin.set(p.ux, 0, p.uz).multiplyScalar(way * (.6 + fast));
+      return;
+    }
+    // about the panel's length it leans, about the way through it sags
+    const lean = own ? .1 + .22 * Math.random() * fast : .08, sag = own ? .04 : .12 + .2 * Math.random(), axis = V(p.ux, 0, p.uz).multiplyScalar(lean * way).addScaledVector(V(-p.uz, 0, p.ux), sag * (end < 0 ? -1 : 1)), goal = axis.length();
+    const from = own ? V(posts[0].at.x, 0, 0) : V(end * p.half, .6, 0);
+    piece.held = { at: world(from), axis: axis.divideScalar(goal), angle: 0, speed: 2.5 * fast, goal, p: piece.p.clone(), q: piece.q.clone() };
+  }
+
+  private survey(b: Piece): void {
+    const { ground: g, p } = b, e = .35;
+    if ((p.x - g.x) ** 2 + (p.z - g.z) ** 2 < .09) return;
+    const { height } = this;
+    g.x = p.x; g.z = p.z; g.y = height(p.x, p.z);
+    g.gx = (height(p.x + e, p.z) - height(p.x - e, p.z)) / (2 * e);
+    g.gz = (height(p.x, p.z + e) - height(p.x, p.z - e)) / (2 * e);
+  }
+
+  private move(b: Piece, dt: number): void {
+    const { held } = b;
+    b.age += dt;
+    if (held === 'stump') { b.awake = false; return; }
+    if (held) {
+      // wood that has given way swings once or twice and stays
+      held.speed += ((held.goal - held.angle) * 90 - held.speed * 9) * dt;
+      held.angle += held.speed * dt;
+      b.q.copy(step.setFromAxisAngle(held.axis, held.angle)).multiply(held.q);
+      b.p.copy(held.p).sub(held.at).applyQuaternion(step).add(held.at);
+      if (Math.abs(held.speed) < .01 && Math.abs(held.goal - held.angle) < .002) b.awake = false;
+      return;
+    }
+    b.v.y -= G * dt;
+    b.v.multiplyScalar(1 / (1 + b.drag * b.v.length() * dt));
+    b.p.addScaledVector(b.v, dt);
+    const w = b.spin.length();
+    if (w > .001) b.q.premultiply(step.setFromAxisAngle(slip.copy(b.spin).divideScalar(w), w * dt)).normalize();
+    this.survey(b);
+    const touch = land(b, dt);
+    if (!touch) { b.still = 0; return; }
+    // what stands on an edge tips over
+    const { size } = b, thin = size.x < size.y && size.x < size.z ? slip.set(1, 0, 0) : size.y < size.z ? slip.set(0, 1, 0) : slip.set(0, 0, 1), flat = Math.abs(thin.applyQuaternion(b.q).dot(normal)), quiet = b.v.lengthSq() < .03 && b.spin.lengthSq() < .12;
+    if (quiet && flat < .8 && Math.min(size.x, size.y, size.z) * 2.5 < Math.max(Math.min(size.x, size.y), Math.min(size.y, size.z), Math.min(size.x, size.z))) b.spin.addScaledVector(axis.crossVectors(thin, normal).multiplyScalar(Math.sign(thin.dot(normal)) || 1).normalize(), .5);
+    else if (quiet || b.age > 9) b.still += dt; else b.still = 0;
+    if (b.still > .25) {
+      b.awake = false;
+      b.v.set(0, 0, 0);
+      b.spin.set(0, 0, 0);
     }
   }
 
   private fly(car: Vehicle, dt: number): void {
-    const { bits, flying, o } = this;
+    const { pieces, flying } = this, meshes = Object.values(flying);
     this.quiet += dt;
-    const meshes = Object.values(flying);
-    if (!bits.length && meshes.every((m) => !m.shown)) return;
-    const turn = new THREE.Quaternion();
-    for (let i = bits.length - 1; i >= 0; i--) {
-      const b = bits[i];
-      if ((b.life -= dt) <= 0) { bits.splice(i, 1); continue; }
-      b.v.y -= 9.8 * dt;
-      b.p.addScaledVector(b.v, dt);
-      const blow = b.p.distanceToSquared(car.position) < 16 ? bounce(b, car, dt) : 0;
-      if (blow > 5 && this.quiet > .1) { this.quiet = 0; events.emit('thump', { strength: Math.min(.5, blow / 60) }); }
-      if (b.p.y < b.floor && b.v.y < 0) {
-        b.p.y = b.floor;
-        b.v.set(b.v.x * .55, Math.abs(b.v.y) > 1.5 ? -b.v.y * .3 : 0, b.v.z * .55);
-        b.spin.multiplyScalar(.5);
-        // comes to rest flat
-        const flat = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, i, 'YXZ'));
-        b.q.slerp(flat, Math.abs(b.v.y) > .1 ? .3 : .25);
+    if (!pieces.length && !this.changed) return;
+    for (let i = pieces.length - 1; i >= 0; i--) {
+      const b = pieces[i];
+      if (b.life < Infinity && (b.life -= dt) <= 0) { pieces.splice(i, 1); this.changed = true; continue; }
+      if (b.held !== 'stump' && b.p.distanceToSquared(car.position) < 16 && (b.awake || car.velocity.lengthSq() > .25)) {
+        const blow = bounce(b, car, dt);
+        if (blow > 0) {
+          // what lies across the bonnet slides off to the nearer side
+          b.carried += dt;
+          b.v.addScaledVector(car.right, (slip.subVectors(b.p, car.position).dot(car.right) < 0 ? -1 : 1) * Math.min(1, b.carried * 5) * 30 * dt);
+          b.awake = true; b.held = null; b.still = 0; b.age = 0;
+        }
+        if (blow > 5 && this.quiet > .1) { this.quiet = 0; events.emit('thump', { strength: Math.min(.5, blow / 60) }); }
       }
-      const w = b.spin.length();
-      if (w > .01) b.q.premultiply(turn.setFromAxisAngle(this.near.copy(b.spin).divideScalar(w), w * dt)).normalize();
+      if (b.awake) this.move(b, dt);
     }
-    for (const m of meshes) m.shown = 0;
-    for (const b of bits) {
-      const mesh = flying[b.in], i = mesh.shown++;
-      o.position.copy(b.p);
+    if (this.changed) {
+      this.changed = false;
+      for (const m of meshes) m.shown = 0;
+      for (const b of pieces) {
+        b.slots = b.boxes.map((x) => flying[x.in].shown < BOXES ? flying[x.in].shown++ : -1);
+        b.boxes.forEach((x, k) => { if (b.slots[k] >= 0) (flying[x.in].geometry.getAttribute('aPaint') as THREE.InstancedBufferAttribute).setXYZ(b.slots[k], ...x.paint); });
+        this.draw(b);
+      }
+      for (const m of meshes) { m.visible = m.shown > 0; m.geometry.getAttribute('aPaint').needsUpdate = true; }
+    } else for (const b of pieces) if (b.awake || b.life < 1) this.draw(b);
+  }
+
+  private draw(b: Piece): void {
+    const { o } = this, small = Math.min(1, b.life * 2);
+    b.boxes.forEach((x, k) => {
+      if (b.slots[k] < 0) return;
+      const { size } = x;
+      o.position.copy(x.at).applyQuaternion(b.q).add(b.p);
       o.quaternion.copy(b.q);
-      o.scale.copy(b.size).multiplyScalar(Math.min(1, b.life));
+      o.scale.copy(size);
+      // the grain of the picture runs along x
+      if (size.y > size.x && size.y >= size.z) { o.quaternion.multiply(UPRIGHT); o.scale.set(size.y, size.x, size.z); } else if (size.z > size.x) { o.quaternion.multiply(THROUGH); o.scale.set(size.z, size.y, size.x); }
+      o.scale.multiplyScalar(small);
       o.updateMatrix();
-      mesh.place(i, o.matrix);
-      (mesh.geometry.getAttribute('aPaint') as THREE.InstancedBufferAttribute).setXYZ(i, ...b.paint);
-    }
-    for (const m of meshes) { m.visible = m.shown > 0; m.geometry.getAttribute('aPaint').needsUpdate = true; }
+      this.flying[x.in].place(b.slots[k], o.matrix);
+    });
   }
 }

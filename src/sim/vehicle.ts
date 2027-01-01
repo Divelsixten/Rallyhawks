@@ -147,8 +147,8 @@ export const TYRE = {
   bumpStart: .55, bumpStopRate: 9, bumpReturn: .25,
   /** Most a wheel can push up (x its share of the weight): a kerb or a hard landing does not catapult the car. */
   mostLoad: 5,
-  /** Over a crest: drop of the wheels (m) at which the whole help with the grip holds the car down, its strength, and extra weight in the air (g). */
-  hangDrop: .04, hangPull: 1.5, airWeight: .2,
+  /** Over a crest: drop of the wheels (m) at which the whole help with the grip holds the car down and its strength. */
+  hangDrop: .04, hangPull: 1.5,
   wheelInertia: 0.8, // kg m^2 per wheel (tyre + rim + hub + brake)
   engineInertia: 0.05, // kg m^2, reflected through the gearing to the driven wheels
   /** Chaos wheel traction control: drive torque cap over what the tyre passes on. */
@@ -171,7 +171,20 @@ const HANDBRAKE_RATE = 30;
 const CHAOS_WHEEL_MASS = 20;
 const CHAOS_MAX_SPIN = 30;
 const CHAOS_DT = 1 / 60;
+/** Flatter than this (upward part of its normal) a thing in the way is a bank, steeper a wall. */
+const BANK = .35;
+/** Speed lost to the furrow per speed into the ground, and the fastest a blow against it turns the car (rad/s). */
+const FURROW = .6, MOST_SPIN = 2.6;
+/** How a car leaves the ground: looked at over this length (m, each way), what it may rise faster than the ground does (m/s), and how hard tyres, dampers and earth hold back the rest (m/s²). */
+const SPAN = 1.5, SPRING_OFF = .9, HOLD = 32;
+/** Turning nose-down over an edge: what gravity makes of it (rad/s), and how fast the dampers take away more (rad/s²). */
+const MOST_DIVE = .5, KICK_OFF = 40;
+/** How much faster than the ground the driven wheels may turn when the car pulls away (m/s): loose ground lets them dig. */
+const SPIN: Record<Surface, number> = { tarmac: .4, rock: 1, gravel: 2.6, dirt: 3.6, grass: 4, snow: 5, water: 3, none: 0 };
+const SPIN_FOREST = 5.5, SPIN_FULL = 15, SPIN_NONE = 60; // on damp forest floor; km/h up to which it is so, and from which it is over
+const OWN_HEAP = .12; // slope of the little heap a tyre pushes ahead of it in soft soil
 const COM_BASE_HEIGHT = 0.62; // m above the ground: UE com_offset_cm z is relative to this
+const OVERHANG_RISE = 0.16; // how much higher the body's lower edge is at the nose and the tail (m)
 const BODY_CLEARANCE = 0.22; // chassis collider bottom above the ground at rest
 
 export const ramp = (x: number, start: number, full: number) =>
@@ -201,6 +214,9 @@ interface WheelDef {
   /** Share of the drive torque this wheel gets. */
   driveShare: number;
 }
+
+/** What the body ran into, told by the shape of its collider: trees and posts are cylinders, boulders balls. */
+export type Struck = 'earth' | 'wood' | 'stone' | 'wall' | 'iron' | 'car';
 
 export class Vehicle {
   readonly t: CarTuning;
@@ -335,11 +351,16 @@ export class Vehicle {
     const desc = rapier.RigidBodyDesc.dynamic().setCanSleep(false).setCcdEnabled(true);
     this.body = world.createRigidBody(desc);
     const h = t.height - BODY_CLEARANCE;
-    const col = rapier.ColliderDesc.cuboid(t.length / 2 * 0.95, h / 2 * 0.9, t.width / 2 * 0.95)
-      .setTranslation(0, BODY_CLEARANCE + h / 2, 0)
+    // the nose and the tail rise towards their ends, like a real car's: a square box would catch every bank with its lower edge
+    const long = t.length / 2 * 0.95, wide = t.width / 2 * 0.95, low = BODY_CLEARANCE + h * 0.05, high = BODY_CLEARANCE + h * 0.95, hull: number[] = [];
+    for (const z of [-wide, wide]) {
+      for (const [x, y] of [[xf + 0.25, low], [long, low + OVERHANG_RISE], [xr - 0.25, low], [-long, low + OVERHANG_RISE], [long, high - h * 0.35], [-long, high - h * 0.25]]) hull.push(x, y, z);
+      for (const x of [long * 0.4, -long * 0.75]) hull.push(x, high, z * 0.85);
+    }
+    const col = (rapier.ColliderDesc.convexHull(new Float32Array(hull)) ?? rapier.ColliderDesc.cuboid(long, h * 0.45, wide).setTranslation(0, BODY_CLEARANCE + h / 2, 0))
       .setDensity(0)
       .setFriction(0.4)
-      .setRestitution(0.1);
+      .setRestitution(0);
     world.createCollider(col, this.body);
     const m = t.massKg;
     const [sRoll, sPitch, sYaw] = t.inertiaScale;
@@ -471,7 +492,7 @@ export class Vehicle {
     if (this.compressionBoostTimer > 0) this.compressionBoostTimer = Math.max(0, this.compressionBoostTimer - dt);
 
     const grounded = this.wheelsInContact >= 1;
-    // Track airtime & reward big landings with a snappy compression speed/grip boost!
+    // the tyres are pressed into the ground for a moment after a big landing: more grip, but no push from nowhere
     if (!grounded) {
       this.airTime += dt;
       this.prevAirTime = this.airTime;
@@ -480,21 +501,12 @@ export class Vehicle {
         const boostS = computeLandingBoostDuration(this.prevAirTime);
         if (boostS > 0) {
           this.compressionBoostTimer = Math.max(this.compressionBoostTimer, boostS);
-          // Immediate punchy compression surge along the car's nose on 4-wheel touchdown
-          if (this.input.throttle > 0.2) {
-            this.addAccel(this.tmp.copy(this.forward).multiplyScalar(1.8), 1);
-          }
         }
       }
       this.airTime = 0;
       this.prevAirTime = 0;
     }
     this.wasGrounded = grounded;
-
-    // Sustained compression boost acceleration burst right after landing
-    if (this.compressionBoostTimer > 0 && grounded && this.input.throttle > 0.2) {
-      this.addAccel(this.tmp.copy(this.forward).multiplyScalar(5.2 * clamp(this.input.throttle, 0, 1)), dt);
-    }
 
     // Drift-snap & forward push so sideways slides propel out of hairpins instead of bogging down
     const driftPush = computeDriftForwardPush(this.bodySlipDeg, this.throttleInput, this.forwardSpeed, this.wheelsInContact);
@@ -680,6 +692,87 @@ export class Vehicle {
     this.rutSteer += (clamp(pull, -1, 1) * ramp(this.speedKmh, 5, 25) - this.rutSteer) * (1 - Math.exp(-dt * 12));
   }
 
+  /** Where the body touches something that pushes along `n` (world), at the last step. */
+  touching(n: Vector3): { points: Vector3[]; by: Struck } {
+    const out: Vector3[] = [], own = this.body.collider(0), { ShapeType } = this.rapier;
+    let by: Struck = 'wall';
+    this.world.contactPairsWith(own, (other) => this.world.contactPair(own, other, (m) => {
+      const q = m.normal();
+      if (Math.abs(q.x * n.x + q.y * n.y + q.z * n.z) < .5) return;
+      const shape = other.shapeType();
+      by = shape === ShapeType.HeightField || shape === ShapeType.TriMesh ? 'earth' : shape === ShapeType.Cylinder ? 'wood' : shape === ShapeType.Ball ? 'stone' : 'wall';
+      for (let i = 0; i < m.numSolverContacts(); i++) { const p = m.solverContactPoint(i); if (p) out.push(new Vector3(p.x, p.y, p.z)); }
+    }));
+    return { points: out, by };
+  }
+
+  private readonly v0 = new Vector3();
+  private readonly w0 = new Vector3();
+  private readonly push = new Vector3();
+  /** Right before the world steps: what `settle` compares with. */
+  brace(): void {
+    const v = this.body.linvel(), w = this.body.angvel();
+    this.v0.set(v.x, v.y, v.z);
+    this.w0.set(w.x, w.y, w.z);
+  }
+
+  /**
+   * Right after the world has stepped: metal and earth give way, they don't spring. Where the body itself hit sloping
+   * ground, it keeps only the speed along the slope, loses some of that to the furrow it digs, and is not spun round. True
+   * if it was ground that it hit, false if it was a wall or nothing.
+   */
+  settle(dt: number): boolean {
+    const ground = this.give(dt);
+    if (this.wheelsInContact > 0) this.hold(dt);
+    return ground;
+  }
+
+  private give(dt: number): boolean {
+    const v = this.body.linvel(), f = this.body.userForce(), k = dt / this.t.massKg, { v0, w0, push } = this;
+    push.set(v.x - v0.x - f.x * k, v.y - v0.y - f.y * k + G * dt, v.z - v0.z - f.z * k);
+    const hard = push.length();
+    if (hard < .05) return false;
+    const own = this.body.collider(0), n = this.tmp.set(0, 0, 0);
+    let most = 0;
+    this.world.contactPairsWith(own, (other) => this.world.contactPair(own, other, (m) => {
+      if (!m.numSolverContacts()) return;
+      const q = m.normal(), along = q.x * push.x + q.y * push.y + q.z * push.z;
+      if (Math.abs(along) > most) { most = Math.abs(along); n.set(q.x, q.y, q.z).multiplyScalar(Math.sign(along)); }
+    }));
+    if (!most || n.y < BANK) return false;
+    const now = this.push.set(v.x, v.y, v.z), into = Math.max(0, -v0.dot(n)), off = now.dot(n) - Math.max(v0.dot(n), .2);
+    if (off > 0) now.addScaledVector(n, -off);
+    const along = now.length();
+    if (along > .5) now.multiplyScalar(1 - Math.min(.35, FURROW * into / along));
+    this.body.setLinvel(now, true);
+    const w = this.body.angvel(), spin = Math.hypot(w.x, w.y, w.z), most0 = Math.max(w0.length(), MOST_SPIN);
+    if (spin > most0) this.body.setAngvel({ x: w.x * most0 / spin, y: w.y * most0 / spin, z: w.z * most0 / spin }, true);
+    return true;
+  }
+
+  /**
+   * A car is as long as many a bump. It rises as the ground does from its tail to its nose, not as fast as the steepest
+   * stone under one wheel would throw it: the rest goes into dampers, tyres and loose earth. While a wheel still touches.
+   * With only the tail still on the edge the nose drops a little; the rear springs must not kick the car over it.
+   */
+  private hold(dt: number): void {
+    const v = this.body.linvel(), flat = Math.hypot(v.x, v.z), [fl, fr, rl, rr] = this.wheels;
+    if (!fl.inContact && !fr.inContact && (rl.inContact || rr.inContact) && this.forwardSpeed > 3) {
+      const w = this.body.angvel(), dive = -(w.x * this.right.x + w.y * this.right.y + w.z * this.right.z) - MOST_DIVE;
+      if (dive > 0) { const q = Math.min(dive, KICK_OFF * dt); this.body.setAngvel({ x: w.x + this.right.x * q, y: w.y + this.right.y * q, z: w.z + this.right.z * q }, true); }
+    }
+    if (v.y < SPRING_OFF || flat < 3) return;
+    const p = this.body.translation(), x = v.x / flat * SPAN, z = v.z / flat * SPAN, ahead = this.groundAt(p.x + x, p.y, p.z + z), behind = this.groundAt(p.x - x, p.y, p.z - z);
+    if (ahead === null || behind === null) return;
+    const off = v.y - flat * (ahead - behind) / (2 * SPAN) - SPRING_OFF;
+    if (off > 0) this.body.setLinvel({ x: v.x, y: v.y - Math.min(off, HOLD * dt), z: v.z }, true);
+  }
+
+  private groundAt(x: number, y: number, z: number): number | null {
+    const hit = this.world.castRay(new this.rapier.Ray({ x, y: y + 2.5, z }, { x: 0, y: -1, z: 0 }), 7, true, undefined, undefined, undefined, this.body);
+    return hit ? y + 2.5 - hit.timeOfImpact : null;
+  }
+
   damageSteerPull = 0;
   damageTorqueScale = 1;
 
@@ -799,9 +892,10 @@ export class Vehicle {
     const wheelRpm = (Math.abs(this.drivenOmega()) * 60) / (2 * Math.PI);
     const roadRpmCur = ((Math.abs(this.forwardSpeed) / t.wheelRadius) * 60 / (2 * Math.PI)) * Math.abs(ratio) * t.finalDrive;
     const rawWheelRpm = wheelRpm * Math.abs(ratio) * t.finalDrive;
+    const digging = 1 - ramp(this.speedKmh, SPIN_FULL, SPIN_NONE);
     // Blend wheel RPM with road RPM while grounded so moderate wheelspin sounds lively without falsely pinning the limiter
     const effectiveRpm = this.wheelsInContact >= 2 && this.gear > 0 && Math.abs(this.forwardSpeed) > 1
-      ? lerp(roadRpmCur, Math.min(rawWheelRpm, roadRpmCur * 1.18 + 350), 0.35)
+      ? lerp(roadRpmCur, Math.min(rawWheelRpm, roadRpmCur * 1.18 + 350 + 3000 * digging), 0.35 + .5 * digging)
       : rawWheelRpm;
     this.rpm = Math.max(t.idleRpm, effectiveRpm);
     // shift on road speed, not on the driven wheels: wheelspin must not upshift out of a slide
@@ -990,7 +1084,8 @@ export class Vehicle {
       const boostGrip = this.compressionBoostTimer > 0 ? 1.25 : 1;
       const muLat = muBase * arcadeGrip * tireProf.latMult * boostGrip;
       // driven wheels bite harder while pulling away
-      const launch = driveT > 0 ? lerp(this.a.launch_grip, 1, clamp(this.speedKmh / this.a.launch_fade_kmh, 0, 1)) : 1;
+      // (not against the handbrake: there they only scrabble)
+      const launch = driveT > 0 ? lerp(lerp(this.a.launch_grip, 1, handbrake), 1, clamp(this.speedKmh / this.a.launch_fade_kmh, 0, 1)) : 1;
       const muLong = muBase * tireProf.longMult * boostGrip * launch;
       // Blend dynamic suspension compression load with explicit accel/cornering weight transfer + load sensitivity
       const blendedLoad = (w.load + stick) * 0.65 + this.dynLoads[i] * 0.35;
@@ -1007,8 +1102,9 @@ export class Vehicle {
       // Per-wheel traction control: clamp torque cleanly near peak longitudinal slip to avoid runaway wheelspin
       if (d.axle.traction_control && driveT !== 0) {
         const kappa = Math.max(0, w.longSlipCms / 100) / vRef;
-        const k0 = TYRE.wheelTcSlip;
-        const excess = TYRE.wheelTcMargin * clamp(1 - (kappa - k0) / (k0 * 0.8), -0.35, 1);
+        const digs = (w.soilEarth < 0 ? SPIN[w.surface] : lerp(SPIN.gravel, SPIN_FOREST, w.soilEarth)) * (1 - ramp(this.speedKmh, SPIN_FULL, SPIN_NONE)) * (1 + handbrake);
+        const k0 = TYRE.wheelTcSlip + digs / vRef;
+        const excess = (TYRE.wheelTcMargin + .12 * digs) * clamp(1 - (kappa - k0) / (k0 * 0.8), -0.35, 1);
         const cap = fMaxLong * R * Math.max(0.65, 1 + excess);
         if (Math.abs(driveT) > cap) driveT = Math.sign(driveT) * cap;
       }
@@ -1071,6 +1167,11 @@ export class Vehicle {
       this.fx.copy(this.up).multiplyScalar(w.load)
         .addScaledVector(this.fwdW, F.fx)
         .addScaledVector(this.rightW, F.fy);
+      // The ground pushes square to itself. A wheel that runs into a rise is held back by it: without that the springs
+      // would lift the car for nothing, and every bank would be a catapult. Across, ruts have their own rule (rutX).
+      // What the tyre itself heaps up in soft soil is in its drag already.
+      const steep = Math.max(.5, n.dot(this.up)), rise = clamp(n.dot(this.forward) / steep, -1, 1), back = w.soilEarth < 0 ? rise : Math.sign(rise) * Math.max(0, Math.abs(rise) - OWN_HEAP), aside = w.soilEarth < 0 ? clamp(n.dot(this.right) / steep, -1, 1) : 0;
+      this.fx.addScaledVector(this.forward, w.load * back).addScaledVector(this.right, w.load * aside);
       this.fx.x += w.rutX * w.load;
       this.fx.z += w.rutZ * w.load;
       this.soil?.work(i, w, this.fwdW, w.load / d.staticLoad, dt);
@@ -1093,7 +1194,7 @@ export class Vehicle {
       for (const w of this.wheels) if (w.inContact) hang += clamp(-w.compression / TYRE.hangDrop, 0, 1) / 4;
       this.fx.copy(this.up).multiplyScalar(-(q * t.downforceCoefficient + computeStick(t.massKg, speed) * hang * TYRE.hangPull));
       this.body.addForce(this.fx, true);
-    } else this.body.addForce(this.fx.set(0, -t.massKg * G * TYRE.airWeight, 0), true);
+    }
   }
 
   /** UE AddTorqueInDegrees(..., bAccelChange): a yaw acceleration (deg/s^2, + = right) about the car's up. */

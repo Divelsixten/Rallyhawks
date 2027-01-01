@@ -98,7 +98,14 @@ export class Fx {
         if (this.enabled && this.veh && this.pose) this.exhaust.external(this.veh, e.intensity, e.antilag, this.pose.pos, this.pose.rot);
       }),
       events.on('impact', (e) => {
-        if (this.enabled && this.veh) this.car.impact(this.veh, e.pos, e.normal, e.speed);
+        if (this.enabled && this.veh) this.car.impact(this.veh, e.pos, e.normal, e.speed, e.by ?? e.hit?.by);
+      }),
+      events.on('glass', (e) => {
+        // laminated glass holds together: only a few splinters come off it
+        if (this.enabled && this.veh) this.car.crumbs(this.veh, e.pos, e.at, e.gone ? 90 : Math.round(3 + 9 * e.force), e.gone ? .32 : .05);
+      }),
+      events.on('lamp', (e) => {
+        if (this.enabled && this.veh) this.car.crumbs(this.veh, e.pos, e.at, Math.round(3 + 27 * e.force), .08);
       }),
     );
   }

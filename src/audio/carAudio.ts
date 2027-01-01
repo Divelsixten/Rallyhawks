@@ -7,6 +7,9 @@
 import type { Vehicle } from '../sim/vehicle';
 import { events } from '../game/events';
 import { Blowoff, EngineSound, limiterEnv, turboWhistle, type EngineLayerSpec } from './engineModel';
+import { CabinAudio } from './cabinAudio';
+import { CrashAudio } from './crashAudio';
+import { ExhaustAudio } from './exhaustAudio';
 import { RallyAudio } from './rallyAudio';
 import { softClip } from './rallyModel';
 import { surfaceMix } from './surfaceModel';
@@ -25,6 +28,9 @@ export class CarAudio {
   private readonly bus: GainNode;
   private readonly detune: ConstantSourceNode;
   private readonly rally: RallyAudio;
+  readonly crash: CrashAudio;
+  readonly cabin: CabinAudio;
+  readonly pipe: ExhaustAudio;
   private turbo: Loop | null = null;
   private readonly blowoff = new Blowoff();
   private readonly roll: { gravel: Loop; tarmac: Loop; skidGravel: Loop; skidTarmac: Loop };
@@ -50,7 +56,6 @@ export class CarAudio {
     return [
       ...Object.entries(sys.manifest.sounds).filter(([, e]) => e.kind === 'engine' && e.car === car).map(([n]) => n),
       'A_Turbo_Whistle', 'A_Turbo_Blowoff', m.surfaces.gravel_loop, m.surfaces.tarmac_loop, m.skid.gravel_loop, m.skid.tarmac_loop,
-      ...sys.family('A_Backfire'),
     ];
   }
 
@@ -58,6 +63,9 @@ export class CarAudio {
     const ctx = sys.ctx;
     this.bus = ctx.createGain();
     this.rally = new RallyAudio(sys, vehicle);
+    this.crash = new CrashAudio(sys, vehicle);
+    this.cabin = new CabinAudio(sys);
+    this.pipe = new ExhaustAudio(sys);
     this.bus.connect(this.rally.input);
     this.detune = ctx.createConstantSource();
     this.detune.offset.value = 0;
@@ -107,11 +115,17 @@ export class CarAudio {
       wheels: v.wheels.map((w, i) => ({ inContact: w.inContact, latSlipCms: w.latSlipCms, longSlipCms: w.longSlipCms, driven: v.defs[i].driven })),
     });
     this.scheduleLimiter();
+    this.crash.update(dt);
+    this.cabin.update(dt);
+    this.pipe.update(dt);
+    this.rally.open = this.crash.open;
+    this.rally.hush = Math.max(this.crash.hush, this.pipe.hush);
+    sys.setOpen(this.crash.open);
     this.rally.update(dt);
     for (let i = 0; i < this.layers.length; i++) this.layers[i].set(en.weights[i] * en.volume, en.pitch[i], dt, 0.012);
     this.level = en.volume;
 
-    // limiter pops: an exhaust pop (fx draws the flame, the backfire listener plays it)
+    // limiter pops: an exhaust pop (fx draws the flame, exhaustAudio.ts plays it)
     while (this.popsSeen < en.limiterPops) {
       this.popsSeen++;
       this.exhaust.copy(v.forward).multiplyScalar(-2).add(v.position);
@@ -198,6 +212,9 @@ export class CarAudio {
     this.turbo?.dispose();
     for (const l of Object.values(this.roll)) l.dispose();
     this.rally.dispose();
+    this.crash.dispose();
+    this.cabin.dispose();
+    this.pipe.dispose();
     this.detune.stop();
     this.bus.disconnect();
     for (const n of [this.muffle, this.round, this.even, this.dull]) n.disconnect();

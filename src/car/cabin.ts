@@ -2,9 +2,8 @@
 // comes in through the windows only (tools/convert/cabinLight.mjs has measured how much reaches each corner), smooth
 // things mirror those windows, and hard edges are rounded a little, so that they catch the light.
 import * as THREE from 'three/webgpu';
-import {
-  abs, attribute, cameraWorldMatrix, float, int, max, materialColor, materialMetalness, materialNormal, min, mix, normalLocal, normalize, positionView, positionWorld, pow,
-  reflect, saturate, select, smoothstep, step, texture, transformNormalToView, varying, vec2, vec3, vec4,} from 'three/tsl';
+import { abs, attribute, cameraWorldMatrix, cross, dFdx, dFdy, float, int, materialColor, materialMetalness, materialNormal, max, min, mix, normalize, normalLocal, positionView, positionWorld, pow, reflect, saturate, select, smoothstep, step, texture, transformNormalToView, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { lampU } from '../look/lamps';
 import { uniform } from '../look/shared';
 import { imagePixels } from '../data';
 import { skyAt } from '../world/sky';
@@ -198,6 +197,8 @@ function dressed(old: THREE.MeshStandardMaterial, detail: THREE.DataArrayTexture
   const outside = mix(vec3(.15, .125, .07), skyAt(ray), smoothstep(-.06, .1, ray.y)) as unknown as V3;
   const mirrored = mix(vec3(.018), outside, window).mul(open) as unknown as V3;
   const share = mix(float(.035).add(flat.mul(.3)), float(.62), metal);
-  mat.emissiveNode = mirrored.mul(mix(vec3(1), base.mul(1.3), metal)).mul(share).mul(gloss) as unknown as V3;
+  // the lamp under the roof, between the seats
+  const toLamp = vec3(-.12, 1.2, 0).sub(from).toVar() as unknown as V3, faces = normalize(cross(dFdx(from), dFdy(from))).dot(normalize(toLamp)).abs().mul(.85).add(.15), lit = base.mul(vec3(1, .78, .5)).mul(faces).mul(lampU.cabin as unknown as N).mul(float(.13).div(toLamp.dot(toLamp).add(.12)));
+  mat.emissiveNode = mirrored.mul(mix(vec3(1), base.mul(1.3), metal)).mul(share).mul(gloss).add(lit) as unknown as V3;
   return mat;
 }

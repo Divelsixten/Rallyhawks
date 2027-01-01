@@ -18,6 +18,7 @@ import { Bridge } from './bridge';
 import { buildLake } from './lake';
 import { Ripples } from './ripples';
 import { buildShore } from './shore';
+import { Stones, type Sort } from './stones';
 import type { Reeds } from './reeds';
 import { terrainMaterial, terrainTone } from './meadow';
 import { buildPanorama } from './panorama';
@@ -217,7 +218,7 @@ function tread(maskTex: THREE.DataTexture, worn: Village['worn']): void {
 }
 
 /** Finish gate, corner chevrons, weathered outcrops and loose gravel on the verges. */
-function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRun[], baked: BakedField, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
+function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRun[], baked: BakedField, stones: Stones, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
   const group = new THREE.Group();
   group.name = 'steppe-scenery';
   const rng = mulberry32(7875), ROCKS = 90;
@@ -235,34 +236,10 @@ function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRu
   // and leaf variations use an independent stream and never add colliders.
   const variation = mulberry32(28561);
   const transform = new THREE.Object3D();
-  const place = (mesh: THREE.InstancedMesh, colour: THREE.Color) => {
-    transform.updateMatrix();
-    mesh.setMatrixAt(mesh.count,transform.matrix);
-    mesh.setColorAt(mesh.count,colour);
-    mesh.count++;
-  };
-  const batch = (name:string, geometry:THREE.BufferGeometry, count:number, shadows=true) => {
-    const material = new THREE.MeshLambertNodeMaterial({flatShading:true});
-    const mesh = new THREE.InstancedMesh(geometry,material,count);
-    mesh.name = name;
-    mesh.count = 0;
-    mesh.castShadow = shadows;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-    return mesh;
-  };
-  const slab = new THREE.IcosahedronGeometry(1,1);
-  const vertices = slab.getAttribute('position');
-  for (let k=0;k<vertices.count;k++) {
-    const x=vertices.getX(k), y=vertices.getY(k), z=vertices.getZ(k);
-    vertices.setXYZ(k,x+.16*y,Math.min(y,.7+.17*x-.08*z),z+.09*x);
-  }
-  slab.computeVertexNormals();
-  const rocks = batch('sandstone',slab,ROCKS);
-  const fragments = batch('scree',new THREE.IcosahedronGeometry(1,0),ROCKS*4,false);
-  const rust = new THREE.Color('#877561'), grey = new THREE.Color('#686662');
-  const tone = new THREE.Color();
-  for (let attempt = 0; attempt < 900 && rocks.count < ROCKS; attempt++) {
+  const place = (x: number, y: number, z: number, size: [number, number, number], sort: Sort) =>
+    stones.add({ x, y, z, size, turn: transform.quaternion.clone(), sort, warm: .25 + .75 * variation(), moss: 0 });
+  let count = 0;
+  for (let attempt = 0; attempt < 900 && count < ROCKS; attempt++) {
     const rx = (rng() - 0.5) * (WORLD_SIZE - 90);
     const rz = (rng() - 0.5) * (WORLD_SIZE - 90);
     if (barren(rx, rz, 10)) continue;
@@ -270,10 +247,9 @@ function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRu
     const sx = 1.8 + rng() * 3.8;
     const sy = 0.65 + rng() * 1.4;
     const sz = 1.5 + rng() * 3.4;
-    transform.position.set(rx,ry+sy*.18,rz);
-    transform.scale.set(sx,sy,sz);
     transform.rotation.set((rng() - 0.5) * 0.25, rng() * Math.PI * 2, (rng() - 0.5) * 0.25);
-    place(rocks,tone.copy(grey).lerp(rust,variation()));
+    place(rx, ry + sy * .18, rz, [sx, sy, sz], 'outcrop');
+    count++;
     const col = rapier.ColliderDesc.ball(Math.min(sx, sz) * 0.68).setTranslation(rx, ry + sy * 0.18, rz);
     world.createCollider(col);
     // Exposed edges split along a common bedding plane.
@@ -283,10 +259,8 @@ function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRu
       const x = rx + Math.cos(yaw)*along + variation()-.5;
       const z = rz - Math.sin(yaw)*along + variation()-.5;
       const scale = .16 + variation()*.27;
-      transform.position.set(x,height(x,z),z);
-      transform.scale.set(sx*scale,sy*scale,sz*scale);
       transform.rotation.set(variation()*.3,yaw+variation()*.5,variation()*.25);
-      place(fragments,tone.copy(grey).lerp(rust,variation()));
+      place(x, height(x, z) + sy * scale * .1, z, [sx * scale, sy * scale, sz * scale], 'broken');
     }
   }
 
@@ -390,7 +364,8 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const plain = terrainTone(baked.maskTex, slopeTex, detail, WORLD_SIZE) as THREE.Node<'vec3'>;
   const boulders = new Boulders(heightAt);
   const soilGrounds = soils.maps.map((map) => new SoilGround(map, heightAt, plain, detail, boulders));
-  const deadwood = new Deadwood(heightAt, [main, forks], detail, rapier, world, boulders);
+  const stones = new Stones(heightAt);
+  const deadwood = new Deadwood(heightAt, [main, forks], detail, stones, rapier, world, boulders);
   const village = new Village(course, heightAt, [main, forks], detail, rapier, world);
   const airfield = new Airfield(soil.track, heightAt, detail, rapier, world);
   tread(baked.maskTex, [...village.worn, ...airfield.worn]);
@@ -399,7 +374,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
   const ripples = new Ripples(), lake = buildLake(ground, reach * .75, ripples);
   const bridge = new Bridge(course, heightAt, detail, rapier, world);
-  const shore = buildShore(heightAt, [main, forks], course.bridge, detail, rapier, world);
+  const shore = buildShore(heightAt, [main, forks], course.bridge, stones, rapier, world);
   group.add(
     still(terrain.group),
     ...soilGrounds.map((g) => still(g.group)),
@@ -408,8 +383,9 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     buildPanorama(HALF_WORLD, DEM_RES / PANORAMA_STEP, heightAt, horizon, woods, reach, detail),
     bridge.group,
     shore.group,
+    stones.group,
     lake,
-    buildSteppeScenery(course, forest, runs, baked, rapier, world),
+    buildSteppeScenery(course, forest, runs, baked, stones, rapier, world),
   );
 
   const surfaceAt: SurfaceQuery = (_c, _f, point): Surface => {
