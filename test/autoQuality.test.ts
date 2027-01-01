@@ -86,6 +86,14 @@ describe('auto quality', () => {
     expect(run(c, 8, 16.67, 0)).toEqual([]);
   });
 
+  it('steps down at 3 fps, but not for a single long frame', () => {
+    const a = new AutoQuality(1);
+    expect(names(run(a, 20, (q) => (q.rung < 3 ? 333 : 16.67)))).toEqual(['low@1', 'low@0.85']);
+    const b = new AutoQuality(1);
+    let i = 0;
+    expect(run(b, 8, () => (i++ % 60 === 30 ? 400 : 16.67))).toEqual([]);
+  });
+
   it('is not settled while it is still stepping', () => {
     const a = new AutoQuality(0);
     run(a, 2, 33);

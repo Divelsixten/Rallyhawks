@@ -110,6 +110,7 @@ export class AutoQuality {
   private gpu: number[] = [];
   private gpuStart = 0;
   private prevDt = 0;
+  private stalled = false; // the last frame took over 250 ms
 
   constructor(start: number, private o: AutoOptions = AUTO_DEFAULTS) {
     this.rung = Math.min(Math.max(start, 0), LADDER.length - 1);
@@ -139,8 +140,13 @@ export class AutoQuality {
    * unknown). Returns the rung to switch to (tier and scale), else null.
    */
   frame(dtMs: number, gpuMs = 0): Rung | null {
-    // a hidden tab, a breakpoint or a shader build: not a performance signal
-    if (dtMs > 250 || dtMs <= 0) return null;
+    if (dtMs <= 0) return null;
+    // one very long frame is a hidden tab, a breakpoint or a shader build: not a performance signal. Several in a row
+    // are a machine at 3 fps, which needs the lower rungs most of all.
+    const stalled = dtMs > 250, again = this.stalled;
+    this.stalled = stalled;
+    if (stalled && !again) return null;
+    dtMs = Math.min(dtMs, 1000);
     // judged on the mean of this frame and the one before: Firefox's frame clock jitters (14 / 20 ms pairs at a
     // steady 60 fps), which read as a third of the time in missed frames; a real missed frame (33 ms) still counts
     const raw = dtMs;

@@ -221,7 +221,14 @@ async function main() {
 
   /** GPU time of a recent frame (ms), 0 = the browser doesn't tell. */
   let gpuMs = 0;
-  const readGpu = () => void renderer.resolveTimestampsAsync('render').then((ms) => { gpuMs = ms || 0; }).catch(() => {});
+  let reading = false, sinceRead = 0;
+  // asking makes the browser wait for the graphics process, so not every frame
+  const readGpu = () => {
+    if (reading || ++sinceRead < 10) return;
+    reading = true;
+    sinceRead = 0;
+    void renderer.resolveTimestampsAsync('render').then((ms) => { gpuMs = ms || 0; }).catch(() => {}).finally(() => { reading = false; });
+  };
   let rebuilt = false;
 
   let last = performance.now();
@@ -230,6 +237,7 @@ async function main() {
     const frameMs = now - last, dt = Math.min(frameMs / 1000, 0.05);
     last = now;
 
+    const workStart = performance.now();
     const polled = controls.poll();
     // nobody drives what they cannot see yet
     const input = curtain ? { ...noInput(), handbrake: true } : polled.input;
@@ -333,7 +341,8 @@ async function main() {
 
     pgHud.update(vehicle.speedKmh, vehicle.gear, camState.surface, clock.lap, clock.elapsed, clock.best, airDisplay);
     if (showDebug) {
-      debugHud.extra = `${CAR_ID} · ${look.qualityName} · ${chase.presetName} · lap ${clock.lap} · sim ${sim.lastStepMs.toFixed(1)} ms · draw ${renderMs.toFixed(1)} ms · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`;
+      debugHud.extra = `${CAR_ID} · ${look.qualityName} · ${chase.presetName} · lap ${clock.lap} · sim ${sim.lastStepMs.toFixed(1)} ms · draw ${renderMs.toFixed(1)} ms · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`
+        + ` · code ${(performance.now() - workStart).toFixed(0)} ms · GPU ${gpuMs ? `${gpuMs.toFixed(0)} ms` : '?'} · scale ${look.scale} · ${gpu}`;
       debugHud.frame(now, innerWidth, innerHeight);
     }
     requestAnimationFrame(tick);
