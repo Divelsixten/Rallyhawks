@@ -205,7 +205,7 @@ async function main() {
   });
   look.setCondition('afternoon');
 
-  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants), playground.reeds, playground.deadwood, playground.village, playground.airfield];
+  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants, playground.felling), playground.reeds, playground.deadwood, playground.village, playground.airfield];
   scene.add(...plants.map((p) => p.group));
   steady(playground.group, ...plants.map((p) => p.group));
 
