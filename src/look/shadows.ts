@@ -112,6 +112,8 @@ export class SunShadows extends THREE.ShadowBaseNode {
   private readonly right = uniform(new THREE.Vector3(1, 0, 0)).setGroup(renderGroup);
   private readonly up = uniform(new THREE.Vector3(0, 1, 0)).setGroup(renderGroup);
   private readonly to = new THREE.Vector3();
+  /** Frames so far. */
+  private placed = 0;
   private readonly look = new THREE.Vector3();
 
   /** `maps`: 1 or 2 for the world, the finer one around the car. */
@@ -122,6 +124,7 @@ export class SunShadows extends THREE.ShadowBaseNode {
   }
 
   place(eye: THREE.PerspectiveCamera, car: THREE.Vector3, dir: THREE.Vector3): void {
+    this.placed++;
     const { right, up } = lightAxes(dir);
     this.right.value.copy(right);
     this.up.value.copy(up);
@@ -130,8 +133,12 @@ export class SunShadows extends THREE.ShadowBaseNode {
     this.world.forEach((m, i) => m.place(this.to.copy(eye.position).addScaledVector(this.look, m.box.half.x * m.box.ahead!), dir, i === this.world.length - 1));
   }
 
-  /** Keep the maps as they are while the lake's mirror is drawn. */
-  freeze(on: boolean): void { for (const m of [this.car, ...this.world]) m.light.shadow.autoUpdate = !on && m.due; }
+  /**
+   * Keep the maps as they are while the lake's mirror is drawn, but not in their first frame: three makes a map's texture
+   * anew when it first draws into it. A mirror that had read it before would hold on to the old one, WebGPU would refuse
+   * all its later pictures, and the lake would show the same still picture for good.
+   */
+  freeze(on: boolean): void { for (const m of [this.car, ...this.world]) m.light.shadow.autoUpdate = !(on && this.placed > 1) && m.due; }
 
   /** 0 in the middle of a map, 1 at its edge. */
   private reach(m: ShadowMap): N {
