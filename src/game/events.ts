@@ -46,6 +46,8 @@ export interface GameEvents {
    * `scrape` 0..1 = how much paint it cost. `pos` in the world; `at` and `dir` (the way the metal is pushed) in the car's
    * own coordinates at rest: x ahead, y up, z right. */
   damage: { side: Side; kmh: number; depth: number; scrape: number; pos: Vector3; at: Vector3; dir: Vector3 };
+  /** A flash of lightning `far` metres away; its thunder takes far / 340 s. */
+  lightning: { far: number };
   /** A window took a hit of `force` 0..1: the windscreen cracks and stays, the others burst (`gone`). */
   glass: { pane: Pane; gone: boolean; force: number; pos: Vector3; at: Vector3 };
   /** A lamp broke. `at`: where in the car's coordinates, force 0..1. */

@@ -57,6 +57,7 @@ import { loadStones } from './world/stones';
 import { loadMountains } from './world/mountains';
 import { loadFoliage } from './world/foliage';
 import { loadSky } from './world/sky';
+import { chooseWeather, firstWeather, weather } from './world/weather';
 import { startPlaygroundAudio, type AudioHandle } from './audio';
 
 const params = new URLSearchParams(location.search);
@@ -74,6 +75,7 @@ async function loadUint16(path: string): Promise<Uint16Array> {
 
 async function main() {
   if (params.get('hud') === '0') document.body.classList.add('no-hud');
+  weather.set(firstWeather(params), true);
   let showDebug = params.has('debug');
   document.body.classList.toggle('no-debug', !showDebug);
 
@@ -168,6 +170,7 @@ async function main() {
   const chase = new ChaseCamera(camCfg, innerWidth / innerHeight);
   chase.groundAt = playground.heightAt;
   chase.seat = model.seat;
+  weather.onFlash = (far) => fxEvents.emit('lightning', { far });
   fxEvents.on('landing', (e) => { chase.triggerLanding(e.strength); passenger?.jolt(e.strength); });
   fxEvents.on('impact', (e) => { chase.triggerImpact(Math.min(e.speed / 60, 1.5)); passenger?.jolt(Math.min(e.speed / 60, 1)); });
 
@@ -205,7 +208,7 @@ async function main() {
   });
   look.setCondition('afternoon');
 
-  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants), playground.reeds, playground.deadwood, playground.village, playground.airfield];
+  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants, playground.felling), playground.reeds, playground.deadwood, playground.village, playground.airfield];
   scene.add(...plants.map((p) => p.group));
   steady(playground.group, ...plants.map((p) => p.group));
 
@@ -290,6 +293,7 @@ async function main() {
       stageDistM = 0;
     },
     onRepair: () => repair(),
+    onWeather: chooseWeather,
     onToggleMute: () => {
       if (!audioHandle) return true;
       audioHandle.sys.volumes.muted = !audioHandle.sys.volumes.muted;
@@ -331,6 +335,7 @@ async function main() {
       muted: audioHandle?.sys.volumes.muted ?? false,
       cameraName: chase.presetName,
       assistOn: vehicle.tractionAssist,
+      weather: weather.kind,
     });
   });
 
@@ -418,6 +423,7 @@ async function main() {
       if (actions.has('shiftDown')) vehicle.shiftDown();
     }
 
+    weather.step(dt);
     sim.advance(dt, input, (stepDt, inp) => {
       playground.collide(vehicle, stepDt);
       carEvents.step(vehicle, stepDt);

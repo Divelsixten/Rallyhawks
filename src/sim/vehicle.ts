@@ -703,8 +703,12 @@ export class Vehicle {
       by = shape === ShapeType.HeightField || shape === ShapeType.TriMesh ? 'earth' : shape === ShapeType.Cylinder ? 'wood' : shape === ShapeType.Ball ? 'stone' : 'wall';
       for (let i = 0; i < m.numSolverContacts(); i++) { const p = m.solverContactPoint(i); if (p) out.push(new Vector3(p.x, p.y, p.z)); }
     }));
-    return { points: out, by };
+    const { struck } = this;
+    this.struck = null;
+    return out.length || !struck ? { points: out, by } : struck;
   }
+  /** What gave way to the car in this step and is no longer there to touch (world/felling.ts). */
+  struck: { points: Vector3[]; by: Struck } | null = null;
 
   private readonly v0 = new Vector3();
   private readonly w0 = new Vector3();
