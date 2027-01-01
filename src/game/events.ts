@@ -10,6 +10,7 @@
 //   impact         a hit on something that isn't the ground under the wheels (merged over 0.2 s)
 //   backfire       an exhaust pop or anti-lag crackle (src/fx/exhaust.ts, the same rules as the original)
 //   splash         driving into or through a ford (stages that have one)
+//   puddle         a wheel runs into standing water after rain
 //   crowdReaction  spectators react (src/world/crowd.ts): cheer, near miss, gasp, groan, applause
 //   breakable      the car drove through a bush or knocked over a post (src/world/fences.ts)
 //   damage, glass, lamp, repair   what a hit did to the car (src/game/damage.ts)
@@ -39,6 +40,9 @@ export interface GameEvents {
   backfire: { pos: Vector3; intensity: number; antilag: boolean };
   /** Water: `entry` on driving in, then at most every 0.8 s while in it. */
   splash: { pos: Vector3; speed: number; entry: boolean };
+  /** Wheel `wheel` (front left, front right, rear left, rear right) ran into a puddle `depth` metres deep at `speed` km/h;
+   * `strength` 0..1 = how hard. How deep each wheel stands at any moment: `vehicle.wheels[i].deep`. */
+  puddle: { wheel: number; depth: number; speed: number; strength: number; pos: Vector3 };
   /** The car broke a roadside breakable (src/world/fences.ts): `reaction` burst (a bush: leaves scatter) or fly
    * (a post knocked over); `sound`, `volume`, `pitch` = the original's choice for it (fx.json breakables). */
   breakable: { pos: Vector3; mesh: string; category: string; reaction: 'burst' | 'fly'; speed: number; sound: string; volume: number; pitch: number };

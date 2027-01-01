@@ -4,6 +4,7 @@ import { bodyThump, crunch, debris, glassBurst, glassCrack, lampTinkle, looseTin
 import { ironClang, postSnap, woodClatter, woodSnap } from './fenceModel';
 import { pop } from './popModel';
 import { digLoop, sprayLoop } from './rallyModel';
+import { airLoop, crackle, glassLoop, hissLoop, rainLoop, roll, roofLoop, splash } from './weatherModel';
 
 export const MAKERS = {
   crash: {
@@ -22,5 +23,12 @@ export const MAKERS = {
   /** Loops: loose ground under a sliding car. */
   slide: {
     dig: [1, 1, digLoop], spray: [1, 1, sprayLoop],
+  },
+  weather: {
+    crack: [2, 1, crackle], roll: [3, .5, roll], splash: [4, .5, splash],
+  },
+  /** Loops of the rain. */
+  downpour: {
+    rain: [1, 1, rainLoop], roof: [1, 1, roofLoop], glass: [1, 1, glassLoop], hiss: [1, 1, hissLoop], air: [1, 1, airLoop],
   },
 } as const;

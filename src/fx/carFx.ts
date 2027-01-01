@@ -17,6 +17,15 @@ const STALKS = ['#dcc078', '#cdb066', '#b9a552', '#93a046', '#74893a'];
 /** Clods torn out of living soil (world/soil.ts), damp humus to dry crust. */
 const CLODS = ['#2b1a11', '#38241a', '#4a3021', '#63442d'];
 
+/** The haze of water that tyres tear off a wet road: clean off concrete, tinted by what it washes out of gravel. */
+const HAZE = ['#c9d0d4', '#bcc4c9'], SILT = ['#b3aa9c', '#a69b8b'];
+const HAZE_PUFF: Pick<DustSurface, 'size0_cm' | 'size1_cm' | 'life_s'> = { size0_cm: [16, 30], size1_cm: [150, 330], life_s: [.6, 1.5] };
+/** How much of it each ground gives; soil and grass swallow the water. */
+const HAZES: Partial<Record<Surface, number>> = { tarmac: 1, rock: 1, gravel: .8, dirt: .3, grass: .12 };
+/** Water of a puddle: clear, and with the mud that it stood on. */
+type Tone = readonly [number, number, number];
+const CLEAR: Tone = [1, 1, 1], MUDDY: Tone = [.62, .48, .34];
+
 export interface CarFxPools {
   dust: Pool;
   chip: Pool;
@@ -40,6 +49,7 @@ export class CarFx {
   private dustAcc = [0, 0, 0, 0];
   private veilAcc = [0, 0, 0, 0];
   private chipAcc = [0, 0, 0, 0];
+  private hazeAcc = [0, 0, 0, 0];
   private scrapAcc = [0, 0, 0, 0];
   /** 1 = the wheel comes straight out of the water. */
   private wet = [0, 0, 0, 0];
@@ -68,6 +78,7 @@ export class CarFx {
     this.chipAcc.fill(0);
     this.scrapAcc.fill(0);
     this.sprayAcc.fill(0);
+    this.hazeAcc.fill(0);
     this.wet.fill(0);
     this.skidActive.fill(false);
   }
@@ -86,7 +97,7 @@ export class CarFx {
   // ------------------------------------------------------------------ dust, chips, flecks
   private dust(veh: Vehicle, dt: number): void {
     const D = this.cfg.dust, chips = this.cfg.chips, flecks = this.cfg.flecks, rng = this.rng;
-    const kmh = veh.speedKmh;
+    const kmh = veh.speedKmh, soaked = veh.wet || 0;
     const V = veh.velocity, F = veh.forward, R = veh.right;
     for (let i = 0; i < 4 && i < veh.wheels.length; i++) {
       const w = veh.wheels[i];
@@ -106,9 +117,15 @@ export class CarFx {
       }
       const S = D.surfaces[surface];
       this.wet[i] = Math.max(0, this.wet[i] - dt / D.dry_s);
-      const damp = Math.max(w.soilEarth, this.dampAt(cp.x, cp.z));
+      const deep = w.deep || 0;
+      if (deep > .004) {
+        this.wet[i] = Math.max(this.wet[i], ramp(deep, .004, .03));
+        this.fan(veh, i, deep, dt);
+      }
+      if (soaked > .05) this.haze(veh, i, soaked, dt);
+      const damp = Math.max(w.soilEarth, this.dampAt(cp.x, cp.z), soaked);
       if (S) {
-        // under the trees the ground is moist: earth flies there, dust doesn't
+        // under the trees and in the rain the ground is moist: earth flies there, dust doesn't
         const dry = (1 - this.wet[i]) * (1 - ramp(damp, 0.05, 0.35));
         const speed01 = ramp(kmh, S.min_kmh ?? D.min_kmh, D.full_kmh), level = S.slip_only ? speed01 * slip01 : Math.min(1, 0.45 * speed01 + slip01);
         // one unbroken trail at any speed: how much dust there is shows in how thick it is, not in how many clouds
@@ -141,8 +158,8 @@ export class CarFx {
       const soft = w.soilEarth >= 0, wet = damp > 0.35 || surface === 'grass';
       if (chipS) rate = soft ? chipS.rate * (2.6 * slip01 + 0.25 * ramp(kmh, 25, 90)) : chipS.rate * slip01 * ramp(Math.max(kmh, turning * .036), 8, 40);
       else if (fleckS) rate = fleckS.rate * slip01 * ramp(Math.max(kmh, turning * .036), 6, 30); // clods under the torn grass
-      this.chipAcc[i] += rate * (wet ? 1.8 : 1) * dt;
-      const woods = soft ? w.soilEarth > .3 : damp > .4, grass = surface === 'grass' && !soft;
+      this.chipAcc[i] += rate * (wet ? 1.8 : 1) * (1 + .7 * soaked * slip01) * dt;
+      const woods = soft ? w.soilEarth > .3 : Math.max(w.soilEarth, this.dampAt(cp.x, cp.z)) > .4, grass = surface === 'grass' && !soft;
       // earth and stalks: torn out by sliding, a few loose ones picked up by rolling over them
       if (woods || grass) this.scraps(veh, i, slip01, ramp(kmh, 15, 90), woods, dt);
       if (this.wet[i] > .2) this.drip(veh, i, dt);
@@ -232,6 +249,58 @@ export class CarFx {
     });
   }
 
+  /** The fine water that hangs behind every tyre on a wet road, thicker the faster it turns. */
+  private haze(veh: Vehicle, i: number, soaked: number, dt: number): void {
+    const w = veh.wheels[i], V = veh.velocity, F = veh.forward, R = veh.right, rng = this.rng, rear = i >= 2, out = i % 2 ? 1 : -1, fast = ramp(veh.speedKmh, 18, 115), earth = Math.max(0, w.soilEarth);
+    const much = soaked * fast * (HAZES[w.surface] ?? 0) * (1 - .8 * earth), clean = w.surface === 'tarmac' || w.surface === 'rock';
+    if (much < .01) return;
+    const at = this.v2.set(w.contactPoint.x - F.x * .36 + R.x * out * .05, w.contactPoint.y + .06, w.contactPoint.z - F.z * .36 + R.z * out * .05), cols = clean ? this.cols('haze', HAZE) : this.cols('silt', SILT);
+    this.hazeAcc[i] += (rear ? 44 : 16) * (.35 + .65 * fast) * Math.min(1, much * 3) * dt;
+    for (; this.hazeAcc[i] >= 1; this.hazeAcc[i]--) this.puff(at, (.1 + .36 * much) * rng.range(.6, 1.15), cols, HAZE_PUFF, .34, V, R.x * out * .7, R.z * out * .7, 7, .05, .6 + .5 * fast);
+    // and the drops that the tread flings off its back
+    if (!this.pools.spray || rng.next() > (rear ? 46 : 30) * much * this.spray * dt) return;
+    const size = rng.range(.1, .24) * (.6 + .6 * fast), ago = rng.range(0, dt), up = rng.range(.4, 1.1) + 2.4 * fast * rng.next();
+    this.pools.spray.emit({
+      x: at.x - V.x * ago, y: at.y + up * ago, z: at.z - V.z * ago, vx: V.x * rng.range(.35, .6) + R.x * out * rng.range(-.2, .9), vy: up, vz: V.z * rng.range(.35, .6) + R.z * out * rng.range(-.2, .9),
+      life: rng.range(.25, .5), size0: size, size1: size * 2.6, stretch: 1.5, r: 1, g: 1, b: 1, opacity: .28 + .3 * much, gravity: 9.8, drag: 1, fadeIn: .08, fadeOutStart: .4,
+    });
+  }
+
+  /** A wheel ploughs through a puddle: two sheets of water that fly off to the sides, lower and wider than in the lake, and brown with what lay below. */
+  private fan(veh: Vehicle, i: number, deep: number, dt: number): void {
+    const V = veh.velocity, force = Math.min(1, Math.hypot(V.x, V.z) / 24);
+    if (force < .07 || !this.pools.spray) return;
+    this.sprayAcc[i] += (i < 2 ? 24 + 150 * force : 12 + 62 * force) * this.spray * ramp(deep, .003, .04) * dt;
+    for (; this.sprayAcc[i] >= 1; this.sprayAcc[i]--) this.sheet(veh, i, force, deep, this.rng.range(0, dt));
+  }
+
+  private sheet(veh: Vehicle, i: number, force: number, deep: number, ago: number): void {
+    const { velocity: V, forward: F, right: R } = veh, w = veh.wheels[i], rng = this.rng, front = i < 2, much = .45 + .55 * ramp(deep, .01, .07), mist = rng.next() < .28;
+    // most of it leaves outwards, a little under the car, and the edge of the sheet rises highest
+    const edge = rng.next(), out = (i % 2 ? 1 : -1) * (rng.next() < .14 ? -.5 : 1) * (front ? 1 : .55), side = (.5 + (1.2 + 5 * force) * much * (.25 + .75 * edge)) * out, up = (.35 + 4.4 * force * much * (.25 + .75 * edge) * rng.range(.6, 1.1)) * (front ? 1 : .7);
+    const along = rng.range(.3, .68), clean = w.surface === 'tarmac' || w.surface === 'rock', muddy = mist ? .25 : clean ? .2 * rng.next() : .35 + .65 * rng.next(), size = lerp(.14, .48, force * much) * rng.range(.7, 1.35) * (mist ? 1.7 : 1);
+    const tint = (k: 0 | 1 | 2): number => lerp(CLEAR[k], MUDDY[k], muddy), y = w.contactPoint.y + deep;
+    this.pools.spray!.emit({
+      x: w.contactPoint.x + F.x * .08 + R.x * out * .13 - V.x * ago, y: y + .02 + up * ago, z: w.contactPoint.z + F.z * .08 + R.z * out * .13 - V.z * ago,
+      vx: V.x * along + R.x * side + rng.range(-.35, .35), vy: up, vz: V.z * along + R.z * side + rng.range(-.35, .35),
+      life: Math.min(1.1, 2 * up / 9.8 + .14) * (mist ? 1.4 : 1), size0: size, size1: size * rng.range(2.4, 3.8), stretch: mist ? 1.1 : 1.7, r: tint(0), g: tint(1), b: tint(2),
+      opacity: lerp(.45, .95, force * much), gravity: mist ? 5 : 9.8, drag: mist ? 1.8 : .7, emissive: mist ? 1 : 0, fadeIn: .06, fadeOutStart: .5,
+    });
+  }
+
+  /** Wheel `i` runs into a puddle: the first burst, and lumps of mud with it. */
+  burst(veh: Vehicle, i: number, deep: number, strength: number): void {
+    const w = veh.wheels[i], V = veh.velocity, rng = this.rng, cols = this.cols('clods', CLODS);
+    if (this.pools.spray) for (let k = 0; k < 2 + 22 * strength * this.spray; k++) this.sheet(veh, i, Math.min(1, V.length() / 24) * rng.range(.7, 1.15), deep, 0);
+    if (w.surface !== 'tarmac' && w.surface !== 'rock') for (let k = 0; k < 10 * strength; k++) {
+      const col = cols[rng.int(0, cols.length - 1)], size = rng.range(.6, 2.2) * CM, side = (i % 2 ? 1 : -1) * rng.range(.5, 4.5);
+      this.pools.chip.emit({
+        x: w.contactPoint.x, y: w.contactPoint.y + deep + .03, z: w.contactPoint.z, vx: V.x * .5 + veh.right.x * side, vy: rng.range(1, 4.2) * strength + .5, vz: V.z * .5 + veh.right.z * side,
+        life: rng.range(.7, 1.3), size0: size, size1: size, r: col.r * this.tint.r, g: col.g * this.tint.g, b: col.b * this.tint.b, drag: .5, gravity: 9.8, floorY: w.contactPoint.y, spin: rng.range(200, 900), fadeIn: .01, fadeOutStart: .7,
+      });
+    }
+  }
+
   /** The car runs into the water: one big splash off its front wheels. */
   plunge(veh: Vehicle, level: number): void {
     const force = ramp(veh.speedKmh, 8, 75);
@@ -261,11 +330,14 @@ export class CarFx {
       const w = veh.wheels[i];
       const S = K.surfaces[w.surface];
       let mark = 0;
+      // wet rubber hardly marks concrete, and nothing stays in a puddle
+      const kept = veh.wet > 0 ? (w.deep > .01 ? 0 : 1) * (1 - (w.surface === 'tarmac' ? .92 : .3) * veh.wet) : 1;
       if (w.inContact && S && kmh > K.min_kmh && w.soilEarth < 0) { // soft soil keeps real tracks
         mark = Math.max(ramp(Math.abs(w.latSlipCms), K.lat_start_cms, K.lat_full_cms), ramp(Math.abs(w.longSlipCms), K.long_start_cms, K.long_full_cms));
         if (handbrake && i >= 2) mark = Math.max(mark, K.handbrake_mark);
         mark = Math.max(mark, S.always ?? 0);
         mark *= S.strength ?? 1;
+        mark *= kept;
       }
       // hysteresis: a running mark continues down to half the start threshold (no dashed marks)
       if (mark < K.min_mark * (this.skidActive[i] ? 0.5 : 1)) {
@@ -280,7 +352,7 @@ export class CarFx {
       }
       if (P.distanceToSquared(this.skidLast[i]) < seg * seg) continue;
       const col = this.cols(`skid:${w.surface}`, S!.color)[0];
-      this.skids.add(this.skidLast[i], P, w.normal, width, col, S!.opacity * lerp(0.55, 1, mark), now);
+      this.skids.add(this.skidLast[i], P, w.normal, width, col, S!.opacity * lerp(0.55, 1, mark) * kept, now);
       this.skidLast[i].copy(P);
     }
   }
@@ -290,7 +362,7 @@ export class CarFx {
   landing(veh: Vehicle, strength: number, surface: Surface): void {
     const L = this.cfg.landing, D = this.cfg.dust, rng = this.rng;
     const S = D.surfaces[surface];
-    const dry = surface === 'water' ? 0 : 1 - ramp(Math.max(this.dampAt(veh.position.x, veh.position.z), ...veh.wheels.map((w) => w.soilEarth)), 0.1, 0.65);
+    const dry = surface === 'water' ? 0 : 1 - ramp(Math.max(this.dampAt(veh.position.x, veh.position.z), ...veh.wheels.map((w) => w.soilEarth), veh.wet || 0), 0.1, 0.65);
     const count = Math.round(L.count * strength * ((S?.slip_only ?? 0) > 0.5 ? 0.4 : 1) * dry);
     const cols = this.cols(`dust:${surface}`, S?.color ?? '#8C8073');
     const C = veh.position, V = veh.velocity;
@@ -343,7 +415,7 @@ export class CarFx {
         x: pos.x + u.x * 0.4, y: pos.y + u.y * 0.4, z: pos.z + u.z * 0.4,
         vx: normal.x * s, vy: normal.y * s + 0.8, vz: normal.z * s,
         life: rng.range(1, 1.8), size0: 0.6, size1: rng.range(1.8, 2.8),
-        r: dc.r, g: dc.g, b: dc.b, opacity: 0.35, drag: 2, fadeOutStart: 0.35,
+        r: dc.r, g: dc.g, b: dc.b, opacity: 0.35 * (1 - .8 * (veh.wet || 0)), drag: 2, fadeOutStart: 0.35,
       });
     }
   }

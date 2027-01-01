@@ -57,6 +57,7 @@ import { loadMountains } from './world/mountains';
 import { loadFoliage } from './world/foliage';
 import { loadSky } from './world/sky';
 import { chooseWeather, firstWeather, weather } from './world/weather';
+import { puddleAt } from './world/puddles';
 import { startPlaygroundAudio, type AudioHandle } from './audio';
 
 const params = new URLSearchParams(location.search);
@@ -173,6 +174,9 @@ async function main() {
 
   fxEvents.on('thump', (e) => { if (!e.from) chase.triggerImpact(.15 + .3 * e.strength); });
   fxEvents.on('breakable', (e) => { if (e.sound === 'stone' ) chase.triggerImpact(.2); });
+
+  fxEvents.on('puddle', (e) => { if (e.wheel < 2 && e.strength > .2) chase.triggerImpact(.55 * e.strength); });
+  const standing = (x: number, z: number): number => puddleAt(x, z);
 
   const carEvents = new CarEvents();
   const { clock, recover, restart } = attachCircuit(sim, arcade, playground, () => {
@@ -418,6 +422,7 @@ async function main() {
     }
 
     weather.step(dt);
+    vehicle.rain(weather.wet, weather.puddles > 0 ? standing : null);
     sim.advance(dt, input, (stepDt, inp) => {
       playground.collide(vehicle, stepDt);
       carEvents.step(vehicle, stepDt);

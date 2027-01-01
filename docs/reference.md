@@ -83,6 +83,16 @@ A fork gets a map of its own. It ends where the map of the road begins, and `Soi
 
 The outer hills follow a coarser survey of the region. The ranges on the skyline are procedural. These distant meshes are scenery only. Yellow posts mark the crests. Direction boards sit outside bends.
 
+### Driving in the rain
+
+`main.ts` tells the car once a frame how wet the ground is and where water stands (`Vehicle.rain`). With 0 and no puddles the car computes exactly what it did before there was weather (`test/wetDrive.test.ts` compares with old runs).
+
+- `src/sim/wet.ts` holds all the numbers (`WET`): grip and rolling resistance per surface, deeper and looser soil, a slightly looser tail, and arcade helps that let slides last longer but are easier to catch. Soaked tarmac needs about half as much road again to stop, gravel an eighth more.
+- Each wheel asks `puddleAt` for its own water (`wheels[i].deep`, metres, the edge softened). Water holds a wheel back with the square of the speed, at most 55 % of its load, so a puddle on one side pulls the car round and none ever keeps it. Above about 55 km/h and 12 mm the tyre floats for half a second (`afloat`).
+- `CarEvents` emits `puddle` (wheel, depth, speed, strength) just after a wheel has run in; camera, effects and sound listen.
+- `src/fx/carFx.ts`: a wet road gives `haze` instead of dust, puddles two brown sheets to the sides (`fan`, `burst`), mud throws more clods. They use the pools that dust and lake water use already.
+- `src/audio/weatherModel.ts` and `weatherAudio.ts`: rain outside, drops on roof and glass, hiss of the tyres, water under the floor, wind, and thunder far / 340 s after its flash (it waits while the game is paused). All made in code in the worker, when the sky first closes; silent loops are stopped.
+
 ### Forest and plants
 
 - `src/world/foliage.ts` holds the atlas of twigs and leaves and the four barks. Spruce twigs and bark are photographs (`public/assets/twigs.webp`, `bark.webp`, made by `tools/convert/foliage.py`), larch and birch leaves are painted at load time; if the photographs are missing, painted twigs and plain bark take their place. Its mip levels keep their coverage, so crowns do not thin out with distance.

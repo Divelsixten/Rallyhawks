@@ -5,6 +5,7 @@
 import * as THREE from 'three/webgpu';
 import type { SoilContact, SoilHit, WheelState } from '../sim/vehicle';
 import { blend, cellHash as hash, sat, toHalf } from './numbers';
+import { WET } from '../sim/wet';
 import { EARTH, encode, LAYERS, PATCH, REACH, SoilMaker, SPREAD, TYRE_HALF, type Layers, type Tile } from './soilMaker';
 import { CELL, HALF, NL, ROWS, Track, type Frame, type Spot, type TrackData } from './soilTrack';
 
@@ -31,6 +32,8 @@ export class Soil implements SoilContact, Layers {
   readonly floor: Float32Array;
   readonly texture: THREE.DataTexture;
   readonly track: Track;
+  /** How soaked it is, 0..1. */
+  wet = 0;
   /** Called with each patch of ground a wheel worked: position, travel direction (road coordinates), slip (m/s). */
   onWork: ((s: number, l: number, ds: number, dl: number, slip: number) => void) | null = null;
   /** Called when a tile takes its place in the ring, with the number of the one it replaces (or -1). */
@@ -256,8 +259,8 @@ export class Soil implements SoilContact, Layers {
     const steps = Math.max(1, Math.ceil(moved / (PATCH * .8))), speed = moved / dt, soft = blend(EARTH.gravel, 1, track.earth(at.s));
     // share of the contact patch's passage in one of these stamps
     const share = moved / steps / (2 * PATCH);
-    const sliding = sat((slip - .8) / (speed * .45 + 2.5)), load = Math.min(1.7, .35 + .65 * loadShare);
-    const dig = load * (EARTH.slide * sliding * share + EARTH.spin * sat((slip - 1) / 6) * dt / steps);
+    const sliding = sat((slip - .8) / (speed * .45 + 2.5)), load = Math.min(1.7, .35 + .65 * loadShare) * (1 + WET.press * this.wet);
+    const dig = load * (1 + WET.dig * this.wet) * (EARTH.slide * sliding * share + EARTH.spin * sat((slip - 1) / 6) * dt / steps);
     for (let k = 1; k <= steps; k++) {
       const t = k / steps;
       this.stamp(last.s + ds * t, last.l + dl * t, hs / n, hl / n, load * share, dig, soft, sat(Math.abs(lat) / 2) * Math.sign(lat), sat(long / 4), last.odo + moved * t);
@@ -333,7 +336,7 @@ export class Soil implements SoilContact, Layers {
     };
     each((k, along, side) => {
       if (side >= TYRE_HALF + .02 || along >= LONG) return;
-      const give = (1 - pack[k]) * share * (1 - (along / LONG) ** 2), d = Math.min(Math.max(0, h[k] - floor[k]), EARTH.sink * Math.min(1.5, load) * give);
+      const give = (1 - pack[k]) * share * (1 - (along / LONG) ** 2), d = Math.min(Math.max(0, h[k] - floor[k]), EARTH.sink * (1 + WET.press * this.wet) * Math.min(1.5, load) * give);
       h[k] -= d;
       pack[k] += give;
       cover[k] *= 1 - give;
@@ -412,6 +415,8 @@ function textureWriter(renderer: THREE.Renderer, texture: THREE.Texture): (texel
 /** Several maps as one ground for the wheels. Where two meet, the first one counts. */
 export class Soils implements SoilContact {
   constructor(readonly maps: Soil[]) {}
+
+  set wet(share: number) { for (const m of this.maps) m.wet = share; }
 
   contact(top: THREE.Vector3, down: THREE.Vector3, reach: number): SoilHit | null | undefined {
     for (const m of this.maps) {
