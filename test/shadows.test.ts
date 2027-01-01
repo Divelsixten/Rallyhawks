@@ -21,6 +21,10 @@ describe('shadow maps', () => {
     const maps = (s as unknown as { world: { due: boolean; light: { shadow: { autoUpdate: boolean }; position: THREE.Vector3 } }[] }).world, [near, far] = maps;
     const step = (dx: number) => { eye.position.x += dx; eye.updateMatrixWorld(); s.place(eye, eye.position, dir); return maps.map((m) => m.light.shadow.autoUpdate); };
     expect(step(0)).toEqual([true, true]);
+    // new maps are drawn even for the mirror, which would otherwise keep their first, discarded textures
+    s.freeze(true);
+    expect(maps.map((m) => m.light.shadow.autoUpdate)).toEqual([true, true]);
+    s.freeze(false);
     const before = far.light.position.clone();
     expect(step(.8)).toEqual([true, false]);
     expect(far.light.position.equals(before)).toBe(true); // the matrix waits with the map
