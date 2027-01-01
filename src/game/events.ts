@@ -54,6 +54,8 @@ export interface GameEvents {
   lamp: { lamp: Lamp; pos: Vector3; at: Vector3; force: number };
   /** A hinged part: it springs open, slams shut, is bent past its stop, or is torn off. */
   panel: { panel: Panel; what: 'open' | 'slam' | 'bend' | 'tear'; strength: number; pos: Vector3 };
+  /** A galloping horse has made a stride. */
+  stride: { pos: { x: number; y: number; z: number }; size: number };
   /** The wipers turn round; `wet` 0..1. */
   wiper: { wet: number; turn: 'up' | 'down' };
   washer: Record<string, never>;

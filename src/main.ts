@@ -36,6 +36,7 @@ import { attachCircuit } from './game/circuit';
 import { GroundFeel } from './game/groundFeel';
 import { Mirror } from './look/mirror';
 import { steady } from './look/steady';
+import { Horses } from './world/horses';
 import { showEverything } from './look/warm';
 import type { Paddle } from './world/ripples';
 import { SURFACE_ROUGHNESS } from './camera/cameraRig';
@@ -100,9 +101,11 @@ async function main() {
   const world = createWorld(rapier);
   const playground = buildPlayground(dem, rapier, world);
   scene.add(playground.group);
+  const herdOften = params.get('horses'), horses = new Horses(playground, rapier, world, herdOften ? Number(herdOften) : undefined);
+  scene.add(horses.group);
 
   // a village without its parked cars, a sky without clouds or painted twigs is no reason not to drive
-  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e))]);
+  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e)), horses.load().catch((e) => console.warn('horses', e))]);
   scene.add(model.root);
   const lean = new BodyLean(), dirt = new Dirt(), wipers = new Wipers();
   const passenger = model.seat ? await Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)) : null;
@@ -211,6 +214,8 @@ async function main() {
 
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, playground.detail, { enabled: params.get('fx') !== '0', dampAt: playground.woodsAt });
   fx.setQuality(look.qualityName);
+  horses.setQuality(look.quality.plants);
+  horses.onHoof = fx.hoof;
   carEvents.onHit = beat;
   carEvents.waterAt = playground.waterAt;
 
@@ -224,6 +229,7 @@ async function main() {
   look.onQuality = (q, name) => {
     playground.setQuality(q.plants);
     for (const p of plants) p.setQuality(q.plants);
+    horses.setQuality(q.plants);
     fx.setQuality(name);
     mirror.scale = q.mirror;
   };
@@ -498,6 +504,7 @@ async function main() {
     playground.update(chase.camera);
     playground.upload(renderer);
     for (const p of plants) p.update(chase.camera);
+    horses.update(dt, chase.camera, { x: sim.renderPos.x, z: sim.renderPos.z, s: playground.road.project(sim.renderPos).s, speed: vehicle.forwardSpeed });
     look.update(dt, sim.renderPos, innerWidth, innerHeight, chase.lens);
     fx.update(dt, vehicle, sim.renderPos, sim.renderRot, { sun: look.sun, sky: look.sky, cond: look.cond, eye: chase.camera.position });
 

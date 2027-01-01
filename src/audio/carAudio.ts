@@ -10,6 +10,7 @@ import { Blowoff, EngineSound, limiterEnv, turboWhistle, type EngineLayerSpec } 
 import { CabinAudio } from './cabinAudio';
 import { CrashAudio } from './crashAudio';
 import { ExhaustAudio } from './exhaustAudio';
+import { HerdAudio } from './herdAudio';
 import { RallyAudio } from './rallyAudio';
 import { softClip } from './rallyModel';
 import { surfaceMix } from './surfaceModel';
@@ -31,6 +32,7 @@ export class CarAudio {
   readonly crash: CrashAudio;
   readonly cabin: CabinAudio;
   readonly pipe: ExhaustAudio;
+  readonly herd: HerdAudio;
   private turbo: Loop | null = null;
   private readonly blowoff = new Blowoff();
   private readonly roll: { gravel: Loop; tarmac: Loop; skidGravel: Loop; skidTarmac: Loop };
@@ -66,6 +68,7 @@ export class CarAudio {
     this.crash = new CrashAudio(sys, vehicle);
     this.cabin = new CabinAudio(sys);
     this.pipe = new ExhaustAudio(sys);
+    this.herd = new HerdAudio(sys);
     this.bus.connect(this.rally.input);
     this.detune = ctx.createConstantSource();
     this.detune.offset.value = 0;
@@ -215,6 +218,7 @@ export class CarAudio {
     this.crash.dispose();
     this.cabin.dispose();
     this.pipe.dispose();
+    this.herd.dispose();
     this.detune.stop();
     this.bus.disconnect();
     for (const n of [this.muffle, this.round, this.even, this.dull]) n.disconnect();
