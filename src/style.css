@@ -154,93 +154,24 @@ html, body {
   color: #eb6652;
 }
 
-/* Vertical Stage Pace Rail (right edge, purist alternative to minimap) */
-.hud-rail {
-  position: absolute;
-  right: 32px;
-  top: 50%;
-  width: 48px;
-  height: 380px;
-  transform: translateY(-54%);
-  opacity: var(--hud-peak);
-}
-
-.hud-rail-svg {
-  display: block;
-  filter: drop-shadow(0 0 8px rgba(245, 168, 82, var(--hud-glow-alpha)));
-}
-
-.hud-rail-track {
-  stroke: var(--hud-ink);
-  stroke-opacity: 0.26;
-}
-
-.hud-rail-fill {
-  stroke: var(--hud-ink);
-  stroke-opacity: 0.92;
-}
-
-.hud-rail-cap {
-  stroke: var(--hud-ink);
-  stroke-opacity: 0.85;
-}
-
-.hud-rail-cap.is-start {
-  stroke-opacity: 0.45;
-}
-
-.hud-rail-sec {
-  stroke: var(--hud-ink);
-  stroke-opacity: 0.52;
-}
-
-.hud-rail-dot {
-  fill: var(--hud-red);
-  stroke: var(--hud-ink);
-  stroke-width: 1.8;
-}
-
-.hud-rail-tot,
-.hud-rail-cur {
-  position: absolute;
-  left: 0;
-  width: 24px;
-  text-align: right;
-  font-size: 10px;
-  line-height: 1.2;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
-}
-
-.hud-rail-tot {
-  top: 12px;
-  font-weight: 500;
-  opacity: 0.62;
-}
-
-.hud-rail-cur {
-  top: 0;
-  font-weight: 600;
-  will-change: transform;
-}
-
-/* Bottom-Right Open 210° Crescent Tachometer */
+/* Bottom-Right Concentric 304×304 Smoked Circular Dial (all numerals 0–8 symmetrically inside) */
 .hud-crescent {
   position: absolute;
-  right: 36px;
-  bottom: 28px;
+  right: 34px;
+  bottom: 24px;
   width: 304px;
-  height: 248px;
+  height: 304px;
   opacity: var(--hud-peak);
   will-change: transform;
 }
 
 .hud-crescent-bg {
   position: absolute;
-  inset: 4px -6px -12px -6px;
+  inset: 0;
   border-radius: 50%;
   background:
-    radial-gradient(ellipse at 50% 56%, rgba(242, 168, 82, calc(0.14 * var(--hud-night))) 0%, rgba(242, 168, 82, 0) 68%),
-    radial-gradient(ellipse at 50% 58%, rgba(12, 13, 14, calc(0.62 * (1 - var(--hud-night) * 0.72))) 0%, rgba(12, 13, 14, calc(0.28 * (1 - var(--hud-night) * 0.72))) 58%, rgba(12, 13, 14, 0) 100%);
+    radial-gradient(closest-side at 50% 50%, rgba(242, 168, 82, calc(0.14 * var(--hud-night))) 0%, rgba(242, 168, 82, 0) 86%),
+    radial-gradient(closest-side at 50% 50%, rgba(12, 13, 14, calc(0.64 * (1 - var(--hud-night) * 0.72))) 0%, rgba(12, 13, 14, calc(0.56 * (1 - var(--hud-night) * 0.72))) 78%, rgba(12, 13, 14, calc(0.36 * (1 - var(--hud-night) * 0.72))) 96%, rgba(12, 13, 14, 0) 100%);
 }
 
 .hud-crescent-svg {
@@ -295,7 +226,7 @@ html, body {
 
 .hud-rpm-num {
   fill: var(--hud-ink);
-  fill-opacity: 0.45;
+  fill-opacity: 0.48;
   font-size: 12px;
   font-weight: 600;
   filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.55));
@@ -359,11 +290,11 @@ html, body {
 
 .hud-gear {
   position: absolute;
-  left: 64px;
-  top: 112px;
-  width: 36px;
+  left: 69px;
+  top: 108px;
+  width: 34px;
   text-align: center;
-  font-size: 40px;
+  font-size: 38px;
   font-weight: 600;
   line-height: 1;
   text-shadow:
@@ -378,10 +309,10 @@ html, body {
 
 .hud-speed {
   position: absolute;
-  left: 124px;
-  top: 105px;
+  left: 126px;
+  top: 102px;
   display: flex;
-  font-size: 52px;
+  font-size: 48px;
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.02em;
@@ -397,8 +328,8 @@ html, body {
 
 .hud-unit {
   position: absolute;
-  right: 76px;
-  top: 162px;
+  right: 78px;
+  top: 156px;
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.06em;
@@ -409,7 +340,7 @@ html, body {
   position: absolute;
   left: 0;
   right: 0;
-  top: 190px;
+  top: 202px;
   display: flex;
   justify-content: center;
   gap: 11px;
@@ -446,7 +377,7 @@ html, body {
   position: absolute;
   left: 0;
   right: 0;
-  top: 218px;
+  top: 238px;
   text-align: center;
   font-size: 12px;
   font-weight: 500;

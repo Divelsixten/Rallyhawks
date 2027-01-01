@@ -62,12 +62,10 @@ export interface HudTelemetry {
   dash: number;
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const CX = 152, CY = 160;
+const CX = 152, CY = 152;
 const RPM_START = 165, RPM_SWEEP = 210, RPM_MAX_SCALE = 8;
-const R_IN = 116, R_OUT = 132, R_NUM = 144;
-const COOL_START = 178, COOL_END = 236, R_COOL = 102;
-const RAIL_TOP = 18, RAIL_BOT = 362, RAIL_SPAN = RAIL_BOT - RAIL_TOP, RAIL_X = 34;
+const R_IN = 108, R_OUT = 122, R_NUM = 135;
+const COOL_START = 178, COOL_END = 236, R_COOL = 95;
 const ODO_KEY = 'rallyhawks.odo_m';
 
 function polar(cx: number, cy: number, r: number, deg: number): [number, number] {
@@ -122,7 +120,7 @@ function buildTicksMarkup(): string {
     const v = i * 0.5;
     const deg = rpmToDeg(v);
     const major = i % 2 === 0;
-    const [x1, y1] = polar(CX, CY, major ? R_IN : R_IN + 7, deg);
+    const [x1, y1] = polar(CX, CY, major ? R_IN : R_IN + 6, deg);
     const [x2, y2] = polar(CX, CY, R_OUT, deg);
     const cls = `hud-tick${major ? ' is-major' : ''}${v >= 7 ? ' is-red' : ''}`;
     out.push(`<line class="${cls}" data-rpm="${v}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`);
@@ -136,8 +134,8 @@ function buildNumeralsMarkup(): string {
     const [nx, ny] = polar(CX, CY, R_NUM, rpmToDeg(n));
     out.push(`<text class="hud-rpm-num${n >= 7 ? ' is-red' : ''}" data-rpm="${n}" x="${nx.toFixed(1)}" y="${(ny + 4).toFixed(1)}" text-anchor="middle">${n}</text>`);
   }
-  const [cxC, cyC] = polar(CX, CY, 91, COOL_START - 4);
-  const [cxH, cyH] = polar(CX, CY, 91, COOL_END + 4);
+  const [cxC, cyC] = polar(CX, CY, 85, COOL_START - 4);
+  const [cxH, cyH] = polar(CX, CY, 85, COOL_END + 4);
   out.push(`<text class="hud-cool-lbl" x="${cxC.toFixed(1)}" y="${(cyC + 3).toFixed(1)}" text-anchor="middle">C</text>`);
   out.push(`<text class="hud-cool-lbl is-hot" x="${cxH.toFixed(1)}" y="${(cyH + 3).toFixed(1)}" text-anchor="middle">H</text>`);
   return out.join('');
@@ -149,11 +147,6 @@ export class PlaygroundHud {
   private readonly distCurEl: HTMLSpanElement;
   private readonly distTotEl: HTMLSpanElement;
   private readonly deltaEl: HTMLDivElement;
-
-  private readonly railFillEl: SVGLineElement;
-  private readonly railDotEl: SVGCircleElement;
-  private readonly railTotEl: HTMLSpanElement;
-  private readonly railCurEl: HTMLSpanElement;
 
   private readonly clusterEl: HTMLDivElement;
   private readonly rpmFillEl: SVGPathElement;
@@ -194,24 +187,9 @@ export class PlaygroundHud {
         <div class="hud-delta"></div>
       </div>
 
-      <div class="hud-rail" aria-hidden="true">
-        <span class="hud-rail-tot">0.0</span>
-        <span class="hud-rail-cur">0.0</span>
-        <svg class="hud-rail-svg" width="48" height="380" viewBox="0 0 48 380" fill="none">
-          <line class="hud-rail-track" x1="${RAIL_X}" y1="${RAIL_TOP}" x2="${RAIL_X}" y2="${RAIL_BOT}" stroke-width="2" stroke-linecap="round"/>
-          <line class="hud-rail-fill" x1="${RAIL_X}" y1="${RAIL_BOT}" x2="${RAIL_X}" y2="${RAIL_BOT}" stroke-width="2.4" stroke-linecap="round"/>
-          <line class="hud-rail-cap" x1="${RAIL_X - 5}" y1="${RAIL_TOP}" x2="${RAIL_X + 5}" y2="${RAIL_TOP}" stroke-width="2"/>
-          <line class="hud-rail-cap is-start" x1="${RAIL_X - 4}" y1="${RAIL_BOT}" x2="${RAIL_X + 4}" y2="${RAIL_BOT}" stroke-width="1.5"/>
-          <line class="hud-rail-sec" x1="${RAIL_X - 5}" y1="${(RAIL_BOT - 0.25 * RAIL_SPAN).toFixed(1)}" x2="${RAIL_X}" y2="${(RAIL_BOT - 0.25 * RAIL_SPAN).toFixed(1)}" stroke-width="1.4"/>
-          <line class="hud-rail-sec" x1="${RAIL_X - 5}" y1="${(RAIL_BOT - 0.50 * RAIL_SPAN).toFixed(1)}" x2="${RAIL_X}" y2="${(RAIL_BOT - 0.50 * RAIL_SPAN).toFixed(1)}" stroke-width="1.4"/>
-          <line class="hud-rail-sec" x1="${RAIL_X - 5}" y1="${(RAIL_BOT - 0.75 * RAIL_SPAN).toFixed(1)}" x2="${RAIL_X}" y2="${(RAIL_BOT - 0.75 * RAIL_SPAN).toFixed(1)}" stroke-width="1.4"/>
-          <circle class="hud-rail-dot" cx="${RAIL_X}" cy="${RAIL_BOT}" r="4.5"/>
-        </svg>
-      </div>
-
       <div class="hud-crescent">
         <div class="hud-crescent-bg" aria-hidden="true"></div>
-        <svg class="hud-crescent-svg" width="304" height="248" viewBox="0 0 304 248" fill="none" aria-hidden="true">
+        <svg class="hud-crescent-svg" width="304" height="304" viewBox="0 0 304 304" fill="none" aria-hidden="true">
           <path class="hud-rpm-track" d="${ringSectorPath(CX, CY, R_IN, R_OUT, RPM_START, redStart)}"/>
           <path class="hud-rpm-redtrack" d="${ringSectorPath(CX, CY, R_IN, R_OUT, redStart, redEnd)}"/>
           <path class="hud-rpm-fill" d=""/>
@@ -222,7 +200,7 @@ export class PlaygroundHud {
           <path class="hud-cool-hot" d="${arcStrokePath(CX, CY, R_COOL, coolHot, COOL_END)}" stroke-width="3.2" stroke-linecap="round"/>
           <path class="hud-cool-fill" d="" stroke-width="3.2" stroke-linecap="round"/>
           <circle class="hud-cool-dot" cx="${CX}" cy="${CY}" r="3"/>
-          <line class="hud-slash" x1="118" y1="112" x2="106" y2="164" stroke-width="2.5" stroke-linecap="round"/>
+          <line class="hud-slash" x1="120" y1="108" x2="108" y2="158" stroke-width="2.5" stroke-linecap="round"/>
           ${buildNumeralsMarkup()}
         </svg>
 
@@ -253,11 +231,6 @@ export class PlaygroundHud {
     this.distTotEl = this.root.querySelector('.hud-dist-tot')!;
     this.deltaEl = this.root.querySelector('.hud-delta')!;
 
-    this.railFillEl = this.root.querySelector('.hud-rail-fill')!;
-    this.railDotEl = this.root.querySelector('.hud-rail-dot')!;
-    this.railTotEl = this.root.querySelector('.hud-rail-tot')!;
-    this.railCurEl = this.root.querySelector('.hud-rail-cur')!;
-
     this.clusterEl = this.root.querySelector('.hud-crescent')!;
     this.rpmFillEl = this.root.querySelector('.hud-rpm-fill')!;
     this.rpmRedFillEl = this.root.querySelector('.hud-rpm-redfill')!;
@@ -280,7 +253,6 @@ export class PlaygroundHud {
       hazard: this.root.querySelector('[data-lamp="hazard"]')!,
     };
     this.waterNeedle.value = 62;
-    void SVG_NS;
   }
 
   /** Trigger subtle vertical inertia on the cluster after jump landings or impacts. */
@@ -393,16 +365,7 @@ export class PlaygroundHud {
       this.deltaEl.classList.toggle('is-slow', s.sectorDelta > 0);
     }
 
-    // 9. Right-edge vertical stage pace rail (no minimap)
-    const frac = Math.min(1, Math.max(0, s.stageLenM > 0 ? s.stageDistM / s.stageLenM : 0));
-    const carY = RAIL_BOT - frac * RAIL_SPAN;
-    this.railFillEl.setAttribute('y1', carY.toFixed(1));
-    this.railDotEl.setAttribute('cy', carY.toFixed(1));
-    this.railTotEl.textContent = stageKm.toFixed(1);
-    this.railCurEl.textContent = curKm.toFixed(1);
-    this.railCurEl.style.transform = `translate3d(0, ${(carY - 7).toFixed(1)}px, 0)`;
-
-    // 10. Landing inertia damped bounce on cluster
+    // 9. Landing inertia damped bounce on cluster
     if (!this.reducedMotion) {
       this.joltTarget *= Math.exp(-dt * 18);
       if (this.joltTarget < 0.02) this.joltTarget = 0;
