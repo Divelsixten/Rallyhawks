@@ -178,6 +178,8 @@ export interface LayerOptions {
   ground: GroundIndex;
 }
 
+interface Seen { tx: number; tz: number; d: number }
+
 export class TileLayer {
   readonly mesh: THREE.Mesh;
   /** Tile side (m). */
@@ -189,7 +191,9 @@ export class TileLayer {
   private readonly tiles: THREE.InstancedBufferAttribute;
   private readonly geometry: THREE.InstancedBufferGeometry;
   private readonly sphere = new THREE.Sphere();
-  private readonly found: { tx: number; tz: number; d: number }[] = [];
+  private readonly found: Seen[] = [];
+  /** One entry for each tile that was ever in view, used again in every frame. */
+  private readonly seen = new Map<number, Seen>();
 
   constructor(private o: LayerOptions) {
     const size = (this.size = o.cells * o.spacing);
@@ -242,23 +246,33 @@ export class TileLayer {
     for (let j = lo(eye.z); j <= hi(eye.z); j++) for (let i = lo(eye.x); i <= hi(eye.x); i++) {
       const k = i + j * side;
       const x = (first + i + .5) * size, z = (first + j + .5) * size;
-      const d = Math.hypot(x - eye.x, z - eye.z);
+      const d = Math.sqrt((x - eye.x) ** 2 + (z - eye.z) ** 2);
       if (d - size > outer) continue;
       const r = this.radius[k] < 0 ? this.survey(i, j, k) : this.radius[k];
       if (!r || d - r > outer || d + r < inner) continue;
       sphere.center.set(x, this.midY[k], z);
       sphere.radius = r;
-      if (frustum.intersectsSphere(sphere)) found.push({ tx: (first + i) * cells, tz: (first + j) * cells, d });
+      if (!frustum.intersectsSphere(sphere)) continue;
+      let t = this.seen.get(k);
+      if (!t) this.seen.set(k, t = { tx: (first + i) * cells, tz: (first + j) * cells, d });
+      t.d = d;
+      found.push(t);
     }
     found.sort((a, b) => a.d - b.d); // near plants hide the ones behind them before they are shaded
     const to = this.tiles.array as Float32Array;
-    found.forEach((t, k) => {
-      to[2 * k] = t.tx;
-      to[2 * k + 1] = t.tz;
-    });
-    this.tiles.clearUpdateRanges();
-    this.tiles.addUpdateRange(0, 2 * found.length);
-    this.tiles.needsUpdate = found.length > 0;
+    let changed = false;
+    for (let k = 0; k < found.length; k++) {
+      const { tx, tz } = found[k];
+      if (to[2 * k] === tx && to[2 * k + 1] === tz) continue;
+      to[2 * k] = tx;
+      to[2 * k + 1] = tz;
+      changed = true;
+    }
+    if (changed) {
+      this.tiles.clearUpdateRanges();
+      this.tiles.addUpdateRange(0, 2 * found.length);
+      this.tiles.needsUpdate = true;
+    }
     this.geometry.instanceCount = found.length;
     this.mesh.visible = found.length > 0;
   }

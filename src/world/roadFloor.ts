@@ -263,7 +263,7 @@ class Batch {
   }
 
   private write(geo: THREE.BufferGeometry, i: number): [number, number, number] {
-    const { track } = this.soil, [s, l, scale, lift, yaw] = this.lots.subarray(i * LOT), [x, z] = track.world(s, l), y = this.base(x, z);
+    const { track } = this.soil, { lots } = this, o = i * LOT, s = lots[o], l = lots[o + 1], scale = lots[o + 2], lift = lots[o + 3], yaw = lots[o + 4], [x, z] = track.world(s, l), y = this.base(x, z);
     geo.getAttribute('aRoot').setXYZW(i, x, y, z, scale);
     geo.getAttribute('aLie').setXYZW(i, (l + HALF) / (2 * HALF), s / track.step / (track.ring * ROWS), lift, yaw);
     return [x, y, z];
@@ -272,7 +272,7 @@ class Batch {
   /** After changing a lot. */
   move(i: number): void {
     this.write(this.mesh.geometry, i);
-    for (const name of ['aRoot', 'aLie']) this.mesh.geometry.getAttribute(name).needsUpdate = true;
+    this.send(i, 'aRoot', 'aLie');
   }
 
   /** Somewhere else in the world, off its lot. */
@@ -281,8 +281,16 @@ class Batch {
     geo.getAttribute('aRoot').setXYZ(i, b.x, b.y, b.z);
     (geo.getAttribute('aLie') as THREE.InstancedBufferAttribute).setZ(i, 0).setW(i, b.yaw);
     geo.getAttribute('aTone').setY(i, b.tilt);
-    for (const name of ['aRoot', 'aLie', 'aTone']) geo.getAttribute(name).needsUpdate = true;
+    this.send(i, 'aRoot', 'aLie', 'aTone');
     sphere.radius = Math.max(sphere.radius, far + 1);
+  }
+
+  private send(i: number, ...names: string[]): void {
+    for (const name of names) {
+      const a = this.mesh.geometry.getAttribute(name) as THREE.InstancedBufferAttribute;
+      a.addUpdateRange(4 * i, 4);
+      a.needsUpdate = true;
+    }
   }
 
   dispose(): void {
@@ -314,6 +322,8 @@ export class RoadFloor {
   private plain = false;
   private readonly green: THREE.Material;
   private kicks = 1;
+  /** Every other tile is looked at in every other frame. */
+  private turn = 0;
 
   constructor(private readonly soil: Soil, private readonly base: (x: number, z: number) => number, boulders: Boulders) {
     this.group.name = 'road-floor';
@@ -362,9 +372,10 @@ export class RoadFloor {
     const shown: Shown[] = [], lots = { ...this.lots.get(tile)! };
     // the finest stones are simpler and vanish earlier
     const small = lots.small ?? new Float32Array(), pick = (test: (size: number) => boolean) => {
-      const out: number[] = [];
-      for (let o = 0; o < small.length; o += LOT) if (test(small[o + 2])) out.push(...small.subarray(o, o + LOT));
-      return Float32Array.from(out);
+      const out = new Float32Array(small.length);
+      let n = 0;
+      for (let o = 0; o < small.length; o += LOT) if (test(small[o + 2])) { out.set(small.subarray(o, o + LOT), n); n += LOT; }
+      return out.slice(0, n);
     };
     delete lots.small;
     lots.chips = pick((v) => v < .02);
@@ -373,10 +384,10 @@ export class RoadFloor {
     for (const [name, list] of Object.entries(lots)) {
       const stones = this.getStones(), stony = name in stones.shapes, shapes = (stony ? this.plain ? stones.plainShapes : stones.shapes : this.shapes)[name], kinds = this.plain ? 1 : several[name] ?? 1;
       for (let k = 0; k < kinds; k++) {
-        const mine: number[] = [];
-        for (let i = k; i * LOT < list.length; i += kinds) mine.push(...list.subarray(i * LOT, (i + 1) * LOT));
+        const mine = new Float32Array(LOT * Math.max(0, Math.ceil((list.length / LOT - k) / kinds)));
+        for (let i = k, n = 0; i * LOT < list.length; i += kinds, n += LOT) mine.set(list.subarray(i * LOT, (i + 1) * LOT), n);
         if (!mine.length) continue;
-        const batch = new Batch(shapes[(tile + k) % shapes.length], stony ? (name === 'rock' || name === 'cobble') && !this.plain ? stones.fine : stones.plain : this.green, Float32Array.from(mine), this.soil, this.base);
+        const batch = new Batch(shapes[(tile + k) % shapes.length], stony ? (name === 'rock' || name === 'cobble') && !this.plain ? stones.fine : stones.plain : this.green, mine, this.soil, this.base);
         batch.mesh.castShadow = name === 'rock' || name === 'root';
         this.group.add(batch.mesh);
         shown.push({ batch, until: SEEN[name as keyof typeof SEEN] ?? (name === 'root' ? SEEN.cobble : SEEN.plant) });
@@ -417,8 +428,9 @@ export class RoadFloor {
       const list = this.loose.get(key);
       if (!list) continue;
       for (let n = list.length - 1; n >= 0; n--) {
-        const { batch, i } = list[n], q = batch.lots.subarray(i * LOT, (i + 1) * LOT), a = q[0] - s, b = q[1] - l;
+        const { batch, i } = list[n], a = batch.lots[i * LOT] - s, b = batch.lots[i * LOT + 1] - l;
         if (a * a + b * b > .018) continue;
+        const q = batch.lots.subarray(i * LOT, (i + 1) * LOT);
         const h = Math.imul(this.kicks++, 0x9e3779b1) >>> 0, u = (h & 1023) / 1023, v = (h >>> 10 & 1023) / 1023;
         const side = b * ds - a * dl >= 0 ? 1 : -1, far = .1 + u * .12 + Math.min(slip, 9) * .11 * v, back = Math.min(slip, 9) * .13 * u;
         q[0] = Math.min(this.soil.track.length - .6, Math.max(.6, q[0] - side * dl / run * far - ds / run * back));
@@ -431,16 +443,17 @@ export class RoadFloor {
     }
   }
 
-  update(eye: THREE.Vector3, reach: number): void {
-    const { track } = this.soil;
-    let spare = 1;
+  /** `spare`: how many tiles may be dressed now that could also wait. */
+  update(eye: THREE.Vector3, reach: number, spare = 1): void {
+    const { track } = this.soil, turn = ++this.turn & 1;
     for (const tile of this.lots.keys()) {
+      if ((tile & 1) !== turn) continue;
       const [x, z] = track.world((tile + .5) * ROWS * track.step, 0), d = Math.hypot(x - eye.x, z - eye.z) - 9, shown = this.dressed.get(tile);
-      if (!shown && (d < SEEN.plant || (spare && d < SEEN.rock * reach))) {
+      if (!shown && (d < SEEN.plant || (spare > 0 && d < SEEN.rock * reach))) {
         this.dress(tile);
         spare--;
       }
-      for (const { batch, until } of shown ?? []) {
+      if (shown) for (const { batch, until } of shown) {
         const b = batch.mesh.geometry.boundingSphere!;
         batch.mesh.visible = b.center.distanceTo(eye) - b.radius < until * reach;
       }

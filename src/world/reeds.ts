@@ -130,6 +130,7 @@ class Stand {
   private readonly at: THREE.InstancedBufferAttribute;
   private readonly how: THREE.InstancedBufferAttribute;
   private readonly geometry = new THREE.InstancedBufferGeometry();
+  private shown: readonly Clump[] = [];
 
   constructor(name: string, shape: THREE.BufferGeometry, material: THREE.Material, room: number) {
     this.geometry.setIndex(shape.index);
@@ -141,10 +142,14 @@ class Stand {
     this.mesh.name = name;
     this.mesh.frustumCulled = false;
     this.mesh.receiveShadow = true;
-    this.fill([]);
+    this.geometry.instanceCount = 0;
+    this.mesh.visible = false;
   }
 
   fill(list: readonly Clump[]): void {
+    const { shown } = this;
+    if (list.length === shown.length && list.every((q, i) => q === shown[i])) return;
+    this.shown = list.slice();
     list.forEach((q, i) => { this.at.setXYZW(i, q.x, q.y, q.z, q.yaw); this.how.setXYZW(i, q.wide, q.tall, q.tone, q.hue); });
     for (const a of [this.at, this.how]) { a.clearUpdateRanges(); a.addUpdateRange(0, 4 * list.length); a.needsUpdate = list.length > 0; }
     this.geometry.instanceCount = list.length;

@@ -33,6 +33,7 @@ import { createRenderer, dofOptions, gpuName, lookOverrides, type DofJson } from
 import { attachCircuit } from './game/circuit';
 import { GroundFeel } from './game/groundFeel';
 import { Mirror } from './look/mirror';
+import { steady } from './look/steady';
 import { showEverything } from './look/warm';
 import type { Paddle } from './world/ripples';
 import { SURFACE_ROUGHNESS } from './camera/cameraRig';
@@ -204,6 +205,7 @@ async function main() {
 
   const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants), playground.reeds, playground.deadwood, playground.village, playground.airfield];
   scene.add(...plants.map((p) => p.group));
+  steady(playground.group, ...plants.map((p) => p.group));
 
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, playground.detail, { enabled: params.get('fx') !== '0', dampAt: playground.woodsAt });
   fx.setQuality(look.qualityName);
@@ -490,7 +492,7 @@ async function main() {
     }
     if (recorder.on) {
       const { x, y, z } = sim.renderPos, { render, memory } = renderer.info;
-      recorder.facts({ x, y, z, kmh: vehicle.speedKmh, gpu: gpuMs, calls: render.calls, ktris: render.triangles / 1000, programs: memory.programs, textures: memory.textures, scale: look.scale });
+      recorder.facts({ x, y, z, kmh: vehicle.speedKmh, gpu: gpuMs, calls: render.drawCalls, ktris: render.triangles / 1000, programs: memory.programs, textures: memory.textures, scale: look.scale });
     }
     recorder.done('rest');
     requestAnimationFrame(tick);

@@ -16,7 +16,7 @@ describe('shadow maps', () => {
     }
   });
 
-  it('rest the widest map every other frame, but never after a jump', () => {
+  it('draw the two maps of the world in turns, but both after a jump', () => {
     const sun = new THREE.DirectionalLight(), s = new SunShadows(sun, 2, 2048, 170), eye = new THREE.PerspectiveCamera(), dir = new THREE.Vector3(-.38, -.233, .895).normalize();
     const maps = (s as unknown as { world: { due: boolean; light: { shadow: { autoUpdate: boolean }; position: THREE.Vector3 } }[] }).world, [near, far] = maps;
     const step = (dx: number) => { eye.position.x += dx; eye.updateMatrixWorld(); s.place(eye, eye.position, dir); return maps.map((m) => m.light.shadow.autoUpdate); };
@@ -26,13 +26,14 @@ describe('shadow maps', () => {
     expect(maps.map((m) => m.light.shadow.autoUpdate)).toEqual([true, true]);
     s.freeze(false);
     const before = far.light.position.clone();
-    expect(step(.8)).toEqual([true, false]);
+    expect(step(.4)).toEqual([true, false]);
     expect(far.light.position.equals(before)).toBe(true); // the matrix waits with the map
     s.freeze(true);
     expect(near.light.shadow.autoUpdate).toBe(false);
     s.freeze(false);
     expect(far.light.shadow.autoUpdate).toBe(false);
-    expect(step(.8)).toEqual([true, true]);
+    expect(step(.4)).toEqual([false, true]);
+    expect(step(.4)).toEqual([true, false]);
     expect(step(50)).toEqual([true, true]);
   });
 });

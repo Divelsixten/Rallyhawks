@@ -183,13 +183,15 @@ export class Track {
     if (x < b[0] - reach || z < b[1] - reach || x > b[2] + reach || z > b[3] + reach) return null;
     const n = this.frames.length;
     let best = Infinity, k = 0;
-    const look = (i: number) => {
+    for (let i = 0; i < n; i += 12) {
+      const f = this.frames[i], d = (x - f.x) ** 2 + (z - f.z) ** 2;
+      if (d < best) { best = d; k = i; }
+    }
+    if (best > (reach + 7) ** 2) return null;
+    for (let i = k - 11, end = k + 11; i <= end; i++) if (this.closed || (i >= 0 && i < n)) {
       const f = this.at(i), d = (x - f.x) ** 2 + (z - f.z) ** 2;
       if (d < best) { best = d; k = i; }
-    };
-    for (let i = 0; i < n; i += 12) look(i);
-    if (best > (reach + 7) ** 2) return null;
-    for (let i = k - 11, end = k + 11; i <= end; i++) if (this.closed || (i >= 0 && i < n)) look(i);
+    }
     let s = k * this.every, l = 0;
     for (let turn = 0; turn < 2; turn++) {
       const f = this.frame(s, this.f), dx = x - f.x, dz = z - f.z;
