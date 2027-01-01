@@ -158,7 +158,11 @@ async function main() {
   const { heightAt } = playground, mirror = new Mirror(renderer, scene, WATER_Y, (x, z) => heightAt(x, z) < WATER_Y - .05, [...playground.dry, playground.reeds.models, fx.group, ...plants.slice(0, 3).map((p) => p.group)]);
   mirror.scale = look.quality.mirror;
 
+  playground.setQuality(look.quality.plants);
+  // these were built before the tier was known
+  for (const p of [playground.reeds, playground.deadwood, playground.village, playground.airfield]) p.setQuality(look.quality.plants);
   look.onQuality = (q, name) => {
+    playground.setQuality(q.plants);
     for (const p of plants) p.setQuality(q.plants);
     fx.setQuality(name);
     mirror.scale = q.mirror;

@@ -2,6 +2,7 @@
 // lighter models, everything beyond is one draw call of pictures. They take turns through a fine dither, and all
 // of them bend in the same gusts as the grass.
 import * as THREE from 'three/webgpu';
+import { ON_CHANGE } from '../look/buffers';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {
   atan, attribute, cameraPosition, cameraViewMatrix, cos, cross, dFdx, dFdy, dot, float, floor, hash, interleavedGradientNoise, length, mix, mod, normalLocal, normalize, positionGeometry,
@@ -103,7 +104,7 @@ class Copies {
     this.geometry.setIndex(shape.index);
     for (const [k, a] of Object.entries(shape.attributes)) this.geometry.setAttribute(k, a);
     this.slots = Object.fromEntries(Object.entries(FLOATS).map(([k, n]) => {
-      const a = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, room) * n), n).setUsage(THREE.DynamicDrawUsage);
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, room) * n), n).setUsage(ON_CHANGE);
       this.geometry.setAttribute(k, a);
       return [k, a];
     })) as unknown as Slots;

@@ -11,7 +11,7 @@ import type { Boulders } from './boulders';
 import { RoadFloor } from './roadFloor';
 
 const LEVELS = [2, 5, 25]; // cells per quad along; across as fine as that allows
-const RANGES = [16, 42]; // m from the camera
+const RANGES = [16, 42], PLAIN = [9, 24]; // m from the camera, and on the low tier
 const AHEAD = 14, FORGET = 100; // m: when a finer level is built before it is needed, and when it is dropped
 const BEHIND = 18; // tiles of the ring kept behind the camera; the rest lies ahead
 const NEAR = 260; // m: a road further away needs no height map
@@ -27,6 +27,7 @@ export class SoilGround {
   private readonly material: THREE.Material;
   private readonly index: THREE.BufferAttribute[] = [];
   private readonly shown: Shown = shownU();
+  private ranges = RANGES;
 
   constructor(private readonly soil: Soil, private readonly base: Height, plain: THREE.Node<'vec3'>, detail: THREE.DataTexture, boulders: Boulders) {
     this.group.name = 'living-soil';
@@ -41,6 +42,12 @@ export class SoilGround {
     this.floor = new RoadFloor(soil, base, boulders);
     this.group.add(this.floor.group);
     soil.onTile.push((tile, replaced) => this.swap(tile, replaced));
+  }
+
+  /** `plain`: fewer triangles (the low tier). */
+  setPlain(plain: boolean): void {
+    this.ranges = plain ? PLAIN : RANGES;
+    this.floor.setPlain(plain);
   }
 
   private swap(tile: Tile, replaced: number): void {
@@ -85,9 +92,9 @@ export class SoilGround {
     let spare = 1;
     for (const [tile, c] of this.chunks) {
       const visible = !track.bare(tile) && (track.closed ? ((tile - from) % track.tiles + track.tiles) % track.tiles : tile - from) < to - from && tile - from >= (track.closed ? -Infinity : 0);
-      const d = Math.hypot(c.x - eye.x, c.y - eye.y, c.z - eye.z), level = d < RANGES[0] ? 0 : d < RANGES[1] ? 1 : 2;
+      const d = Math.hypot(c.x - eye.x, c.y - eye.y, c.z - eye.z), level = d < this.ranges[0] ? 0 : d < this.ranges[1] ? 1 : 2;
       if (visible && !c.levels[level]) this.build(tile, c, level);
-      for (const [i, range] of RANGES.entries()) {
+      for (const [i, range] of this.ranges.entries()) {
         const mesh = c.levels[i];
         if (!mesh && spare && visible && d < range + AHEAD) {
           this.build(tile, c, i);

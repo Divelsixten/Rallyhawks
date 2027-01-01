@@ -106,8 +106,17 @@ export function buildPanorama(half: number, grid: number, edge: Sample, dem: Sam
     .add(streaks.g.sub(.5).mul(.28)).add(gusts.mul(.044));
   const grass = pigment.mul(light.add(1)).add(vec3(.022,.017,.008).mul(smoothstep(-.8,.97,gusts)));
   mat.colorNode = mix(pigment,grass,plains);
-  const ridge = new THREE.Mesh(mesh,mat);
-  ridge.name='altai-ridges';
-  group.add(ridge);
+  // in sectors, so that what lies behind the camera costs nothing
+  const SECTORS = 12, p = new THREE.Vector3();
+  for (let s=0;s<SECTORS;++s) {
+    const from = Math.floor(n*s/SECTORS), to = Math.floor(n*(s+1)/SECTORS), part = new THREE.BufferGeometry(), box = new THREE.Box3();
+    for (const [name,a] of Object.entries(mesh.attributes)) part.setAttribute(name,a);
+    part.setIndex(new THREE.BufferAttribute(indices.slice(from*(rows-1)*6,to*(rows-1)*6),1));
+    for (let i=from;i<=to;++i) for (let j=0;j<rows;++j) box.expandByPoint(p.fromArray(positions,3*(i%n+j*n)));
+    part.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const ridge = new THREE.Mesh(part,mat);
+    ridge.name='altai-ridges';
+    group.add(ridge);
+  }
   return group;
 }

@@ -2,6 +2,7 @@
 // models, further ones have the same stalks and leaves in fewer pieces; they take turns through a fine dither, like
 // the trees. A stand is dark at its foot and bright at its tips, and every leaf takes the sun on the side that faces it.
 import * as THREE from 'three/webgpu';
+import { ON_CHANGE } from '../look/buffers';
 import {
   attribute, cameraPosition, cameraViewMatrix, cos, dot, interleavedGradientNoise, length, mix, normalize, positionGeometry, normalGeometry, pow,
   saturate, screenCoordinate, sin, smoothstep, step, time, varying, vec2, vec3, vec4,
@@ -132,7 +133,7 @@ class Stand {
   constructor(name: string, shape: THREE.BufferGeometry, material: THREE.Material, room: number) {
     this.geometry.setIndex(shape.index);
     for (const [k, a] of Object.entries(shape.attributes)) this.geometry.setAttribute(k, a);
-    const four = (k: string) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(4 * room), 4).setUsage(THREE.DynamicDrawUsage); this.geometry.setAttribute(k, a); return a; };
+    const four = (k: string) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(4 * room), 4).setUsage(ON_CHANGE); this.geometry.setAttribute(k, a); return a; };
     this.at = four('aAt');
     this.how = four('aHow');
     this.mesh = new THREE.Mesh(this.geometry, material);
@@ -179,12 +180,12 @@ export class Reeds {
     this.setQuality({ spacing: 1, reach: 1 });
   }
 
-  setQuality({ reach }: PlantQuality): void {
+  setQuality({ reach, plain }: PlantQuality): void {
     for (const s of this.stands) { this.models.remove(s.mesh); s.dispose(); }
     if (this.mirrored) { this.group.remove(this.mirrored.mesh); this.mirrored.dispose(); }
     const near: [number, number] = [11 * reach, 20 * reach], mid: [number, number] = [42 * reach, 66 * reach];
     this.reach = [near[1], mid[1]];
-    this.stands = [[null, near], [near, mid], [mid, null]].map(([from, to], d) => new Stand('reeds-' + d, this.shapes[d], reedMaterial(from as [number, number] | null, to as [number, number] | null), this.clumps.length));
+    this.stands = [[null, near], [near, mid], [mid, null]].map(([from, to], d) => new Stand('reeds-' + d, this.shapes[plain ? Math.min(d + 1, 2) : d], reedMaterial(from as [number, number] | null, to as [number, number] | null), this.clumps.length));
     this.stands[0].mesh.castShadow = this.stands[1].mesh.castShadow = true;
     this.models.add(...this.stands.map((s) => s.mesh));
     this.mirrored = new Stand('reeds-mirror', this.shapes[2], reedMaterial(null, null), this.clumps.length);

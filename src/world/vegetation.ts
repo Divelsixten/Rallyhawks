@@ -4,6 +4,7 @@
 // that are in view, in range and actually grow something, nearest first. The vertex shader puts each
 // plant on the ground, so a layer costs one draw call and no work for plants nobody can see.
 import * as THREE from 'three/webgpu';
+import { ON_CHANGE } from '../look/buffers';
 import {
   Fn, attribute, cameraPosition, cameraViewMatrix, clamp, cos, cross, dot, float, floor, fract, length, max, mix, normalize, sin,
   smoothstep, texture, vec2, vec3, vec4,
@@ -199,7 +200,7 @@ export class TileLayer {
 
     const reach = Math.ceil(o.outer / size) + 1;
     this.tiles = new THREE.InstancedBufferAttribute(new Float32Array(2 * (2 * reach + 1) ** 2), 2);
-    this.tiles.setUsage(THREE.DynamicDrawUsage);
+    this.tiles.setUsage(ON_CHANGE);
     const geo = (this.geometry = new THREE.InstancedBufferGeometry());
     geo.setIndex(o.geometry.index);
     for (const [k, a] of Object.entries(o.geometry.attributes)) geo.setAttribute(k, a);
@@ -255,7 +256,9 @@ export class TileLayer {
       to[2 * k] = t.tx;
       to[2 * k + 1] = t.tz;
     });
-    this.tiles.needsUpdate = true;
+    this.tiles.clearUpdateRanges();
+    this.tiles.addUpdateRange(0, 2 * found.length);
+    this.tiles.needsUpdate = found.length > 0;
     this.geometry.instanceCount = found.length;
     this.mesh.visible = found.length > 0;
   }

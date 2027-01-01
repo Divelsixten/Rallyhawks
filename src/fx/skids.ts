@@ -2,6 +2,7 @@
 // segment overwrites the oldest; its spawn time rides along as an attribute and the shader fades it
 // by age, so nothing on the CPU touches old marks. Only the slots written this frame are uploaded.
 import * as THREE from 'three/webgpu';
+import { ON_CHANGE } from '../look/buffers';
 import type { Color } from 'three';
 
 export class SkidMarks {
@@ -22,7 +23,7 @@ export class SkidMarks {
     g.setIndex([0, 2, 1, 0, 3, 2]);
     this.attrs = ['sk_a', 'sk_b', 'sk_c', 'sk_d'].map((name) => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
-      a.setUsage(THREE.DynamicDrawUsage);
+      a.setUsage(ON_CHANGE);
       g.setAttribute(name, a);
       return a;
     });

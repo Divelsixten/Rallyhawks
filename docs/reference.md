@@ -821,6 +821,15 @@ The quality tiers are in `src/look/quality.ts`:
 - The widest world map is drawn every other frame, unless the view has moved far (`LAG` in
   `src/look/shadows.ts`). Its matrix and middle wait with it, so shadows stay in place.
 
+### Fewer uploads, draws and triangles
+
+- Attributes that change use `ON_CHANGE` (`src/look/buffers.ts`), never `DynamicDrawUsage`:
+  three uploads those in full for every frame, changed or not.
+- Terrain chunks that are all far away are drawn in blocks of 3 × 3. The panorama is drawn
+  in 12 sectors, so the ones behind the camera are culled.
+- The low tier (`plants.plain` in `quality.ts`) uses simpler reed and stones, one batch for
+  each kind of thing on a road tile, and fine soil only close to the car.
+
 ### The cost of dither
 
 A shader that can discard pixels loses the early depth test of the GPU. Thus, trees

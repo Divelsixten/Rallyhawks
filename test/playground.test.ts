@@ -190,13 +190,18 @@ describe('Altai ground', () => {
     expect(a.soil.h.every((h, k) => h === b.soil.h[k])).toBe(true);
   });
 
-  it('shows exactly one level of detail per chunk, fine ones near the camera', () => {
+  it('covers each terrain chunk exactly once, far ones in blocks', () => {
     const camera = new THREE.PerspectiveCamera();
     camera.position.set(-205, 60, -291);
     pg.update(camera);
     const chunks = (pg.group.getObjectByName('steppe-terrain') as THREE.Group).children as THREE.Mesh[];
     const shown = chunks.filter((m) => m.visible);
-    expect(shown.length).toBe(chunks.length / 3);
+    const boxes = shown.map((m) => new THREE.Box3().setFromBufferAttribute(m.geometry.getAttribute('position') as THREE.BufferAttribute));
+    for (let j = 0; j < 15; j++) for (let i = 0; i < 15; i++) {
+      const x = (i + .5) * 120 - HALF_WORLD, z = (j + .5) * 120 - HALF_WORLD;
+      expect(boxes.filter((b) => x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z).length).toBe(1);
+    }
+    expect(shown.length).toBeLessThan(150); // of 225 chunks
     const triangles = shown.reduce((n, m) => n + m.geometry.index!.count / 3, 0);
     expect(triangles).toBeLessThan(420_000);
   });

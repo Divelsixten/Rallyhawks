@@ -1,6 +1,7 @@
 // The drivable world: a stretch of the Bukhtarma reservoir in the Kazakh Altai (real elevation data)
 // with the rally road carved into it. Everything here is deterministic, so every client agrees.
 import * as THREE from 'three/webgpu';
+import type { PlantQuality } from '../look/quality';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { Road } from '../sim/road';
 import type { Surface } from '../sim/tuning';
@@ -326,6 +327,7 @@ export interface Playground {
   /** After the camera moved: choose the terrain's levels of detail. */
   boulders: Boulders;
   update(camera: THREE.Camera): void;
+  setQuality(q: PlantQuality): void;
   /** Before each physics step: fences and loose stones in the car's way. */
   collide(car: Vehicle, dt: number): void;
   /** Send this frame's changes of the soil to the GPU. */
@@ -425,6 +427,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
     spawn: () => ({ position: spawnPos.clone(), yawDeg: spawnYawDeg }),
+    setQuality: (q) => { for (const g of soilGrounds) g.setPlain(!!q.plain); },
     update: (camera) => {
       terrain.update(camera.position);
       for (const g of soilGrounds) g.update(camera.position);
