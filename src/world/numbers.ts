@@ -34,3 +34,13 @@ export const cellHash = (n: number) => {
   h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
   return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
 };
+
+const real = new Float32Array(1), bits = new Uint32Array(real.buffer);
+/** The bits of a number as a half float, as textures take them. */
+export function toHalf(v: number): number {
+  real[0] = v;
+  const b = bits[0], sign = b >>> 16 & 0x8000, e = (b >>> 23 & 255) - 112, m = b & 0x7fffff;
+  if (e >= 31) return sign | 0x7bff;
+  if (e > 0) return sign | e << 10 | m >> 13;
+  return e < -10 ? sign : sign | (m | 0x800000) >> 14 - e;
+}

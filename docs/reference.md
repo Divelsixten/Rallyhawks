@@ -862,6 +862,11 @@ The quality tiers are in `src/look/quality.ts`:
 - Global values use `uniform` from `src/look/shared.ts`, not from `three/tsl`: three sends a plain
   uniform again for each object drawn, which made about 570 small uploads per frame.
 - `still` (`src/look/still.ts`) keeps three from working out the place of fixed things every frame.
+- `steady` (`src/look/steady.ts`) marks the groups of the world. three sends all values of every object again for every
+  picture; marked objects get only the shared ones, until their place, an attribute or a texture changes. So a material
+  in the world must not have an object-level value of its own that changes (a plain `uniform`, a material colour).
+- The soil's texture is written in place (`textureWriter` in `soil.ts`); its worker already makes the half floats.
+- The world's two shadow maps are drawn in turns, one per frame.
 - `inSight` (`src/world/sight.ts`) leaves out houses, reeds and the bridge behind a hill.
 
 ### The cost of dither

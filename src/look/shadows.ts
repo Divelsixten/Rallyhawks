@@ -18,7 +18,7 @@ export const WORLD_ONLY = 2;
 const FLAT = .5;
 /** How far towards the sun something can stand and still throw its shadow into the map (m). */
 const CASTERS = 90;
-/** The widest map is drawn every other frame, unless its middle has moved by more than this share of its half width. */
+/** The world's two maps are drawn in turns, one per frame, unless a map's middle has moved by more than this share of its half width. */
 const LAG = .04;
 
 interface Box {
@@ -130,7 +130,11 @@ export class SunShadows extends THREE.ShadowBaseNode {
     this.up.value.copy(up);
     this.car.place(this.to.copy(car).setY(car.y + .4), dir);
     eye.getWorldDirection(this.look).setY(0).normalize();
-    this.world.forEach((m, i) => m.place(this.to.copy(eye.position).addScaledVector(this.look, m.box.half.x * m.box.ahead!), dir, i === this.world.length - 1));
+    const { world } = this, far = world[world.length - 1];
+    for (let i = world.length - 1; i >= 0; i--) {
+      const m = world[i];
+      m.place(this.to.copy(eye.position).addScaledVector(this.look, m.box.half.x * m.box.ahead!), dir, m === far || far.due);
+    }
   }
 
   /**
@@ -155,7 +159,7 @@ export class SunShadows extends THREE.ShadowBaseNode {
       const lit = float(1).toVar();
       // from the far map to the near one, each fading in from its edge
       for (const m of [...this.world].reverse()) {
-        const inside = float(1).sub(smoothstep(.8, .97, this.reach(m))).toVar();
+        const inside = float(1).sub(smoothstep(m === this.world[this.world.length - 1] ? .6 : .8, .97, this.reach(m))).toVar(); // the last one fades into no shadow at all: slowly
         If(inside.greaterThan(0), () => { lit.assign(mix(lit, m.node, inside)); });
       }
       If(this.reach(this.car).lessThan(.98), () => { lit.assign(min(lit, this.car.node)); });

@@ -65,14 +65,17 @@ function buildCrumbMap(): THREE.DataTexture {
   return crumbMap = map;
 }
 
-/** The run of the road that the height map shows: its middle and half its length (m along the road). */
-export const shownU = () => ({ middle: uniform(0), half: uniform(0) });
+/**
+ * The run of the road that the height map shows: its middle and half its length (m along the road). `fade`: between which
+ * distances from the eye (m) it turns into the plain road; it must have done so where the run ends, or the change shows.
+ */
+export const shownU = () => ({ middle: uniform(0), half: uniform(0), fade: uniform(new THREE.Vector2(85, 170)) });
 export type Shown = ReturnType<typeof shownU>;
 
 /** Soil near the camera, drawn from the height map. */
-export const soilMaterial = (soil: Soil, detail: THREE.DataTexture, plain: V3) => ground(soil, detail, plain, null);
+export const soilMaterial = (soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown) => ground(soil, detail, plain, shown, false);
 /** The road beyond: the same earth in its usual state, without the map. Steps aside where `shown` is. */
-export const farMaterial = (soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown) => ground(soil, detail, plain, shown);
+export const farMaterial = (soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown) => ground(soil, detail, plain, shown, true);
 
 /** Only damp earth shines. Dry ground has no sheen at all: against the low sun it would lie over everything as a pale veil. */
 class Earth extends THREE.MeshStandardNodeMaterial {
@@ -85,14 +88,14 @@ class Earth extends THREE.MeshStandardNodeMaterial {
   }
 }
 
-function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown | null): THREE.MeshStandardNodeMaterial {
+function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown, beyond: boolean): THREE.MeshStandardNodeMaterial {
   const mat = new Earth({ metalness: 0 });
   const at = uv() as unknown as V2, map = soil.texture, { track } = soil;
   const step = vec2(1 / map.image.width, 1 / map.image.height);
   // skirts hang below the ground to hide the seams between levels of detail
   const spot = attribute('aSpot', 'vec4') as unknown as V4, drop = spot.x; // drop, metres from the centreline, metres from the other road's map, forest floor
   const way = attribute('aWay', 'vec3') as unknown as V3, earth = saturate(spot.w) as unknown as N, bed = saturate(spot.w.negate()) as unknown as N; // metres along, across, outside the driven width
-  mat.positionNode = (positionGeometry as unknown as V3).add(vec3(0, (shown ? float(0) : soilAt(soil, at).r).sub(drop), 0));
+  mat.positionNode = (positionGeometry as unknown as V3).add(vec3(0, (beyond ? float(0) : soilAt(soil, at).r).sub(drop), 0));
 
   const p = vec2(positionWorld.x, positionWorld.z) as unknown as V2;
   const eye = length(positionWorld.sub(cameraPosition)) as unknown as N;
@@ -102,8 +105,10 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown |
   const outside = way.z.add(macro.g.sub(.5).mul(2.2)), sway = wide.r.sub(.5).mul(1.6);
   const lane = smoothstep(.75, .1, way.y.add(sway).abs().sub(.95).abs()).mul(smoothstep(.1, -.9, outside)) as unknown as N;
   const usual = vec4(lane.mul(-.03).add(.005), float(.16).add(earth.mul(.1)), lane.mul(.5).add(.34), smoothstep(-.35, .75, outside)).toVar() as unknown as V4;
-  const keep = shown ? float(0) as unknown as N : float(1).sub(smoothstep(85, 170, eye)) as unknown as N;
-  const read = (du: number, dv: number) => shown ? usual : texture(map, at.add(step.mul(vec2(du, dv)))) as unknown as V4;
+  // in a bend the end of the run can be closer to the eye than it is along the road
+  const off = way.x.sub(shown.middle), apart = (track.closed ? fract(off.div(track.length).add(.5)).sub(.5).mul(track.length) : off).abs();
+  const keep = (beyond ? float(0) : float(1).sub(smoothstep(shown.fade.x, shown.fade.y, eye)).mul(smoothstep(0, 25, shown.half.sub(apart)))) as unknown as N;
+  const read = (du: number, dv: number) => beyond ? usual : texture(map, at.add(step.mul(vec2(du, dv)))) as unknown as V4;
   const state = mix(usual, read(0, 0), keep).toVar() as unknown as V4;
   const h = state.r as unknown as N, fresh = saturate(state.g) as unknown as N, pack = saturate(state.b) as unknown as N, cover = saturate(state.a) as unknown as N;
   const e = read(1, 0).r, w = read(-1, 0).r, n = read(0, 1).r, s = read(0, -1).r;
@@ -138,7 +143,7 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown |
   const sunS = dot(vec2(T.x, T.z), fogU.toSun.xz).div(sunFlat), sunL = dot(vec2(R.x, R.z), fogU.toSun.xz).div(sunFlat);
   const rise = fogU.toSun.y.div(sunFlat).mul(.8);
   let blocked = float(0) as unknown as N;
-  if (!shown) for (const d of [.07, .13, .22, .36, .56]) {
+  if (!beyond) for (const d of [.07, .13, .22, .36, .56]) {
     const there = texture(map, at.add(step.mul(vec2(sunL, sunS)).mul(d / CELL))).r;
     blocked = max(blocked, there.sub(h).sub(rise.mul(d)).div(.012 + d * .05)) as unknown as N;
   }
@@ -202,9 +207,8 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown |
   // into the plain ground at the rim
   const ragged = macro.g.sub(.5).mul(1.2);
   const own = float(1).sub(smoothstep(6, 7.7, spot.y.add(ragged)));
-  const off = way.x.sub(shown?.middle ?? 0), apart = (track.closed ? fract(off.div(track.length).add(.5)).sub(.5).mul(track.length) : off).abs();
   const shows = spot.z.greaterThan(-.4); // elsewhere lies the map of the road this fork joins
-  if (shown) mat.maskNode = shows.and(apart.greaterThanEqual(shown.half));
+  if (beyond) mat.maskNode = shows.and(apart.greaterThanEqual(shown.half));
   else if (!track.closed) mat.maskNode = shows;
   const shared = track.fade > 1 ? smoothstep(.2, 2.1, spot.z) as unknown as N : float(1);
   mat.colorNode = mix(plain, tone, own.mul(shared)).mul(float(1).sub(carShade(p)));
