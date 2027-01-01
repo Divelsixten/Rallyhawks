@@ -4,7 +4,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PathIndex } from './course';
 import { Reeds, type Clump } from './reeds';
 import { mulberry32, noise } from './relief';
-import type { Stones } from './stones';
+import { bedded, type Stones } from './stones';
 import { HALF_WORLD, WATER_Y } from './terrain';
 
 export function buildShore(height: (x: number, z: number) => number, roads: PathIndex[], bridge: [number, number], stones: Stones, rapier: typeof RAPIER, world: RAPIER.World): { group: THREE.Group; reeds: Reeds } {
@@ -23,8 +23,8 @@ export function buildShore(height: (x: number, z: number) => number, roads: Path
     } else if (pick < (gap < 25 ? .032 : .008) && wild < .52 && gap > 1.9) {
       const s = .25 + a ** 2 * 1.15;
       if (gap < s + 1.1) continue;
-      o.rotation.set((b - .5) * .5, a * 40, (pick * 20 - .5) * .3);
-      stones.add({ x, y: y + s * .15, z, size: [s, s, s], turn: o.quaternion.clone(), sort: 'worn', warm: b * .55, moss: 0 });
+      o.rotation.set((b - .5) * .3, a * 40, (pick * 20 - .5) * .3);
+      stones.add({ x, y: y + s * .1, z, size: [s, s, s], turn: bedded(o.quaternion, s * .8, x, z, height), sort: 'worn', warm: b * .55, moss: 0 });
       if (gap < 30) world.createCollider(rapier.ColliderDesc.ball(s * .74).setTranslation(x, y + s * .06, z));
     }
   }

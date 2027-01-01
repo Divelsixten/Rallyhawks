@@ -63,7 +63,7 @@ export class Fx {
       dust: new Pool('dust', size('dust', 3072), quadGeometry(), dust, rng),
       // the puff pool keeps the rain splashes (slice 8); built now so the budget is measured with it
       puff: new Pool('puff', size('puff', 512), icosphere(1, 0.12, rng, false), solid, rng),
-      chip: new Pool('chip', size('chip', 1536), chipGeometry(), solid, rng),
+      chip: new Pool('chip', size('chip', 1536), chipGeometry(), solidMaterial(false, true), rng),
       spark: new Pool('spark', size('spark', 384), sparkGeometry(), glow, rng),
       // flames after the dust, so that they shine through their own smoke
       flame: new Pool('flame', size('flame', 256), quadGeometry(), flameMaterial(noise), rng),
@@ -121,9 +121,10 @@ export class Fx {
     const q = (this.quality = FX_QUALITY[name] ?? FX_QUALITY.high);
     this.car.spray = q.spray;
     const cheap = name === 'low';
-    const old = new Set([this.pools.chip.mesh.material, this.skids.mesh.material]);
+    const old = new Set([this.pools.chip.mesh.material, this.pools.puff.mesh.material, this.skids.mesh.material]);
     const solid = solidMaterial(cheap);
-    this.pools.chip.mesh.material = this.pools.puff.mesh.material = this.scrap.mesh.material = solid;
+    this.pools.puff.mesh.material = this.scrap.mesh.material = solid;
+    this.pools.chip.mesh.material = solidMaterial(cheap, true);
     this.pools.chip.mesh.castShadow = q.chipShadows && !!this.cfg.pools?.chip?.shadow;
     this.skids.mesh.material = skidMaterial(cheap);
     for (const m of old) m.dispose();

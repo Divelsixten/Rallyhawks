@@ -57,6 +57,8 @@ export interface GameEvents {
   washer: Record<string, never>;
   /** A switch on the dashboard. */
   switch: { on: boolean };
+  /** The relay of the indicators ticks. */
+  relay: { on: boolean };
   horn: { on: boolean };
   /** The car is whole again. */
   repair: Record<string, never>;

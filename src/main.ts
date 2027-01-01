@@ -47,6 +47,7 @@ import { HerbField } from './world/herbs';
 import { GrassField } from './world/grass';
 import { PoppyField } from './world/poppies';
 import { loadPuffs } from './fx/materials';
+import { loadStones } from './world/stones';
 import { loadFoliage } from './world/foliage';
 import { loadSky } from './world/sky';
 import { startPlaygroundAudio } from './audio';
@@ -93,7 +94,7 @@ async function main() {
   scene.add(playground.group);
 
   // a village without its parked cars, a sky without clouds or painted twigs is no reason not to drive
-  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e))]);
+  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e))]);
   scene.add(model.root);
   const lean = new BodyLean(), dirt = new Dirt(), wipers = new Wipers();
   const passenger = model.seat ? await Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)) : null;
@@ -244,7 +245,7 @@ async function main() {
   if (switches) {
     const { board } = switches;
     board.act = { wipers: () => wipers.next(), washer: (on) => wipers.wash(on) };
-    board.events = { switch: (_id, on) => fxEvents.emit('switch', { on }), horn: (on) => fxEvents.emit('horn', { on }) };
+    board.events = { switch: (_id, on) => fxEvents.emit('switch', { on }), tick: (on) => fxEvents.emit('relay', { on }), horn: (on) => fxEvents.emit('horn', { on }) };
     if (glazing) board.glass = (l) => glazing.lamp(l);
     fxEvents.on('damage', (e) => { if (e.depth > .03) board.damaged = true; });
     fxEvents.on('repair', () => { board.repair(); wipers.repair(); });

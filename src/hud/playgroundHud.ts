@@ -36,6 +36,7 @@ export class PlaygroundHud {
         <span><kbd>C</kbd> Camera</span>
         <span><kbd>R</kbd> Reset</span>
         <span><kbd>F</kbd> Repair</span>
+        <span><kbd>V</kbd> Look, click switches</span>
         <span><kbd>M</kbd> Sound</span>
       </div>
       <div class="pg-telemetry">

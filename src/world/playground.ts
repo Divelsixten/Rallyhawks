@@ -18,7 +18,7 @@ import { Bridge } from './bridge';
 import { buildLake } from './lake';
 import { Ripples } from './ripples';
 import { buildShore } from './shore';
-import { Stones, type Sort } from './stones';
+import { Stones, bedded, type Sort } from './stones';
 import type { Reeds } from './reeds';
 import { terrainMaterial, terrainTone } from './meadow';
 import { buildPanorama } from './panorama';
@@ -237,7 +237,7 @@ function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRu
   const variation = mulberry32(28561);
   const transform = new THREE.Object3D();
   const place = (x: number, y: number, z: number, size: [number, number, number], sort: Sort) =>
-    stones.add({ x, y, z, size, turn: transform.quaternion.clone(), sort, warm: .25 + .75 * variation(), moss: 0 });
+    stones.add({ x, y, z, size, turn: bedded(transform.quaternion, Math.max(size[0], size[2]) * .8, x, z, height), sort, warm: .25 + .75 * variation(), moss: 0 });
   let count = 0;
   for (let attempt = 0; attempt < 900 && count < ROCKS; attempt++) {
     const rx = (rng() - 0.5) * (WORLD_SIZE - 90);

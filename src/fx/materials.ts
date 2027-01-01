@@ -162,14 +162,16 @@ export function flameMaterial(noise: THREE.Texture): THREE.MeshBasicNodeMaterial
   return m;
 }
 
-/** Chips and flecks: lit, flat, two-sided; `cheap` = diffuse-only (low quality). */
-export function solidMaterial(cheap: boolean): THREE.NodeMaterial {
-  const props = { side: THREE.DoubleSide, flatShading: true };
+/** Chips and flecks: lit, flat, two-sided, or `round` gravel with the normals of its shape; `cheap` = diffuse-only (low quality). */
+export function solidMaterial(cheap: boolean, round = false): THREE.NodeMaterial {
+  const props = round ? {} : { side: THREE.DoubleSide, flatShading: true };
   const m = cheap ? new THREE.MeshLambertNodeMaterial(props) : new THREE.MeshStandardNodeMaterial({ ...props, roughness: 0.95, metalness: 0 });
-  m.name = cheap ? 'FxSolidLambert' : 'FxSolid';
+  m.name = `Fx${round ? 'Gravel' : 'Solid'}${cheap ? 'Lambert' : ''}`;
   // no two stones alike: flat, long or round, with a dent
   const s = fxE().w, l = positionLocal as unknown as V3, dent = sin(l.x.mul(7).add(l.z.mul(5)).add(s.mul(40))).mul(.12).add(1);
-  m.positionNode = placed(l.mul(vec3(1, s.mul(.4).add(.5), s.mul(7.3).fract().mul(.4).add(.62))).mul(dent) as unknown as V3);
+  const flat = vec3(1, s.mul(.4).add(.5), s.mul(7.3).fract().mul(.4).add(.62));
+  m.positionNode = placed(l.mul(flat).mul(dent) as unknown as V3);
+  if (round) m.normalNode = normalize(cameraViewMatrix.mul(vec4(qrot((attribute('normal', 'vec3') as unknown as V3).div(flat) as unknown as V3, fxQ()).toVarying('v_gravelNormal'), 0)).xyz);
   const c = fxC();
   m.colorNode = c.rgb;
   (m as THREE.MeshStandardNodeMaterial).emissiveNode = c.rgb.mul(emissiveTerm(0.12)); // NodeMaterial reads it for Lambert too

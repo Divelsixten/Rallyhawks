@@ -471,6 +471,13 @@ class Level {
   }
 }
 
+const UP = new THREE.Vector3(0, 1, 0), NORMAL = new THREE.Vector3(), LEAN = new THREE.Quaternion();
+/** Leans a stone of this size with the ground it lies on, so that no end hangs in the air. */
+export function bedded(turn: THREE.Quaternion, size: number, x: number, z: number, height: (x: number, z: number) => number): THREE.Quaternion {
+  NORMAL.set(height(x - size, z) - height(x + size, z), 2 * size, height(x, z - size) - height(x, z + size)).normalize();
+  return turn.clone().premultiply(LEAN.setFromUnitVectors(UP, NORMAL));
+}
+
 /** All stones off the road. Those around the camera are drawn, in fewer triangles the smaller they appear. */
 export class Stones {
   readonly group = new THREE.Group();
