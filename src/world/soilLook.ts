@@ -9,6 +9,7 @@ import { carShade } from './meadow';
 import { mulberry32 } from './relief';
 import type { Soil } from './soil';
 import { CELL } from './soilTrack';
+import { keepOutside } from '../look/carSpace';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -209,5 +210,6 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown |
   mat.colorNode = mix(plain, tone, own.mul(shared)).mul(float(1).sub(carShade(p)));
   mat.wet = damp.mul(own).mul(earth) as unknown as N;
   mat.roughnessNode = mix(float(1), float(.66), mat.wet);
+  keepOutside(mat);
   return mat;
 }

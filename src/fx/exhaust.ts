@@ -146,7 +146,7 @@ export class Exhaust {
 
   private puff(at: THREE.Vector3, back: THREE.Vector3, V: THREE.Vector3, soot: number, push: number): void {
     const S = this.smokeCfg, rng = this.rng, [thin, dark] = this.smokeCols, some = () => rng.range(-0.25, 0.25);
-    const gone = 1 - 0.75 * ramp(V.length() * 3.6, 25, 110); // the wind tears it apart
+    const gone = 1 - 0.92 * ramp(V.length() * 3.6, 12, 70); // the wind tears it apart
     this.smoke.emit({
       x: at.x, y: at.y, z: at.z,
       vx: V.x * 0.75 + back.x * push + some(), vy: V.y * 0.75 + 0.25 + some(), vz: V.z * 0.75 + back.z * push + some(),

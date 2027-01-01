@@ -17,6 +17,7 @@ import { carAxis } from '../world/meadow';
 import { fogU } from '../look/fog';
 import { U } from '../look/uniforms';
 import { grade, srgbToLinear } from '../look/materials';
+import { outsideCar } from '../look/carSpace';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -161,7 +162,7 @@ export function solidMaterial(cheap: boolean): THREE.NodeMaterial {
   const c = fxC();
   m.colorNode = c.rgb;
   (m as THREE.MeshStandardNodeMaterial).emissiveNode = c.rgb.mul(emissiveTerm(0.12)); // NodeMaterial reads it for Lambert too
-  m.maskNode = dither(c.w as unknown as N);
+  m.maskNode = (dither(c.w as unknown as N) as unknown as THREE.Node<'bool'>).and(outsideCar());
   m.maskShadowNode = bool(true);
   return m;
 }

@@ -8,7 +8,7 @@ import * as THREE from 'three/webgpu';
 import type { Vehicle } from '../sim/vehicle';
 import { events } from '../game/events';
 import { FX_QUALITY, Rng, type FxJson, type FxQuality } from './config';
-import { Pool, chipGeometry, icosphere, quadGeometry, sparkGeometry } from './pool';
+import { Pool, chipGeometry, icosphere, quadGeometry, scrapGeometry, sparkGeometry } from './pool';
 import { SkidMarks } from './skids';
 import { sprayMaterial } from './spray';
 import { CarFx } from './carFx';
@@ -34,6 +34,8 @@ export interface FxLook {
 export class Fx {
   readonly group = new THREE.Group();
   readonly pools: Record<'dust' | 'puff' | 'chip' | 'spark' | 'flame', Pool>;
+  /** Stalks, needles and leaves off the wheels. */
+  readonly scrap: Pool;
   /** Water off the wheels. */
   readonly spray: Pool;
   readonly skids: SkidMarks;
@@ -66,6 +68,7 @@ export class Fx {
       // flames after the dust, so that they shine through their own smoke
       flame: new Pool('flame', size('flame', 256), quadGeometry(), flameMaterial(noise), rng),
     };
+    this.scrap = new Pool('scrap', 768, scrapGeometry(), solid, rng);
     this.spray = new Pool('spray', 1024, quadGeometry(), sprayMaterial(), rng);
     this.spray.mesh.renderOrder = 1;
     this.pools.chip.mesh.castShadow = !!cfg.pools?.chip?.shadow;
@@ -75,11 +78,11 @@ export class Fx {
     this.skids = new SkidMarks(Math.max(64, cfg.skid.max_segments), skidMaterial(false), cfg.skid.lift_cm / 100);
     fxU.holdS.value = cfg.skid.hold_s;
     fxU.fadeS.value = cfg.skid.fade_s;
-    this.group.add(this.skids.mesh, ...Object.values(this.pools).map((p) => p.mesh), this.spray.mesh);
+    this.group.add(this.skids.mesh, ...Object.values(this.pools).map((p) => p.mesh), this.spray.mesh, this.scrap.mesh);
     scene.add(this.group);
     this.group.visible = this.enabled;
 
-    this.car = new CarFx(cfg, { dust: this.pools.dust, chip: this.pools.chip, spark: this.pools.spark, spray: this.spray }, this.skids, rng, car.wheel_width_cm / 100);
+    this.car = new CarFx(cfg, { dust: this.pools.dust, chip: this.pools.chip, spark: this.pools.spark, spray: this.spray, scrap: this.scrap }, this.skids, rng, car.wheel_width_cm / 100);
     if (opts.dampAt) this.car.dampAt = opts.dampAt;
     this.pools.dust.wind.set(cfg.dust.wind_cms[0] / 100, 0, cfg.dust.wind_cms[1] / 100);
     this.exhaust = new Exhaust(cfg, car.id, car.exhaust_pos_cm, car.length_cm / 100, this.pools.flame, this.pools.spark, this.pools.dust, rng);
@@ -113,7 +116,7 @@ export class Fx {
     const cheap = name === 'low';
     const old = new Set([this.pools.chip.mesh.material, this.skids.mesh.material]);
     const solid = solidMaterial(cheap);
-    this.pools.chip.mesh.material = this.pools.puff.mesh.material = solid;
+    this.pools.chip.mesh.material = this.pools.puff.mesh.material = this.scrap.mesh.material = solid;
     this.pools.chip.mesh.castShadow = q.chipShadows && !!this.cfg.pools?.chip?.shadow;
     this.skids.mesh.material = skidMaterial(cheap);
     for (const m of old) m.dispose();
@@ -136,6 +139,7 @@ export class Fx {
     this.pools.dust.around = { at: pos, forward: this.forward.set(1, 0, 0).applyQuaternion(rot), long: BODY.long, wide: BODY.wide, high: BODY.high };
     for (const p of Object.values(this.pools)) p.update(dt, p === this.pools.dust ? look.eye : undefined);
     this.spray.update(dt, look.eye);
+    this.scrap.update(dt);
     this.skids.update();
   }
 
@@ -144,6 +148,7 @@ export class Fx {
     if (!this.enabled) return;
     for (const p of Object.values(this.pools)) p.warm();
     this.spray.warm();
+    this.scrap.warm();
     this.skids.warm();
   }
 

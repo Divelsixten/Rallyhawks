@@ -1,29 +1,6 @@
 // Exaggerated "Arcade Hero" & Group B jump/airtime/deflection physics (pure math, testable without Rapier/DOM).
 import { clamp, lerp, ramp } from './vehicle';
 
-export interface LaunchInput {
-  wasGrounded: boolean;
-  isGrounded: boolean;
-  forwardSpeedMs: number;
-  verticalVelMs: number;
-  /** Pitch slope of the nose (forward.y, + = pointing up). */
-  forwardUpY: number;
-  cooldownS: number;
-}
-
-/**
- * Boosted Group B launch impulse (m/s upward) when leaving a steep crest at speed.
- * Returns 0 if not eligible.
- */
-export function computeLaunchImpulse(inp: LaunchInput): number {
-  if (!inp.wasGrounded || inp.isGrounded || inp.cooldownS > 0) return 0;
-  if (inp.forwardSpeedMs < 13 || inp.verticalVelMs < 0.75) return 0;
-  const speedW = ramp(inp.forwardSpeedMs, 13, 36);
-  const crestW = ramp(inp.verticalVelMs, 0.75, 4.8);
-  const pitchBonus = clamp(inp.forwardUpY * 1.4, 0, 0.65);
-  return clamp((1.9 + 2.6 * crestW + pitchBonus) * (0.45 + 0.55 * speedW), 0, 4.8);
-}
-
 /**
  * Landing compression reward: extra duration (s) of boost/grip granted after touching down from a jump.
  */
@@ -33,15 +10,11 @@ export function computeLandingBoostDuration(airTimeS: number): number {
 }
 
 /**
- * Magnetic downforce (N) while wheels touch the road so bumpy corners can be taken at high speed.
- * Immediately returns 0 when airborne so jumps stay dramatic and floaty.
+ * Extra load (N) the tyres are given at speed, up to 1.15 g, so that bumpy corners can be taken fast. It is grip only:
+ * as a real force it would squeeze the springs, and they would throw the car into the air at the next crest.
  */
-export function computeMagneticDownforce(massKg: number, speedMs: number, wheelsInContact: number): number {
-  if (wheelsInContact <= 0 || speedMs < 4) return 0;
-  const contactFrac = clamp(wheelsInContact / 4, 0.35, 1);
-  const speedW = ramp(speedMs, 4, 34);
-  // Up to ~1.15 g extra magnetic stick at high speed on bumpy ground
-  return massKg * 9.81 * 1.15 * speedW * contactFrac;
+export function computeStick(massKg: number, speedMs: number): number {
+  return massKg * 9.81 * 1.15 * ramp(speedMs, 4, 34);
 }
 
 /**

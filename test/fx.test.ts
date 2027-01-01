@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three/webgpu';
 import { Emitter, events } from '../src/game/events';
 import { CarEvents } from '../src/game/carEvents';
-import { Pool, chipGeometry, icosphere } from '../src/fx/pool';
+import { Pool, chipGeometry, scrapGeometry, icosphere } from '../src/fx/pool';
 import { SkidMarks } from '../src/fx/skids';
 import { Exhaust } from '../src/fx/exhaust';
 import { CarFx } from '../src/fx/carFx';
@@ -124,6 +124,7 @@ describe('car effects', () => {
     dust: new Pool('dust', 3072, icosphere(1, 0.05, new Rng(1), true), mat, new Rng(5)),
     chip: new Pool('chip', 1536, chipGeometry(), mat, new Rng(6)),
     spark: new Pool('spark', 384, chipGeometry(), mat, new Rng(7)),
+    scrap: new Pool('scrap', 768, scrapGeometry(), mat, new Rng(8)),
   });
   const run = (set: (v: Vehicle) => void, damp = 0) => {
     const v = fakeVehicle(), P = pools(), fx = new CarFx(cfg, P, new SkidMarks(64, mat, 0.025), new Rng(8), 0.19);
@@ -133,7 +134,7 @@ describe('car effects', () => {
     const emit = P.dust.emit.bind(P.dust);
     P.dust.emit = (s) => { thick += s.opacity ?? 1; emit(s); };
     for (let i = 0; i < 60; i++) fx.update(v, 1 / 60, i / 60, false);
-    return { thick, dust: P.dust.spawned, chips: P.chip.spawned };
+    return { thick, dust: P.dust.spawned, chips: P.chip.spawned, scraps: P.scrap.spawned };
   };
   const slide = (v: Vehicle) => {
     v.velocity.set(100 / 3.6, 0, 0);
@@ -146,6 +147,16 @@ describe('car effects', () => {
     expect(straight.chips).toBe(0);
     expect(drift.thick).toBeGreaterThan(straight.thick * 2);
     expect(drift.chips).toBeGreaterThan(150);
+  });
+  it('treats every ground as its own: stalks fly off grass, needles off the forest floor, neither off gravel', () => {
+    const on = (surface: 'grass' | 'gravel') => (v: Vehicle) => { v.velocity.set(20, 0, 0); for (const w of v.wheels) w.surface = surface; };
+    const grass = run(on('grass')), torn = run((v) => { on('grass')(v); slide(v); }), gravel = run(on('gravel')), woods = run(slide, 1);
+    expect(grass.dust).toBe(0);
+    expect(grass.scraps).toBeGreaterThan(20);
+    expect(torn.scraps).toBeGreaterThan(grass.scraps * 2);
+    expect(torn.thick).toBeLessThan(run(slide).thick * .35);
+    expect(gravel.scraps).toBe(0);
+    expect(woods.scraps).toBeGreaterThan(100);
   });
   it('lets the dust go round the car, never through it', () => {
     for (const sideways of [0, 14]) {

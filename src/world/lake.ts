@@ -13,6 +13,7 @@ import { Ripples, TANK_CELL } from './ripples';
 import { HALF_WORLD, WATER_Y } from './terrain';
 import { groundHeight, type Ground, type N, type V2, type V3 } from './vegetation';
 import { skyAt } from './sky';
+import { fadeOutside } from '../look/carSpace';
 
 export function buildLake(g: Ground, radius: number, tank: Ripples): THREE.Mesh {
   const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, fog: false });
@@ -69,6 +70,8 @@ export function buildLake(g: Ground, radius: number, tank: Ripples): THREE.Mesh 
   // the sheet is one huge disc: fog worked out at its corners would lie over the nearest water as a grey veil
   const clear = mat.colorNode as V3;
   mat.colorNode = mix(clear, fogPixel(clear, positionWorld as unknown as V3, cameraPosition as unknown as V3), fogU.inScene);
+
+  mat.opacityNode = fadeOutside(mat.opacityNode as N);
 
   const mesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 96).rotateX(-Math.PI / 2), mat);
   mesh.name = 'lake';

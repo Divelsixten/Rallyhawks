@@ -40,6 +40,7 @@ Its values are the `vaz2108` block in `public/data/cars_tuning.json`: 880 kg, fr
 - **Slides** (`slideSound`, `digLoop`, `sprayLoop` in `src/audio/rallyModel.ts`): earth shoved along plus two sprays of dull pebbles, by slip and speed; soft forest soil digs more and sprays less.
 - **Sun shadows** (`src/look/shadows.ts`): one or two maps of fixed size for the world, moved in whole texels only, and one that rides with the car and sees nothing but the car (`CAR_LAYER`). The size must never follow the lens: the field of view opens with speed, and every edge would crawl. Tree shadows leave out the rustling of the twigs.
 - **No sheen on plants and dry ground**: they are Lambert materials. A standard material keeps a grey highlight even at roughness 1, and against the low sun it covers grass and road as a flat pale veil. Only damp earth shines (`Earth` in `src/world/soilLook.ts`).
+- **Springs**: 14 cm up, 24 cm down. The last 45 % run into a stop that gets stiffer and gives a quarter back (`bump*` in `TYRE`), and a wheel pushes up with at most five times its share of the weight. The extra grip at speed (`computeStick`) is given to the tyres only, never to the springs; where wheels hang over a crest it holds the car down (`hangPull`). Nothing throws the car up at a jump. Where a wheel would still come through its arch, `lean` in `carModel.ts` lifts the body.
 - **Cabin close up**: `src/car/cabin.ts` lays grain, weave, stains and dust over the car's own textures (pictures by `tools/convert/cabin.py`; the pattern is fixed in metres to each rigid part). `src/car/instruments.ts` draws the four dials and the red display (gear, lap time); speed and revs are the car's, water and oil are played by `Engine`.
 - **Scratched glass** (`src/car/windscreen.ts`): scratches store their direction, and only those across the light flash up, so they form rings around the sun; the wipers add arcs around their axles. Seen from inside only.
 - **Looking round** (`src/input/mouseLook.ts`): V hands the camera to the mouse in both views, V again or Esc hands it back and the view swings home. Look at the co-driver and he looks back.
@@ -922,12 +923,18 @@ The effects are in `src/fx/` and `src/world/crowd.ts`. The values are in
 | Puffs | 512 | Kept for rain splashes |
 | Spray | 1024 | Water off the wheels (`spray.ts`); 60 % of the bursts on low, 80 % on medium |
 | Chips | 1536 | |
+| Scraps | 768 | Stalks, needles and leaves |
 | Sparks | 384 | |
 | Flames | 256 | |
 
 The CPU simulates the particles. Each pool is one instanced draw. Each frame, the live
 particles move to the front of their buffers, and only that part goes to the GPU. When
 a pool is full, its oldest particle starts again.
+
+### What flies off which ground
+
+- Gravel: dust and stones. Forest floor: crumbs of earth, needles and leaves, no dust. Grass: stalks, and earth where a sliding tyre tears it; a little brown dust only then. Tarmac: smoke while sliding. Out of the ford the wheels drip for a few seconds.
+- Nothing of the world is drawn inside the car: `src/look/carSpace.ts` cuts water, plants, ground, stones and particles out of the car's box.
 
 ### Spray
 

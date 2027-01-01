@@ -232,4 +232,39 @@ describe('a fence in the way', () => {
       expect(it.y).toBeLessThan(size * .3);
     }
   });
+
+  // a hump across the road, `high` m in 6 m
+  function hump(kmh: number, high: number) {
+    const world = createWorld(r), data = json('cars/vaz2108'), n = 900, V: number[] = [], I: number[] = [], y = (x: number) => x > 0 && x < 6 ? high * Math.sin(Math.PI * x / 6) ** 2 : 0;
+    for (let i = 0; i < n; i++) { const x = -60 + i * .25; V.push(x, y(x), -20, x, y(x), 20); if (i < n - 1) I.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2); }
+    world.createCollider(r.ColliderDesc.trimesh(new Float32Array(V), new Uint32Array(I)));
+    const v = new Vehicle(r, world, loadCarTuning(json('cars_tuning'), data, 'vaz2108'), () => 'gravel', data.wheel_pos_cm), sim = new Simulation(world, v);
+    v.arcade = createArcade(v);
+    world.step();
+    v.teleport(new Vector3(-25, .02, 0), 0);
+    sim.snap();
+    for (let i = 0; i < 60; i++) sim.advance(PHYSICS_DT, noInput());
+    const sunk = Math.max(...v.wheels.map((w) => w.compression));
+    v.launch(kmh / 3.6);
+    v.gear = 3;
+    sim.snap();
+    let air = 0, top = 0, cruise = 0;
+    for (let i = 0; i < 300; i++) {
+      sim.advance(PHYSICS_DT, { ...noInput(), throttle: .6 });
+      if (v.position.x < -3) cruise = Math.max(...v.wheels.map((w) => w.compression));
+      air = Math.max(air, v.airTime);
+      top = Math.max(top, v.position.y);
+    }
+    return { air, top, sunk, cruise };
+  }
+
+  it('hops over a bump as its speed asks, and sits no lower on its springs when it is fast', () => {
+    for (const kmh of [60, 90]) {
+      const o = hump(kmh, .35);
+      show('hump', { kmh, ...o });
+      expect(o.air).toBeLessThan(.6);
+      expect(o.top).toBeLessThan(1);
+      expect(o.cruise - o.sunk).toBeLessThan(.04);
+    }
+  });
 });

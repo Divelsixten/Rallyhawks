@@ -20,6 +20,7 @@ import { fsr1 } from 'three/examples/jsm/tsl/display/FSR1Node.js';
 import { getViewPosition } from 'three/tsl';
 import { fogPixel } from './fog';
 import { createLensDirtTexture } from './lensDirt';
+import { toCar } from './carSpace';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -72,7 +73,7 @@ export const postU = {
   /** Depth from which a pixel is sky. */
   skyDepth: uniform(.999992),
   /** World to car, for the box round the car that the motion blur leaves alone. */
-  toCar: uniform(new THREE.Matrix4()),
+  toCar,
   // the scene camera, for world positions from depth (post fog)
   projInverse: uniform(new THREE.Matrix4()),
   camWorld: uniform(new THREE.Matrix4()),

@@ -13,6 +13,7 @@ import type { Soil } from './soil';
 import { LOT, type Tile } from './soilMaker';
 import { HALF, ROWS } from './soilTrack';
 import { soilAt } from './soilLook';
+import { keepOutside } from '../look/carSpace';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -247,6 +248,7 @@ function stoneMaterial(soil: Soil): THREE.MeshLambertNodeMaterial {
   const earth = float(1).sub(smoothstep(-.05, .3, high.add(speck.mul(.3))));
   const drowned = mix(vec3(.4, .43, .36), vec3(1), smoothstep(-.12, .04, varying(place.y))); // wet and slimy in the ford
   mat.colorNode = drowned.mul(mix(tint, mix(vec3(.29, .235, .165), vec3(.105, .062, .036), varying(tone.z)), earth.mul(.6)).mul(smoothstep(-.25, .4, high).mul(.4).add(.6)));
+  keepOutside(mat);
   return mat;
 }
 
@@ -266,6 +268,7 @@ function plantMaterial(soil: Soil): THREE.MeshLambertNodeMaterial {
   const deep = smoothstep(0, .35, bend.add(step(tone.z, .0005))).mul(.42).add(.58);
   const colour = (attribute('color', 'vec3') as unknown as V3).mul(tone.x).mul(deep);
   mat.colorNode = varying(mix(colour, colour.mul(vec3(.72, .55, .42)), flat.mul(.8)));
+  keepOutside(mat);
   return mat;
 }
 

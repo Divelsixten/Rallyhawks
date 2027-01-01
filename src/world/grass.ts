@@ -19,6 +19,7 @@ import {
   Field, GroundIndex, TileLayer, acrossView, bent, carContact, cellRandom, groundNormal, growth, groundHeight, gustAt, litLikeGround, maskAt, plantLean,
   rangeFade, woodAt, worldCell, type Ground, type N, type V2, type V3, type V4,
 } from './vegetation';
+import { keepOutside } from '../look/carSpace';
 
 type Rng = () => number;
 
@@ -174,6 +175,7 @@ function grassMaterial(g: Ground, atlas: THREE.DataTexture, o: Range): THREE.Mes
   // the blades nearby are as ripe and as shaded as the pictures that follow them, or a line would show where these take over
   const straw = varying(smoothstep(-.25, .25, mix(perCover(kinds, .42, .66, .17, .3), perCover(kinds, .73, .95, .4, .9), t.mul(t)).sub(fract(look.y.mul(41).add(rnd.x)))).mul(t.mul(.35).add(.75))) as unknown as N;
   mat.colorNode = mix(mix(green, ripe, straw), mix(green, ripe, picture.g).mul(picture.r.mul(2.6)), drawn);
+  keepOutside(mat);
   return mat;
 }
 
