@@ -5,8 +5,8 @@ import * as THREE from 'three/webgpu';
 import { ON_CHANGE } from '../look/buffers';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import {
-  atan, attribute, cameraPosition, cameraViewMatrix, cos, cross, dFdx, dFdy, dot, float, floor, hash, interleavedGradientNoise, length, mix, mod, normalLocal, normalize, positionGeometry,
-  pow, saturate, screenCoordinate, sin, smoothstep, step, texture, time, uv, varying, vec2, vec3, vec4,
+  atan, attribute, cameraPosition, cameraViewMatrix, cos, cross, dFdx, dFdy, dot, float, floor, fwidth, hash, interleavedGradientNoise, length, mix, mod, normalLocal, normalize, positionGeometry,
+  pow, saturate, screenCoordinate, select, sin, smoothstep, step, texture, time, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { WORLD_ONLY } from '../look/shadows';
 import { fogU } from '../look/fog';
@@ -250,7 +250,10 @@ function pictureMaterial(strip: THREE.DataTexture, from: [number, number]): THRE
   // a sharper picture than the distance asks for: the soft ones swallow thin trunks and turn crowns into lumps
   const SHARP = .4, step2 = (of: (n: N) => N) => vec2(of(wideAt).mul(.5 / TREES.length), of(highAt).div(VIEWS)).mul(SHARP);
   const picture = texture(strip, vec2(kind.y.add(u).div(TREES.length), row.add(v).div(VIEWS))).grad(step2((n) => dFdx(n) as unknown as N), step2((n) => dFdy(n) as unknown as N)) as unknown as V4, d = varying(range());
-  mat.maskNode = picture.a.greaterThan(.5).and(dither.lessThan(smoothstep(from[0], from[1], d)));
+  // far off a trunk is thinner than a pixel and would leave its crown hanging in the air: below the crown it never gets thinner than a good one
+  const pixel = fwidth(wideAt) as unknown as N, crown = picture.a.greaterThan(.5);
+  const stem = wideAt.abs().lessThan(pixel.mul(.65)).and(highAt.lessThan(.32)).and(d.greaterThan(from[0]));
+  mat.maskNode = crown.or(stem).and(dither.lessThan(smoothstep(from[0], from[1], d)));
   mat.normalNode = facing(normalize(right.mul(q.x).add(toward.mul(float(1).sub(q.x.mul(q.x)).max(0).sqrt().mul(.8))).add(vec3(0, .65, 0))) as unknown as V3);
   // boughs in tiers, a birch's foliage in loose clumps
   const tiers = sin(q.y.mul(47).add(q.x.sign().mul(1.3)).add(own.mul(30))), clumps = sin(q.x.mul(5.3).add(q.y.mul(9)).add(own.mul(30))).mul(sin(q.y.mul(17).sub(q.x.mul(3.1)).add(own.mul(17))));
@@ -258,7 +261,9 @@ function pictureMaterial(strip: THREE.DataTexture, from: [number, number]): THRE
   const light = mix(picture.b, smoothstep(.3, .95, picture.b).mul(.85).add(.08), is(BIRCH)) as unknown as N, sun = varying(glow(at.xyz as unknown as V3)) as unknown as N;
   const green = leaves(picture.r as unknown as N, light, shade as unknown as N).mul(sun.mul(light).mul(SUNLIT).add(1)).mul(varying(gust).mul(.2).add(.92));
   const wood = varying(texture(barkPhoto(), vec2(.5)).depth(kind.x.round().toInt()).level(float(9)).rgb) as unknown as V3; // the same bark, from so far that only its colour is left
-  mat.colorNode = mix(green, wood, picture.g).mul(how.z).mul(.86);
+  // pale bark melts into the haze: from afar only the shade under the crown counts
+  const shady = float(1).sub(smoothstep(.2, .42, highAt)).mul(smoothstep(from[0], from[1] * 2, d)).mul(.72);
+  mat.colorNode = mix(green, wood.mul(float(1).sub(shady)), select(crown, picture.g, 1)).mul(how.z).mul(.86);
   return mat;
 }
 
