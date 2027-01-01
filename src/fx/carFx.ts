@@ -351,7 +351,8 @@ export class CarFx {
   /** Small cubes of safety glass burst out round `pos` (`at`: the same place in the car's coordinates) and lie on the ground for a while. */
   crumbs(veh: Vehicle, pos: THREE.Vector3, at: THREE.Vector3, count: number, spread: number): void {
     const rng = this.rng, V = veh.velocity, F = veh.forward, R = veh.right;
-    const tail = Math.abs(at.x) > 1.1, out = tail ? F : R, side = Math.sign(tail ? at.x : at.z) || 1, wide = tail ? R : F;
+    // windscreen, rear window and lamps burst forwards or backwards, the side windows sideways
+    const tail = Math.abs(at.x) > 1.1 || Math.abs(at.z) < .5, out = tail ? F : R, side = Math.sign(tail ? at.x : at.z) || 1, wide = tail ? R : F;
     let floor = veh.position.y;
     for (const w of veh.wheels) if (w.inContact) floor = Math.min(floor, w.contactPoint.y);
     for (let k = 0; k < count; k++) {

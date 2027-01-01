@@ -1,4 +1,5 @@
-// Broken glass. The windscreen is laminated: it cracks in rays and arcs round a crushed white spot and stays in its frame. The other windows are
+// Broken glass. The windscreen is laminated: it cracks in rays and arcs round a crushed white spot and stays in its frame, until it has had
+// enough and drops out (game/damage.ts). Then only splinters are left along its edge. The other windows are
 // safety glass: they hold, or they are gone at once but for a few crumbs along the seal. Everything is worked out at the
 // moment of the hit, a whole car pays nothing for it.
 //
@@ -173,10 +174,10 @@ const curve = (angle: number, r: () => number): ((far: number) => number) => {
 // ------------------------------------------------------------------ what is drawn of it
 /** How far the rubber seal reaches over the edge of a pane (m). */
 const SEAL = .021;
-/** The windscreen once more for the webs, and the crumbs that stay in the seal round every other window. `of`: whose each triangle is. */
-function brokenGeometry(glass: THREE.Mesh): { geometry: THREE.BufferGeometry; of: Pane[] } {
+/** The windscreen once more for the webs, and the crumbs that stay in the seal round every window. `of`: whose each triangle is, 'rim' for the crumbs of the windscreen. */
+function brokenGeometry(glass: THREE.Mesh): { geometry: THREE.BufferGeometry; of: (Pane | 'rim')[] } {
   const g = panes(glass, -9, .002), at = g.getAttribute('position'), uv = g.getAttribute('uv'), T = g.getAttribute('aRight'), B = g.getAttribute('aUp'), out = g.getAttribute('normal');
-  const pos: number[] = [], normal: number[] = [], place: number[] = [], right: number[] = [], up: number[] = [], crumbs: number[] = [], of: Pane[] = [], r = mulberry32(77);
+  const pos: number[] = [], normal: number[] = [], place: number[] = [], right: number[] = [], up: number[] = [], crumbs: number[] = [], of: (Pane | 'rim')[] = [], r = mulberry32(77);
   const name = (v: THREE.Vector3) => v.toArray().map((e) => Math.round(e * 200)).join();
   const edges = new Map<string, { a: THREE.Vector3; b: THREE.Vector3; n: THREE.Vector3; mid: THREE.Vector3; pane: Pane; times: number }>();
   /** `i`: a vertex of the pane it is taken from; `crumb` 0 = part of the windscreen. */
@@ -191,7 +192,8 @@ function brokenGeometry(glass: THREE.Mesh): { geometry: THREE.BufferGeometry; of
     if (pane === 'windscreen') {
       p.forEach((v, k) => push(v, i + k, 0));
       of.push(pane);
-    } else p.forEach((a, k) => {
+    }
+    p.forEach((a, k) => {
       const b = p[(k + 1) % 3], key = [name(a), name(b)].sort().join('|'), e = edges.get(key);
       if (e) e.times++;
       else edges.set(key, { a, b, n: new THREE.Vector3().fromBufferAttribute(out, i), mid, pane, times: 1 });
@@ -204,21 +206,23 @@ function brokenGeometry(glass: THREE.Mesh): { geometry: THREE.BufferGeometry; of
     along.divideScalar(long);
     inward.subVectors(mid, a);
     inward.addScaledVector(along, -inward.dot(along)).addScaledVector(n, -inward.dot(n)).normalize();
+    // laminated glass breaks off in larger splinters
+    const screen = pane === 'windscreen', big = screen ? 1.7 : 1, high = screen ? .06 : .034;
     let heap = r();
     for (let s = 0, wide = 0; s < long; s += wide * .8) {
-      wide = .005 + .005 * r();
+      wide = (.005 + .005 * r()) * big;
       // they hang in heaps, with bare stretches between them
       heap = THREE.MathUtils.clamp(heap + (r() - .5) * .45, 0, 1);
       // some edges inside a pane have no partner either, there is no frame to hold anything
       if (on(probe.copy(a).addScaledVector(along, s).addScaledVector(inward, -.006)) === pane) continue;
-      for (let h = SEAL; h < SEAL + .034 * heap ** 2.5 - .002; h += wide * .85) {
+      for (let h = SEAL; h < SEAL + high * heap ** 2.5 - .002; h += wide * .85) {
         const x = s + (r() - .5) * .003, turn = r() * 1.6, tone = .3 + .7 * r(), i = crumbs.length, q = [0, 1, 2, 3].map((k) => {
-          const t = turn + k * 1.571 + (r() - .5) * .5, far = wide * (.5 + .2 * r());
+          const t = turn + k * 1.571 + (r() - .5) * (screen ? 1.3 : .5), far = wide * (screen ? .25 + .7 * r() : .5 + .2 * r());
           return a.clone().addScaledVector(along, x + Math.cos(t) * far).addScaledVector(inward, h + Math.sin(t) * far).addScaledVector(n, (r() - .5) * .004);
         });
         for (const k of [0, 1, 2, 0, 2, 3]) push(q[k], 0, tone);
         for (let k = 0; k < 6; k++) normal.splice(3 * (i + k), 3, n.x, n.y, n.z);
-        of.push(pane, pane);
+        of.push(screen ? 'rim' : pane, screen ? 'rim' : pane);
       }
     }
   }
@@ -292,7 +296,7 @@ export class Glazing {
     this.cracks.name = 'cracks';
     this.cracks.renderOrder = 4.5;
     this.broken = Cutout.of(geometry);
-    for (const p of PANES) this.broken.mark(`pane:${p}`, (_a, _b, _c, t) => of[t] === p);
+    for (const p of [...PANES, 'rim'] as const) this.broken.mark(`pane:${p}`, (_a, _b, _c, t) => of[t] === p);
     this.glass = [glass, ...overlays].map((m) => {
       const mid = middles(m), c = Cutout.of(m.geometry);
       for (const p of PANES) c.mark(`pane:${p}`, (a, b, d) => { const v = mid(a, b, d); return paneAt(v.x, v.y, v.z) === p; });
@@ -310,7 +314,7 @@ export class Glazing {
 
   /** `at`: in the car's coordinates at rest. Only the windscreen shows a hit it has survived. */
   hit(pane: Pane, at: THREE.Vector3, force: number): void {
-    if (pane !== 'windscreen') return;
+    if (pane !== 'windscreen' || this.gone.has(pane)) return;
     const clip = THREE.MathUtils.clamp;
     let u = clip(at.z, -.62, .62), v = clip(at.clone().sub(LOW).dot(UP), .04, .6);
     // never in the middle of the driver's view but beside it, from where the cracks run off to the other side
@@ -329,7 +333,7 @@ export class Glazing {
 
   /** The pane bursts. */
   lose(pane: Pane): void {
-    if (pane === 'windscreen') return;
+    if (pane === 'windscreen') this.due.clear();
     this.gone.add(pane);
     for (const c of this.glass) c.hide(`pane:${pane}`, true);
     this.show();
@@ -378,7 +382,10 @@ export class Glazing {
   }
 
   private show(): void {
-    for (const p of PANES) this.broken.hide(`pane:${p}`, p === 'windscreen' ? !this.webs.length : !this.gone.has(p));
+    for (const p of PANES) if (p !== 'windscreen') this.broken.hide(`pane:${p}`, !this.gone.has(p));
+    const out = this.gone.has('windscreen');
+    this.broken.hide('pane:windscreen', out || !this.webs.length);
+    this.broken.hide('pane:rim', !out);
     this.cracks.visible = this.webs.length + this.gone.size > 0;
   }
 }
@@ -404,7 +411,7 @@ function onPane(glass: THREE.Mesh): (p: THREE.Vector3) => Pane | null {
   return (p) => all.find(({ t, plane }) => Math.abs(plane.distanceToPoint(p)) < .03 && t.containsPoint(plane.projectPoint(p, q)))?.pane ?? null;
 }
 
-/** For every triangle of `mesh` the window it goes with: those of small pieces that lie on one for the most part. A seal runs all round it and stays. */
+/** For every triangle of `mesh` the window it goes with: those of small pieces that lie on one for the most part. A seal runs all round it and stays; a sticker may be as wide as the glass, like the sun strip. */
 function stuckTo(mesh: THREE.Mesh, corners: Uint32Array, on: (p: THREE.Vector3) => Pane | null): (Pane | null)[] {
   const at = mesh.geometry.getAttribute('position'), ids = new Map<string, number>(), of: number[] = [], root: number[] = [], pane: (Pane | null)[] = [], v = new THREE.Vector3(), held: number[] = [], size: number[] = [], box: THREE.Box3[] = [];
   const find = (i: number): number => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
@@ -423,6 +430,7 @@ function stuckTo(mesh: THREE.Mesh, corners: Uint32Array, on: (p: THREE.Vector3) 
     }
     of.push(id);
   }
+  const most = (mesh.material as THREE.Material).name === 'stickers' ? 2 : .8;
   for (let t = 0; t < corners.length; t += 3) for (const k of [1, 2]) {
     const a = find(of[corners[t]]), b = find(of[corners[t + k]]);
     if (a === b) continue;
@@ -432,5 +440,5 @@ function stuckTo(mesh: THREE.Mesh, corners: Uint32Array, on: (p: THREE.Vector3) 
     size[a] += size[b];
     box[a].union(box[b]);
   }
-  return Array.from({ length: corners.length / 3 }, (_, t) => { const k = find(of[corners[3 * t]]); return held[k] > .6 * size[k] && box[k].min.distanceTo(box[k].max) < .8 ? pane[k] : null; });
+  return Array.from({ length: corners.length / 3 }, (_, t) => { const k = find(of[corners[3 * t]]); return held[k] > .6 * size[k] && box[k].min.distanceTo(box[k].max) < most ? pane[k] : null; });
 }

@@ -26,8 +26,8 @@ export interface HingeSpec {
   wind: number; lift: number;
   /** A seal holds it shut against less than this (rad/s^2). */
   seal: number;
-  /** The lock gives way at this much strain (km/h). */
-  lock: number;
+  /** The lock gives way at this much strain (km/h); what is not harder than `firm` it does not notice. */
+  lock: number; firm: number;
   tears: boolean;
   /** The wind can rip it off once its catch has gone as well. */
   flies: boolean;
@@ -36,19 +36,19 @@ export interface HingeSpec {
 const v3 = (x: number, y: number, z: number) => new Vector3(x, y, z);
 const door = (out: 1 | -1): HingeSpec => ({
   pivot: v3(.738, .6, out * .8), axis: v3(0, out, 0), arm: v3(-.6, 0, 0), face: v3(0, 0, out), spread: .46,
-  stop: 1.15, beyond: .7, drag: 1.1, rebound: .28, strut: 0, wind: .012, lift: 0, seal: 2, lock: 30, tears: true, flies: false,
+  stop: 1.15, beyond: .7, drag: 1.1, rebound: .28, strut: 0, wind: .012, lift: 0, seal: 2, lock: 52, firm: 22, tears: true, flies: false,
 });
 export const HINGES: Record<PanelName, HingeSpec> = {
   doorLeft: door(-1),
   doorRight: door(1),
   hatch: {
     pivot: v3(-1.158, 1.316, 0), axis: v3(0, 0, -1), arm: v3(-.42, -.3, 0), face: v3(-.58, .81, 0).normalize(), spread: .34,
-    stop: 1.2, beyond: 0, drag: .9, rebound: .24, strut: 3.4, wind: .012, lift: 0, seal: .6, lock: 26, tears: false, flies: false,
+    stop: 1.2, beyond: 0, drag: .9, rebound: .24, strut: 3.4, wind: .012, lift: 0, seal: .6, lock: 26, firm: 6, tears: false, flies: false,
   },
   // the catch under its front edge holds on, a hand's breadth and no more, until the wind has worn it out
   bonnet: {
     pivot: v3(.915, .925, 0), axis: v3(0, 0, 1), arm: v3(.4, -.04, 0), face: v3(0, 1, 0), spread: .21,
-    stop: .062, beyond: .012, drag: 2, rebound: .35, strut: 0, wind: 0, lift: .021, seal: .5, lock: 28, tears: false, flies: true,
+    stop: .062, beyond: .012, drag: 2, rebound: .35, strut: 0, wind: 0, lift: .021, seal: .5, lock: 28, firm: 6, tears: false, flies: true,
   },
 };
 
@@ -65,8 +65,9 @@ const STEP = 1 / 240, FASTEST = 13, clamp = (v: number, a: number, b: number) =>
 const CATCH = 68, WINDY = 19;
 /** Without its catch a bonnet stands up in the wind, and further than this (rad) it is gone, if there is as much wind (m/s). */
 const FREE = 1.3, GONE = .4, BLOWN = 9;
-/** A blow as fast as this (m/s) takes a door off at once; smaller ones add up. */
-export const TEARS = 15;
+/** A blow as fast as this (m/s) takes a door off at once; smaller ones add up, down to BRUSH. */
+export const TEARS = 24;
+const BRUSH = 6;
 
 export class Hinge {
   /** rad, 0 = shut. */
@@ -100,11 +101,12 @@ export class Hinge {
 
   /** A crash near it; `kmh` as felt at the lock. */
   shake(kmh: number): void {
-    if (this.torn || kmh < 10) return;
-    this.strain += kmh - 6;
+    const { lock, firm } = this.spec;
+    if (this.torn || kmh < firm + 4) return;
+    this.strain += kmh - firm;
     if (this.spec.flies && kmh >= CATCH) this.free = true;
     if (this.loose) { this.speed += this.free ? 5 : Math.min(4, kmh / 12); return; }
-    if (this.strain + 6 < this.spec.lock) return;
+    if (this.strain + firm < lock) return;
     this.loose = true;
     this.speed = this.free ? 5 : this.spec.tears ? Math.min(5, 1.5 + kmh / 20) : Math.min(2.5, .6 + kmh / 40);
     this.tell(this, 'open', clamp(kmh / 70, .2, 1));
@@ -113,8 +115,8 @@ export class Hinge {
   /** Something stands in its way. `blow`: how fast it came (m/s); `push`: the part of it that opens the panel, or shuts it if negative. */
   caught(blow: number, push: number): void {
     if (!this.loose || this.torn || blow < 1) return;
-    this.blows += (blow / TEARS) ** 2;
-    this.bent = Math.min(this.spec.tears ? 1 : .4, this.bent + blow / 18);
+    if (blow > BRUSH) this.blows += (blow / TEARS) ** 2;
+    this.bent = Math.min(this.spec.tears ? 1 : .4, this.bent + blow / 30);
     if (this.spec.tears && this.blows >= 1) {
       this.torn = true;
       this.tell(this, 'tear', clamp(blow / 22, .4, 1));

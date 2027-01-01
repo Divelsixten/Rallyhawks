@@ -239,6 +239,9 @@ export class Wipers {
   private wait = 0;
   private held = false;
 
+  /** The windscreen is gone: there is nothing to wipe. */
+  bare = false;
+
   get moving(): boolean { return this.phase > 0; }
 
   next(): WiperMode {
@@ -255,6 +258,13 @@ export class Wipers {
 
   step(dt: number, glass: Coat, arrival: Arrival, dry: number): void {
     const { film } = this;
+    if (this.bare) {
+      // they come home and rest
+      this.pace = 'off';
+      this.jet = this.squirt = this.after = 0;
+      if (this.phase > 0) this.move(dt, glass);
+      return;
+    }
     this.look -= dt;
     this.calm -= dt;
     if (this.look <= 0) {
@@ -315,6 +325,7 @@ export class Wipers {
   static at(phase: number): number { return .5 - .5 * Math.cos(2 * Math.PI * phase); }
 
   repair(): void {
+    this.bare = false;
     this.film.forget();
     this.squirt = this.after = this.calm = 0;
   }

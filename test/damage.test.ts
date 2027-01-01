@@ -22,12 +22,39 @@ describe('damage', () => {
       expect(Math.abs(d.pull)).toBeLessThanOrEqual(MOST_PULL);
     }
     expect(d.power).toBeLessThan(1);
-    expect(d.glass.windscreen).toBe('cracked');
+    expect(d.glass.windscreen).toBe('gone');
     expect(d.glass.doorLeft).toBe('gone');
     d.repair();
     expect(d.power).toBe(1);
     expect(d.pull).toBe(0);
     expect(Object.values(d.glass).every((g) => g === 'whole') && Object.values(d.lamps).every(Boolean)).toBe(true);
+  });
+
+  it('cracks the windscreen first and drops it after more crashes, or after a while on the road', () => {
+    const car = (speed: number) => ({ position: V(5, 1, 5), quaternion: new THREE.Quaternion(), velocity: V(speed, 0, 0) }), seen: string[] = [], off = events.on('glass', (e) => { if (e.pane === 'windscreen') seen.push(e.gone ? 'gone' : 'cracked'); });
+    const d = fresh();
+    crash(d, hit(80));
+    expect(d.glass.windscreen).toBe('cracked');
+    let more = 0;
+    while (d.glass.windscreen !== 'gone' && more < 20) { crash(d, hit(80)); more++; }
+    expect(more).toBeGreaterThanOrEqual(2);
+    expect(more).toBeLessThanOrEqual(7);
+    expect(seen.filter((s) => s === 'gone')).toHaveLength(1);
+    // standing still it holds, driving brings it down in a minute or three
+    const e = fresh();
+    for (let i = 0; i < 2; i++) crash(e, hit(80));
+    for (let t = 0; t < 600; t += .1) e.step(.1, car(0));
+    expect(e.glass.windscreen).toBe('cracked');
+    let t = 0;
+    for (; t < 600 && e.glass.windscreen === 'cracked'; t += .1) e.step(.1, car(25));
+    expect(t).toBeGreaterThan(30);
+    expect(t).toBeLessThan(180);
+    // a mere stone chip stays one
+    const f = fresh();
+    crash(f, hit(56));
+    for (t = 0; t < 900; t += .1) f.step(.1, car(25));
+    expect(f.glass.windscreen).not.toBe('gone');
+    off();
   });
 
   it('leaves small knocks alone and grows with the speed', () => {

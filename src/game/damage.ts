@@ -18,11 +18,13 @@ const SAME = .35;
 const PANES: Record<Pane, { box: number[]; most: number }> = {
   windscreen: { box: [.26, .94, -.68, .82, 1.33, .68], most: 15 },
   rear: { box: [-1.78, .89, -.59, -1.19, 1.3, .59], most: 25 },
-  doorLeft: { box: [-.43, .85, -.76, .54, 1.28, -.56], most: 35 },
-  doorRight: { box: [-.43, .85, .56, .54, 1.28, .76], most: 35 },
+  doorLeft: { box: [-.43, .85, -.76, .54, 1.28, -.56], most: 42 },
+  doorRight: { box: [-.43, .85, .56, .54, 1.28, .76], most: 42 },
   quarterLeft: { box: [-1.55, .84, -.74, -.58, 1.25, -.54], most: 38 },
   quarterRight: { box: [-1.55, .84, .54, -.58, 1.25, .74], most: 38 },
 };
+/** A windscreen that has taken this much (1 = all it can) works itself loose while the car is driven, from a fresh bad crack in about two minutes (s). */
+const LOOSE = .2, FALLS = 90;
 /** What the thing is made of: how deep it goes into the metal, how much paint it takes, and how wide the dent is at least (m). */
 const MADE: Record<Struck, { deep: number; paint: number; wide: number }> = {
   earth: { deep: .55, paint: .3, wide: .5 }, // gives way itself
@@ -54,11 +56,16 @@ export interface Hit {
 
 export interface Mark extends Hit { depth: number; scrape: number; side: Side }
 
+interface Driven { position: Vector3; quaternion: Quaternion; velocity: Vector3 }
+
 export class Damage {
   readonly glass: Record<Pane, 'whole' | 'cracked' | 'gone'> = { windscreen: 'whole', rear: 'whole', doorLeft: 'whole', doorRight: 'whole', quarterLeft: 'whole', quarterRight: 'whole' };
   readonly lamps = Object.fromEntries(Object.keys(LAMPS).map((l) => [l, true])) as Record<Lamp, boolean>;
   /** How much each lamp has taken; from 1 on nothing is left to break. */
   private readonly worn = Object.fromEntries(Object.keys(LAMPS).map((l) => [l, 0])) as Record<Lamp, number>;
+  /** The same for the windows. */
+  private readonly strain = Object.fromEntries(Object.keys(PANES).map((p) => [p, 0])) as Record<Pane, number>;
+  private car: Driven | null = null;
   /** How beaten each side is, 0..1. */
   readonly sides: Record<Side, number> = { front: 0, rear: 0, left: 0, right: 0, roof: 0 };
   /** What is left of the engine's power, and where the steering pulls (share of full lock, + = right). */
@@ -71,9 +78,21 @@ export class Damage {
 
   constructor(private readonly random: () => number = Math.random) {}
 
-  step(dt: number): void {
+  step(dt: number, car: Driven | null = null): void {
+    this.car = car;
     this.last.ago += dt;
     this.last.scratched += dt;
+    if (!car || this.glass.windscreen !== 'cracked' || this.strain.windscreen < LOOSE) return;
+    // a badly cracked windscreen does not last: the shaking of the road brings it down
+    this.strain.windscreen *= 1 + dt / FALLS * sat(car.velocity.length() / 17);
+    if (this.strain.windscreen >= 1) this.fall(.3);
+  }
+
+  /** The windscreen drops out of its frame. */
+  private fall(force: number, pos?: Vector3): void {
+    const at = new Vector3(.55, 1.13, 0);
+    this.glass.windscreen = 'gone';
+    events.emit('glass', { pane: 'windscreen', gone: true, force, pos: this.car ? at.clone().applyQuaternion(this.car.quaternion).add(this.car.position) : pos ?? at.clone(), at });
   }
 
   /** Returns what there is to draw, or null if it left no trace. */
@@ -107,12 +126,16 @@ export class Damage {
       if (this.glass[pane] === 'gone') continue;
       p.set(Math.min(Math.max(h.at.x, b[0]), b[3]), Math.min(Math.max(h.at.y, b[1]), b[4]), Math.min(Math.max(h.at.z, b[2]), b[5]));
       const felt = kmh * Math.exp(-p.distanceTo(h.at)) * (.88 + .24 * this.random());
-      if (felt < most) continue;
-      const gone = pane !== 'windscreen', force = sat((gone ? .15 : .3) + (felt - most) / 32);
-      this.glass[pane] = gone ? 'gone' : 'cracked';
+      const screen = pane === 'windscreen';
+      // glass remembers: several hits that it survived break it in the end
+      if (!screen && felt > most * .6) this.strain[pane] += .34 * (felt / most) ** 2;
+      if (felt < most && (screen || this.strain[pane] < 1)) continue;
+      const force = sat((screen ? .3 : .15) + (felt - most) / 32);
+      if (screen && (this.strain[pane] += .1 + (felt - most) / 60) >= 1) { this.fall(force, h.pos); continue; }
+      this.glass[pane] = screen ? 'cracked' : 'gone';
       // the frame twists and the glass gives way somewhere above its edge, not always at the same spot
-      if (!gone) p.addScaledVector(UP_THE_GLASS, .06 + .3 * this.random()).z += (this.random() - .5) * .5;
-      events.emit('glass', { pane, gone, force, pos: h.pos, at: p.clone() });
+      if (screen) p.addScaledVector(UP_THE_GLASS, .06 + .3 * this.random()).z += (this.random() - .5) * .5;
+      events.emit('glass', { pane, gone: !screen, force, pos: h.pos, at: p.clone() });
     }
     for (const lamp of Object.keys(LAMPS) as Lamp[]) {
       if (this.worn[lamp] >= 1) continue;
@@ -135,7 +158,7 @@ export class Damage {
   }
 
   repair(): void {
-    for (const k of Object.keys(this.glass) as Pane[]) this.glass[k] = 'whole';
+    for (const k of Object.keys(this.glass) as Pane[]) { this.glass[k] = 'whole'; this.strain[k] = 0; }
     for (const k of Object.keys(this.lamps) as Lamp[]) { this.lamps[k] = true; this.worn[k] = 0; }
     for (const k of Object.keys(this.sides) as Side[]) this.sides[k] = 0;
     this.power = 1;

@@ -27,10 +27,16 @@ describe('hinges', () => {
   it('open where the car was hit', () => {
     for (const [side, name] of [['right', 'doorRight'], ['left', 'doorLeft'], ['rear', 'hatch'], ['front', 'bonnet']] as const) {
       const h = hinges();
-      h.hit(crash(side, 42));
+      h.hit(crash(side, side === 'left' || side === 'right' ? 60 : 42));
       expect(PANEL_NAMES.filter((n) => h.all[n].loose), side).toEqual([name]);
       expect(told.map(([n, d]) => [n, d])).toEqual([[name, 'open']]);
     }
+    // a door stands more than the rest: scrapes never open it, and a hit far from it only a very hard one
+    const firm = hinges();
+    for (let i = 0; i < 40; i++) firm.hit(crash('right', 22));
+    firm.hit(crash('right', 42));
+    firm.hit(crash('front', 70));
+    expect(firm.all.doorRight.loose || firm.all.doorLeft.loose).toBe(false);
     // several smaller hits wear a lock out as well
     const worn = hinges();
     for (let i = 0; i < 3; i++) worn.hit(crash('rear', 17));
@@ -39,8 +45,8 @@ describe('hinges', () => {
 
   it('let the doors swing out in bends and fall shut in the wind', () => {
     const h = hinges();
-    h.hit(crash('right', 42));
-    h.hit(crash('left', 42));
+    h.hit(crash('right', 60));
+    h.hit(crash('left', 60));
     run(h, 3, motion({ air: v(-25) }));
     expect(h.all.doorRight.angle).toBeLessThan(.3);
     // a left-hand bend throws everything to the right
@@ -49,7 +55,7 @@ describe('hinges', () => {
     expect(h.all.doorLeft.angle).toBeLessThan(.05);
     // and braking hard throws them open to the front
     const b = hinges();
-    b.hit(crash('right', 42));
+    b.hit(crash('right', 60));
     run(b, .6, motion({ force: v(9, -9.81) }));
     expect(b.all.doorRight.angle).toBeGreaterThan(.2);
   });
@@ -127,14 +133,15 @@ describe('hinges', () => {
 
   it('bend at a touch, tear off at a blow, and come back when repaired; the hatch holds', () => {
     const h = hinges(), { doorLeft: d, doorRight: e, hatch } = h.all, stop = d.stop;
-    for (const s of ['left', 'right', 'rear'] as const) h.hit(crash(s, 50));
-    d.caught(6, 6);
+    for (const s of ['left', 'right', 'rear'] as const) h.hit(crash(s, 60));
+    for (let i = 0; i < 30; i++) d.caught(5, 5);
+    d.caught(15, 6);
     expect(d.torn).toBe(false);
     expect(d.stop).toBeGreaterThan(stop + .1);
     expect(d.rest).toBeGreaterThan(0);
-    for (let i = 0; i < 8 && !d.torn; i++) d.caught(6, 6);
-    expect(d.torn).toBe(true); // small blows add up
-    e.caught(20, -20);
+    for (let i = 0; i < 3 && !d.torn; i++) d.caught(15, 6);
+    expect(d.torn).toBe(true); // hard blows add up, the small ones only bend it
+    e.caught(25, -20);
     expect(e.torn).toBe(true);
     for (let i = 0; i < 9; i++) hatch.caught(30, 30);
     expect(hatch.torn).toBe(false);
@@ -240,7 +247,7 @@ describe('panels', () => {
     const car = build(), { panels: q, body } = car;
     expect(counts(car)).toEqual(whole);
     expect(body.children.filter((c) => c.name.startsWith('panel-')).every((c) => !c.visible)).toBe(true);
-    hit('right', 50);
+    hit('right', 60);
     expect(q.panels.doorRight.group.visible).toBe(true);
     expect([...counts(car), own(q, 'doorRight')]).toEqual([8, 2, 2, 8]);
     for (const c of q.panels.doorRight.copies) expect(c.mesh.geometry.attributes.position).toBe(c.from.geometry.attributes.position);
@@ -262,7 +269,7 @@ describe('panels', () => {
   it('know where a hit on an open panel lies when it is shut', () => {
     const { panels: q } = build(), door = q.hinges.all.doorRight, at = v(-.2, .7, .8), dir = v(0, 0, -1);
     expect(q.settle(at.clone(), dir)).toBe(false);
-    hit('right', 50);
+    hit('right', 60);
     door.angle = 1;
     const turn = new THREE.Quaternion().setFromAxisAngle(door.spec.axis, 1), spot = at.clone().sub(door.spec.pivot).applyQuaternion(turn).add(door.spec.pivot), push = dir.clone().applyQuaternion(turn);
     expect(spot.z).toBeGreaterThan(1.2);
@@ -275,14 +282,14 @@ describe('panels', () => {
 
   it('lose an open door to a tree at speed, and the car hardly feels it', () => {
     const c = build(), { panels: q, root, body } = c, door = q.hinges.all.doorRight;
-    hit('right', 50);
-    let slowest = 20, dents = 0;
+    hit('right', 60);
+    let slowest = 28, dents = 0;
     q.dented = (at, dir, depth) => { dents++; expect(at.z).toBeCloseTo(.8); expect(dir.z).toBe(-1); expect(depth).toBeGreaterThan(.05); };
-    const car = drive(c, 20, 1, ({ velocity }) => { door.angle = 1; slowest = Math.min(slowest, velocity.x); return door.torn; }, v(12, 1.5, 1.45));
+    const car = drive(c, 28, 1, ({ velocity }) => { door.angle = 1; slowest = Math.min(slowest, velocity.x); return door.torn; }, v(12, 1.5, 1.45));
     expect(door.torn).toBe(true);
     expect(dents).toBeGreaterThan(0);
     expect(car.position.x).toBeGreaterThan(9);
-    expect(slowest).toBeGreaterThan(19.3);
+    expect(slowest).toBeGreaterThan(27);
     expect(q.panels.doorRight.group.parent).toBe(root.parent);
     for (let i = 0; i < 700; i++) q.update(1 / 60, v());
     expect(q.lost[0].body.asleep).toBe(true);

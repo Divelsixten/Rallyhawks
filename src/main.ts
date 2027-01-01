@@ -256,6 +256,8 @@ async function main() {
     fxEvents.on('damage', (e) => { if (e.depth > .03) board.damaged = true; });
     fxEvents.on('repair', () => { board.repair(); wipers.repair(); });
   }
+  fxEvents.on('glass', (e) => { if (e.gone && e.pane === 'windscreen') wipers.bare = true; });
+  fxEvents.on('repair', () => { wipers.bare = false; });
   camState.free = mouse;
   const pgHud = new PlaygroundHud(document.body);
   const debugHud = new FrameHud(document.body, backend);
@@ -335,7 +337,7 @@ async function main() {
       carEvents.step(vehicle, stepDt);
       panels?.step(vehicle, stepDt);
       wheelDamage.step(vehicle, stepDt);
-      damage.step(stepDt);
+      damage.step(stepDt, vehicle);
       return inp;
     });
 

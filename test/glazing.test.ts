@@ -48,6 +48,15 @@ describe('broken glass', () => {
     }
   });
 
+  it('loses the sun strip with the windscreen, but not the seal', () => {
+    const strip: P[] = [[.34, 1.283, -.5], [.34, 1.283, .5], [.28, 1.325, .5], [.28, 1.325, -.5]];
+    for (const [name, left] of [['stickers', 0], ['outer', 2]] as const) {
+      const m = mesh([strip], name), glazing = new Glazing(mesh(Object.values(WINDOWS)), [], [], [m]);
+      glazing.lose('windscreen');
+      expect(drawn(m), name).toBe(left);
+    }
+  });
+
   it('loses one window with what sticks to it, and no other', () => {
     const { glass, overlay, decal, glazing } = build();
     expect(glazing.cracks.visible).toBe(false);
@@ -61,8 +70,18 @@ describe('broken glass', () => {
     glazing.lose('rear');
     expect(drawn(glass)).toBe(8);
     expect(drawn(glazing.cracks)).toBeGreaterThan(teeth);
-    glazing.lose('windscreen'); // laminated: never
-    expect(drawn(glass)).toBe(8);
+    // the windscreen takes its cracks along and leaves splinters round the edge only
+    glazing.hit('windscreen', at(.6, 1.1, .3), 1);
+    glazing.step();
+    const webbed = drawn(glazing.cracks), before = drawn(overlay);
+    glazing.lose('windscreen');
+    expect([drawn(glass), drawn(overlay)]).toEqual([6, before - 2]);
+    expect(drawn(glazing.cracks)).toBeGreaterThan(webbed);
+    const p = glazing.cracks.geometry.getAttribute('position'), index = glazing.cracks.geometry.index!, rim = new THREE.Box3(at(.4, .98, -.35), at(.7, 1.28, .35)), v = new THREE.Vector3();
+    for (let i = 0; i < 3 * drawn(glazing.cracks); i++) expect(rim.containsPoint(v.fromBufferAttribute(p, index.getX(i)))).toBe(false);
+    glazing.hit('windscreen', at(.6, 1.1, .3), 1); // nothing left to crack
+    glazing.step();
+    expect(glazing.webs).toHaveLength(1);
     glazing.reset();
     expect([drawn(glass), drawn(overlay), drawn(decal)]).toEqual([12, 12, 4]);
     expect(glazing.cracks.visible).toBe(false);

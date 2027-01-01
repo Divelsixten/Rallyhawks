@@ -102,7 +102,7 @@ export class Fx {
       }),
       events.on('glass', (e) => {
         // laminated glass holds together: only a few splinters come off it
-        if (this.enabled && this.veh) this.car.crumbs(this.veh, e.pos, e.at, e.gone ? 90 : Math.round(3 + 9 * e.force), e.gone ? .32 : .05);
+        if (this.enabled && this.veh) this.car.crumbs(this.veh, e.pos, e.at, e.gone ? 90 : Math.round(3 + 9 * e.force), e.gone ? (e.pane === 'windscreen' ? .55 : .32) : .05);
       }),
       events.on('lamp', (e) => {
         if (this.enabled && this.veh) this.car.crumbs(this.veh, e.pos, e.at, Math.round(3 + 27 * e.force), .08);

@@ -158,7 +158,7 @@ describe('the sound of a crash', () => {
     expect(rattle(total, 99).rate).toBeLessThanOrEqual(7);
     expect(rattle(total, 99).level).toBeLessThanOrEqual(1);
     expect(draught([])).toBe(0);
-    expect(draught(['windscreen'])).toBe(0);
+    expect(draught(['windscreen'])).toBeGreaterThan(draught(['rear']));
     expect(draught(['doorLeft'])).toBeGreaterThan(draught(['quarterLeft']));
     expect(draught(['doorLeft', 'doorRight', 'rear', 'quarterLeft', 'quarterRight'])).toBe(1);
   });

@@ -174,7 +174,7 @@ export function crashMix(kmh: number, depth: number, rub: number): CrashMix {
 export const wear = (total: number, depth: number): number => total + (1 - total) * clamp(depth * 2.2, 0, .5);
 
 /** How open the cabin is, 0..1, without these windows. */
-export const draught = (gone: Iterable<Pane>): number => Math.min(1, [...gone].reduce((sum, p) => sum + (p.startsWith('door') ? .45 : p === 'rear' ? .3 : p === 'windscreen' ? 0 : .2), 0));
+export const draught = (gone: Iterable<Pane>): number => Math.min(1, [...gone].reduce((sum, p) => sum + (p.startsWith('door') ? .45 : p === 'rear' ? .3 : p === 'windscreen' ? .6 : .2), 0));
 
 /** Taps per second and their loudness of whatever has come loose; `shake` = how fast the wheels jump (m/s). */
 export function rattle(total: number, shake: number): { rate: number; level: number } {

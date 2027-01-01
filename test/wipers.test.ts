@@ -12,6 +12,18 @@ const stroke = (f: Film, g: { dust: number; mud: number; wet: number; grass: num
 };
 
 describe('windscreen wipers', () => {
+  it('rest when there is no glass left to wipe', () => {
+    const w = new Wipers(), g = { dust: .6, mud: .5, wet: .6, grass: 0 };
+    w.mode = 'fast';
+    run(w, 1.3, g);
+    w.bare = true;
+    run(w, 2, g);
+    expect([w.moving, w.swing, w.jet]).toEqual([false, 0, 0]);
+    w.repair();
+    run(w, .5, g);
+    expect(w.moving).toBe(true);
+  });
+
   it('know where each blade lies', () => {
     for (const b of BLADES) for (const s of [0, .4, b.swing]) for (const r of [b.from, .4, b.to]) {
       const p = spot(b, s, r), back = polar(b, p.u, p.v);
