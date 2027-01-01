@@ -50,18 +50,20 @@ describe('felling trees', () => {
     expect(felling.falling).toHaveLength(0); // it has come to rest
   });
 
-  it('fells a birch at speed for a good part of it', () => {
-    const { left, tree } = into(70, 5, 1), free = into(70, 5, 1, 30).left;
+  it('fells a young birch for some of the speed', () => {
+    const { left, tree } = into(50, 6, .8), free = into(50, 6, .8, 30).left;
     expect(tree.fall).toBeGreaterThan(1);
-    expect(left).toBeLessThan(free - 4);
+    expect(left).toBeLessThan(free - 1.5);
     expect(left).toBeGreaterThan(20);
   });
 
-  it('leaves an old spruce standing, which stops the car', () => {
-    const { left, x, tree } = into(50, 1, 1.1);
-    expect(tree.fall).toBeUndefined();
-    expect(left).toBeLessThan(15);
-    expect(x).toBeLessThan(-1);
+  it('never fells a grown tree, however fast the car', () => {
+    for (const [variant, scale] of [[0, .9], [1, 1.1], [3, 1], [5, 1]]) {
+      const { left, x, tree } = into(130, variant, scale);
+      expect(tree.fall).toBeUndefined();
+      expect(left).toBeLessThan(40);
+      expect(x).toBeLessThan(-1);
+    }
   });
 
   it('puts the trees up again once the car is far away', () => {

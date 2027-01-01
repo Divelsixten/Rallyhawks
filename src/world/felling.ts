@@ -1,6 +1,6 @@
-// Trees give way. A sapling folds over and hardly slows the car, a young birch costs it a good part of its speed, and an old
-// spruce stands unless it is hit really hard. Whether a trunk breaks is a matter of the speed it is struck with and of its
-// thickness; the energy it takes is missing from the car afterwards. A felled tree stays down until the car is far away.
+// Small trees give way, grown ones never do. A sapling folds over and hardly slows the car, a young birch costs it more.
+// Whether a trunk breaks is a matter of the speed it is struck with and of its thickness; the energy it takes is missing
+// from the car afterwards. A felled tree stays down until the car is far away.
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3 } from 'three';
 import { events } from '../game/events';
@@ -12,11 +12,14 @@ import { TREES } from './trees';
 const LONG = 1.98, WIDE = .84;
 /** They stand up again once the car is this far away, where nobody can tell one tree from the next (m). */
 const AGAIN = 420;
+/** Trees from this height on stand whatever hits them (m). */
+export const GROWN = 8;
 /** How far over the crown lets it sink (rad from upright). */
 const DOWN = 1.49, G = 9.81;
 
-/** Speed straight at the trunk that fells it (m/s): a finger-thick one at walking pace, 15 cm radius at 50 km/h, 25 cm at 105. */
+/** Speed straight at the trunk that fells it (m/s): 5 cm radius at 10 km/h, 10 cm at 27. */
 export const fellSpeed = (radius: number): number => 7.5 * (radius / .1) ** 1.48;
+export const heightOf = (t: Tree): number => TREES[t.variant].tall * t.scale * t.stretch;
 export const trunkOf = (t: Tree): number => Math.max(.03, TREES[t.variant].trunk * t.scale);
 
 interface Fall { tree: Tree; /** Which way (rad, in the plane), how far over, and how fast. */ way: number; angle: number; speed: number; end: number; tall: number }
@@ -41,7 +44,7 @@ export class Felling {
     const { position: c, velocity: v, forward: f, right: s } = car;
     if (!(this.round.distanceToSquared(c) < 64)) {
       this.round.copy(c);
-      this.close = this.trees.filter((t) => t.solid && (t.x - c.x) ** 2 + (t.z - c.z) ** 2 < 400);
+      this.close = this.trees.filter((t) => t.solid && heightOf(t) < GROWN && (t.x - c.x) ** 2 + (t.z - c.z) ** 2 < 400);
       for (let i = this.down.length - 1; i >= 0; i--) if ((this.down[i].x - c.x) ** 2 + (this.down[i].z - c.z) ** 2 > AGAIN * AGAIN) this.raise(i);
     }
     const speed = Math.hypot(v.x, v.z);
@@ -66,7 +69,7 @@ export class Felling {
 
     // it goes the way it is pushed and off to the side on which it was struck, out of the car's way
     const side = Math.sign(aside) || 1, veer = end ? side * (.35 + Math.min(.6, r * 3)) * (Math.sign(along) || 1) : 0, way = Math.atan2(n.z, n.x) + veer;
-    const tall = TREES[t.variant].tall * t.scale * t.stretch, x = Math.cos(way), z = Math.sin(way), slope = Math.atan2(this.height(t.x + x * tall * .6, t.z + z * tall * .6) - this.height(t.x, t.z), tall * .6);
+    const tall = heightOf(t), x = Math.cos(way), z = Math.sin(way), slope = Math.atan2(this.height(t.x + x * tall * .6, t.z + z * tall * .6) - this.height(t.x, t.z), tall * .6);
     this.falling.push({ tree: t, way, angle: .03, speed: Math.min(3.2, .35 + into / tall * .55), end: Math.max(.9, Math.min(1.9, DOWN - slope)), tall });
     this.down.push(t);
     t.fall = packFall(way, .03);
