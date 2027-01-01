@@ -373,6 +373,8 @@ The settings screen is in the title menu and in the pause menu
 - **Frame-rate limit.** The game loop skips the display's frames that come too early. Auto
   quality then counts a frame as slow only when it is later than the limit allows.
 - **The debug panel** (F3) is off by default.
+- **The stutter recorder** (REC, top right; `src/hud/recorder.ts`, temporary) notes every frame of a drive: place, speed,
+  and the time for physics, car, world, mirror and picture. STOP saves a JSON file and lists the worst stutters.
 - The original had four volume rows on page 1. The web version shows all nine mix groups
   on their own page.
 

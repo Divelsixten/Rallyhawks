@@ -266,3 +266,39 @@ html, body {
 
 body.no-debug #frame-hud { display: none; }
 body.no-hud #pg-hud, body.no-hud #frame-hud { display: none; }
+
+/* Stutter recorder (temporary): src/hud/recorder.ts */
+#recorder {
+  position: fixed;
+  top: 88px;
+  right: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+#recorder button {
+  border: 0;
+  padding: 6px 12px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+
+#recorder button.on { background: var(--accent); }
+
+#recorder pre {
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 11px/1.5 ui-monospace, monospace;
+  cursor: pointer;
+}
+
+body.no-hud #recorder { display: none; }

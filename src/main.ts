@@ -12,6 +12,7 @@ import { Controls } from './input/controls';
 import { MouseLook } from './input/mouseLook';
 import { FrameHud } from './hud/frameHud';
 import { PlaygroundHud } from './hud/playgroundHud';
+import { Recorder } from './hud/recorder';
 import { createWorld, initPhysics } from './sim/physics';
 import { loadCarTuning } from './sim/tuning';
 import { noInput, Vehicle } from './sim/vehicle';
@@ -258,6 +259,7 @@ async function main() {
   camState.free = mouse;
   const pgHud = new PlaygroundHud(document.body);
   const debugHud = new FrameHud(document.body, backend);
+  const recorder = new Recorder(document.body, () => ({ backend, gpu, tier: look.qualityName, scale: look.scale, width: innerWidth, height: innerHeight, pixelRatio: renderer.getPixelRatio(), car: CAR_ID }));
   void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params, () => chase.inside).catch(() => {});
 
   addEventListener('keydown', (e) => {
@@ -308,6 +310,7 @@ async function main() {
     const frameMs = now - last, dt = Math.min(frameMs / 1000, 0.05);
     last = now;
 
+    recorder.begin(now);
     const workStart = performance.now();
     const polled = controls.poll();
     // nobody drives what they cannot see yet
@@ -334,6 +337,8 @@ async function main() {
       damage.step(stepDt);
       return inp;
     });
+
+    recorder.done('physics');
 
     // Track live air-time and briefly hold peak jump time on touchdown
     if (vehicle.airTime >= 0.25) {
@@ -384,6 +389,7 @@ async function main() {
     glazing?.step();
     model.root.updateMatrixWorld(true);
     postU.toCar.value.copy(model.root.matrixWorld).invert();
+    recorder.done('car');
 
     let maxSlip = 0;
     for (let i = 0; i < vehicle.wheels.length; i++) {
@@ -421,13 +427,16 @@ async function main() {
     }]);
     playground.ripples.update(dt, sim.renderPos.x, sim.renderPos.z, paddles);
 
+    recorder.done('world');
     const renderStart = performance.now();
     // build every shader of the chosen tier now, not in the race when a thing first comes into view
     const hideAgain = final || (rebuilt && !curtain) ? (fx.warmup(), showEverything(scene)) : null;
     mirror.render(chase.camera, dt, look.freezeShadows, rebuilt || final);
     rebuilt = false;
+    recorder.done('mirror');
     look.render();
     hideAgain?.();
+    recorder.done('picture');
     const renderMs = performance.now() - renderStart;
 
     if (auto) {
@@ -451,6 +460,11 @@ async function main() {
         + ` · code ${(performance.now() - workStart).toFixed(0)} ms · GPU ${gpuMs ? `${gpuMs.toFixed(0)} ms` : '?'} · scale ${look.scale} · ${gpu}`;
       debugHud.frame(now, innerWidth, innerHeight);
     }
+    if (recorder.on) {
+      const { x, y, z } = sim.renderPos, { render, memory } = renderer.info;
+      recorder.facts({ x, y, z, kmh: vehicle.speedKmh, gpu: gpuMs, calls: render.calls, ktris: render.triangles / 1000, programs: memory.programs, textures: memory.textures, scale: look.scale });
+    }
+    recorder.done('rest');
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
