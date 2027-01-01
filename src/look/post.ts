@@ -20,9 +20,9 @@ import { fsr1 } from 'three/examples/jsm/tsl/display/FSR1Node.js';
 import { getViewPosition } from 'three/tsl';
 import { fogPixel } from './fog';
 import { createLensDirtTexture } from './lensDirt';
+import { wetLight } from './wetLight';
 import { toCar } from './carSpace';
 import { lampLight } from './lamps';
-import { wetLight } from './wetLight';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -246,20 +246,19 @@ export class Post {
       hdr = mix(hdr, blurred.rgb, smoothstep(0.6, 2.0, r)) as V3;
     }
 
+    // ---- what puddles and wet ground mirror
+    hdr = wetLight(hdr, colour, depth, worldAt(uv() as unknown as V2).xyz as unknown as V3, quality.mirrorSteps ?? 0, !quality.postFog);
+
     // ---- height fog per pixel (low quality; otherwise the materials fog per vertex). After the DOF
     // gather, with the centre pixel's depth: the blurred far ground has nearly one fog value anyway.
     if (quality.postFog) {
       const view = getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3;
       const world = (postU.camWorld.mul(vec4(view, 1)).xyz as unknown as V3).toVar() as unknown as V3;
-      hdr = wetLight(hdr, colour, depth, world, quality.mirrorSteps ?? 0, false);
       // the headlights light the ground, the fog lies over it
       hdr = lampLight(hdr, world);
       // The sky dome leaves depth at the clear value and already includes atmospheric scattering.
       hdr = mix(fogPixel(hdr, world, postU.camPos as unknown as V3),hdr,step(postU.skyDepth, depth.r)) as V3;
-    } else {
-      const world = (postU.camWorld.mul(vec4(getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3, 1)).xyz as unknown as V3).toVar() as unknown as V3;
-      hdr = lampLight(wetLight(hdr, colour, depth, world, quality.mirrorSteps ?? 0, true), world);
-    }
+    } else hdr = lampLight(hdr, postU.camWorld.mul(vec4(getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3, 1)).xyz as unknown as V3);
 
     // ---- ambient occlusion (strong, 2.5 m)
     if (quality.ao > 0) {

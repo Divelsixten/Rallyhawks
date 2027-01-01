@@ -82,8 +82,8 @@ export const wetLight = (hdr: V3, colour: unknown, depth: unknown, world: V3, st
   If(max(weatherU.wet as unknown as N, weatherU.puddles as unknown as N).greaterThan(0), () => {
     const share = saturate(float(1).sub(picture.sample(here).level(0).a)).toVar() as unknown as N;
     If(share.greaterThan(.004), () => {
-      const eye = world.sub(postU.camPos).toVar() as unknown as V3, far = length(eye).toVar() as unknown as N;
-      const slope = (waves as unknown as (p: V2, f: N) => V2)(vec2(world.x, world.z) as unknown as V2, far);
+      const place = world.toVar() as unknown as V3, eye = place.sub(postU.camPos).toVar() as unknown as V3, far = length(eye).toVar() as unknown as N;
+      const slope = (waves as unknown as (p: V2, f: N) => V2)(vec2(place.x, place.z) as unknown as V2, far);
       const ray = reflect(eye.div(far), normalize(vec3(slope.x, 1, slope.y))).toVar() as unknown as V3;
       ray.y.assign(max(ray.y, .012));
       ray.assign(normalize(ray));
@@ -92,7 +92,7 @@ export const wetLight = (hdr: V3, colour: unknown, depth: unknown, world: V3, st
         // steps that grow: short ones for the wheel in the puddle, long ones for the trees behind it
         const start = far.mul(.012).add(.06), grow = Math.pow(55 / .1, 1 / steps), last = float(0).toVar(), t = float(start).toVar(), at = vec2(0).toVar(), ahead = float(0).toVar();
         const project = (s: N) => {
-          const c = postU.toScreen.mul(vec4(world.add(ray.mul(s)), 1)).toVar() as unknown as V4;
+          const c = postU.toScreen.mul(vec4(place.add(ray.mul(s)), 1)).toVar() as unknown as V4;
           at.assign(c.xy.div(c.w).mul(vec2(.5, -.5)).add(.5));
           ahead.assign(c.w);
         };
@@ -120,9 +120,9 @@ export const wetLight = (hdr: V3, colour: unknown, depth: unknown, world: V3, st
           t.assign(t.mul(grow));
         });
       });
-      const car = carAgainst(world, ray, !steps), sky = above(ray, float(1).sub(found) as unknown as N);
+      const car = carAgainst(place, ray, !steps), sky = above(ray, float(1).sub(found) as unknown as N);
       const mirrored = mix(mix(sky, sky.mul(.06), car.dark).add(vec3(1.6, .09, .03).mul(car.red)), seen, found).toVar() as unknown as V3;
-      out.addAssign((foggy ? fogPixel(mirrored, world, postU.camPos as unknown as V3) : mirrored).mul(share));
+      out.addAssign((foggy ? fogPixel(mirrored, place, postU.camPos as unknown as V3) : mirrored).mul(share));
     });
   });
   return out;
