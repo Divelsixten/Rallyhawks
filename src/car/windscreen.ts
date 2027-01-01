@@ -1,8 +1,10 @@
 // Fine scratches in the front windows, and the arcs the wipers have ground into the windscreen. Like in a real car they
 // are all but invisible until the sun shines through: then those that lie across the light flash up, as rings around it.
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, dot, float, max, modelWorldMatrix, normalize, positionWorld, pow, saturate, smoothstep, texture, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { attribute, cameraPosition, dot, float, max, modelWorldMatrix, mix, normalize, positionLocal, positionWorld, pow, saturate, smoothstep, step, texture, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { fogU } from '../look/fog';
+import { U } from '../look/uniforms';
+import { covers, DAMP_MUD, dirtU, DRY_MUD, splashes } from './dirt';
 import type { N, V2, V3, V4 } from '../world/vegetation';
 
 /** Metres one repeat of the scratches covers. */
@@ -38,10 +40,10 @@ function scratches(r: () => number): THREE.CanvasTexture {
   return t;
 }
 
-/** The front panes of a car's glass, a few millimetres inside it. `glass` must stand in the car's own coordinates. */
-export function scratchedGlass(glass: THREE.Mesh, r: () => number = Math.random): THREE.Mesh {
+/** The panes of a car's glass from `behind` metres on, moved inwards by `inset`. `glass` must stand in the car's own coordinates. */
+function panes(glass: THREE.Mesh, behind: number, inset: number): THREE.BufferGeometry {
   glass.updateWorldMatrix(true, false);
-  const from = glass.geometry, at = from.getAttribute('position'), index = from.index!, pos: number[] = [], uv: number[] = [], T: number[] = [], B: number[] = [], wiped: number[] = [];
+  const from = glass.geometry, at = from.getAttribute('position'), index = from.index!, pos: number[] = [], uv: number[] = [], T: number[] = [], B: number[] = [], wiped: number[] = [], out: number[] = [];
   const p = [0, 1, 2].map(() => new THREE.Vector3()), n = new THREE.Vector3(), e = new THREE.Vector3(), mid = new THREE.Vector3(), t = new THREE.Vector3(), b = new THREE.Vector3(), seen = new Set<string>();
   const low = new THREE.Vector3(.822, .941, 0);
   for (let i = 0; i < index.count; i += 3) {
@@ -49,23 +51,76 @@ export function scratchedGlass(glass: THREE.Mesh, r: () => number = Math.random)
     mid.copy(p[0]).add(p[1]).add(p[2]).divideScalar(3);
     n.subVectors(p[1], p[0]).cross(e.subVectors(p[2], p[0])).normalize();
     const key = mid.toArray().map((v) => v.toFixed(3)).join(); // both sides of a pane may be there
-    if (mid.x < -.45 || seen.has(key)) continue;
+    if (mid.x < behind || seen.has(key)) continue;
     seen.add(key);
-    const front = Math.abs(n.x) > Math.abs(n.z);
-    if (front) { t.set(0, 0, 1); b.set(-.559, .394, 0).normalize(); } else { t.set(1, 0, 0); b.set(0, 1, 0); }
+    const across = Math.abs(n.x) > Math.abs(n.z), front = across && mid.x > 0;
+    if (front) { t.set(0, 0, 1); b.set(-.559, .394, 0).normalize(); } else { t.set(across ? 0 : 1, 0, across ? 1 : 0); b.set(0, 1, 0); }
     e.set(-.1, .95, 0).sub(mid);
     if (e.dot(n) < 0) n.negate();
     for (const v of p) {
-      uv.push(front ? v.z : v.x, front ? e.subVectors(v, low).dot(b) : v.y);
-      v.addScaledVector(n, .004);
+      uv.push(across ? v.z : v.x, front ? e.subVectors(v, low).dot(b) : v.y);
+      v.addScaledVector(n, inset);
       pos.push(...v.toArray());
       T.push(...t.toArray());
       B.push(...b.toArray());
       wiped.push(front ? 1 : 0);
+      out.push(-n.x, -n.y, -n.z);
     }
   }
   const g = new THREE.BufferGeometry();
-  for (const [name, list, size] of [['position', pos, 3], ['uv', uv, 2], ['aRight', T, 3], ['aUp', B, 3], ['aWiped', wiped, 1]] as const) g.setAttribute(name, new THREE.Float32BufferAttribute(list, size));
+  for (const [name, list, size] of [['position', pos, 3], ['normal', out, 3], ['uv', uv, 2], ['aRight', T, 3], ['aUp', B, 3], ['aWiped', wiped, 1]] as const) g.setAttribute(name, new THREE.Float32BufferAttribute(list, size));
+  return g;
+}
+
+/**
+ * Dust, mud, drops and grass on all windows, seen from both sides. The wipers keep their arcs on the windscreen nearly
+ * clean, so that the road stays in sight however dirty the rest gets.
+ */
+export function dirtyGlass(glass: THREE.Mesh): THREE.Mesh {
+  const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }), map = splashes(), own = dirtU.glass as unknown as V4;
+  const q = varying(attribute('uv', 'vec2')) as unknown as V2, wiped = varying(attribute('aWiped', 'float')) as unknown as N, at = positionLocal as unknown as V3;
+  const cloud = texture(map, q.div(.8)) as unknown as V4, fine = texture(map, q.div(.33).add(.43)) as unknown as V4;
+  // the blades' arcs, and the ridge of dirt they push to their ends
+  let swept = float(0) as unknown as N, ridge = float(0) as unknown as N;
+  for (const [x, y, r0, r1] of WIPERS) {
+    const far = q.sub(vec2(x, y)).length().add(cloud.y.sub(.5).mul(.008));
+    swept = max(swept, smoothstep(r0 - .01, r0 + .01, far).mul(smoothstep(r1 - .004, r1 + .006, far).oneMinus())) as unknown as N;
+    ridge = max(ridge, smoothstep(.002, .016, far.sub(r1 + .008).abs()).oneMinus()) as unknown as N;
+  }
+  swept = swept.mul(wiped) as unknown as N;
+  ridge = ridge.mul(wiped).mul(swept.oneMinus()) as unknown as N;
+  const keep = swept.mul(.86).oneMinus().toVar() as unknown as N;
+  // more at the back and low down, like on the body
+  const rear = smoothstep(-1.1, -1.5, at.x), low = smoothstep(.85, 1.25, at.y).oneMinus(), reach = rear.mul(.45).add(low.mul(.35)).add(wiped.mul(.3)).add(.62).toVar() as unknown as N;
+  const wet = own.z.mul(mix(float(1), float(.55), swept)) as unknown as N;
+  const dust = saturate(own.x.mul(reach).mul(cloud.y.mul(.9).add(fine.y.mul(.5)).add(.2))).mul(keep).add(ridge.mul(own.x).mul(.35)).mul(wet.mul(.8).oneMinus()).min(.9) as unknown as N;
+  const mud = covers(max(cloud.x, fine.x.mul(.94)).add(fine.y.sub(.5).mul(.2)) as unknown as N, own.y.mul(reach).mul(mix(float(.7), float(.16), swept)).add(ridge.mul(own.y).mul(.25)) as unknown as N);
+  const grass = covers((texture(map, q.div(vec2(.9, .2)).add(.21)) as unknown as V4).x as unknown as N, own.w.mul(reach).mul(keep).mul(.28) as unknown as N, .02);
+  // drops sit still, and a few run back with the wind
+  const run = dirtU.run as unknown as N, still = texture(map, q.div(.3)) as unknown as V4, lane = texture(map, q.div(vec2(.35, .9)).sub(vec2(wiped.oneMinus().mul(run).mul(-1), wiped.mul(run)))) as unknown as V4;
+  const sit = covers(still.z as unknown as N, wet.mul(.85) as unknown as N, .12), flow = covers(lane.z as unknown as N, wet.mul(.5) as unknown as N, .1), drop = max(sit, flow) as unknown as N;
+  // a drop is bright at its foot and dark at its top, like a lens
+  const shade = smoothstep(-.12, .12, (texture(map, q.div(.3).add(vec2(0, .008))) as unknown as V4).z.sub((texture(map, q.div(.3).sub(vec2(0, .008))) as unknown as V4).z)) as unknown as N;
+
+  // dirt on a window is lit from outside and shines through a little towards the inside
+  const view = normalize((positionWorld as unknown as V3).sub(cameraPosition)) as unknown as V3, sun = fogU.toSun as unknown as V3, n = varying(modelWorldMatrix.mul(vec4(attribute('normal', 'vec3') as unknown as V3, 0)).xyz) as unknown as V3;
+  const day = (U.skyColor as unknown as V3).mul(.75).add(vec3(1, .86, .66).mul(saturate(dot(normalize(n), sun)).mul(.75))) as unknown as V3, glow = pow(saturate(dot(view, sun)), 6).mul(.5).add(1);
+  const soil = mix(DRY_MUD, DAMP_MUD, saturate(wet.mul(1.5))).mul(fine.y.add(.5)), green = mix(vec3(.16, .2, .06), vec3(.45, .38, .18), cloud.y);
+  const solid = max(mud, grass).toVar() as unknown as N, tone = mix(mix((dirtU.tone as unknown as V3).mul(glow), soil, mud), green, grass).mul(day) as unknown as V3;
+  const water = (U.skyColor as unknown as V3).mul(mix(float(.35), float(1.5), shade)) as unknown as V3, a = max(dust.mul(.82), solid.mul(.94)).toVar() as unknown as N, over = drop.mul(.42).mul(solid.oneMinus()).toVar() as unknown as N;
+  // all of it lies on the outer side: behind the sun strip the driver sees no more of it than a faint shadow
+  const covered = step(0, dot(view, normalize(n))).mul(step(STRIP, q.y)).mul(step(.5, wiped)) as unknown as N;
+  mat.opacityNode = a.add(over.mul(a.oneMinus())).mul(covered.mul(.88).oneMinus());
+  mat.colorNode = mix(tone, water, over.div(max(a.add(over), .001))).mul(covered.mul(.9).oneMinus()) as unknown as V3;
+  const mesh = new THREE.Mesh(panes(glass, -9, -.003), mat);
+  mesh.name = 'window-dirt';
+  mesh.renderOrder = 4;
+  return mesh;
+}
+
+/** Scratches on the front panes, a few millimetres inside them. */
+export function scratchedGlass(glass: THREE.Mesh, r: () => number = Math.random): THREE.Mesh {
+  const g = panes(glass, -.45, .004);
 
   const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
   const world = (name: string) => varying(modelWorldMatrix.mul(vec4(attribute(name, 'vec3') as unknown as V3, 0)).xyz) as unknown as V3;

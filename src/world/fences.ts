@@ -2,6 +2,7 @@
 // is, takes a little speed, and stands again once the car is far away. So no panel needs a collider.
 import * as THREE from 'three/webgpu';
 import { events } from '../game/events';
+import { CABIN, HULL, keepOutside } from '../look/carSpace';
 import type { Vehicle } from '../sim/vehicle';
 import { Mesher, PAINT, TIN, WOOD, type Rgb } from './mesher';
 import { mulberry32, noise } from './relief';
@@ -103,6 +104,39 @@ export function gate(m: Mesher, w: number, paint: Rgb, roofed: boolean): void {
   if (roofed) for (const side of [0, Math.PI]) m.at(0, h + .52, 0, side, () => { m.box(0, 0, .22, w + .5, .025, .46, TIN, OLD, 'z'); }, .5);
 }
 
+/** Kilograms of a piece: a slat weighs half a kilo, a thick board three. */
+const weight = ({ x, y, z }: THREE.Vector3) => x * y * z * 650;
+const axis = new THREE.Vector3(), away = new THREE.Vector3(), rel = new THREE.Vector3(), side = new THREE.Vector3();
+/** A piece in the air glances off the car: light ones are flung off, heavy ones thud and slide over it. Returns how hard (kg m/s). */
+export function bounce(b: Pick<Bit, 'p' | 'v' | 'q' | 'spin' | 'size'>, car: Pick<Vehicle, 'position' | 'velocity' | 'forward' | 'right'>, dt: number): number {
+  const up = side.crossVectors(car.right, car.forward), axes = [car.forward, up, car.right], light = 1 / (1 + weight(b.size) * 1.5);
+  let blow = 0;
+  for (const [mid, half] of [HULL, CABIN]) {
+    rel.subVectors(b.v, car.velocity);
+    away.subVectors(b.p, car.position);
+    let face = -1, out = 1, deep = 0, since = Infinity;
+    for (let k = 0; k < 3; k++) {
+      const a = axes[k], reach = half[k] + ([[1, 0, 0, b.size.x], [0, 1, 0, b.size.y], [0, 0, 1, b.size.z]] as const).reduce((sum, [x, y, z, s]) => sum + Math.abs(axis.set(x, y, z).applyQuaternion(b.q).dot(a)) * s / 2, 0), at = away.dot(a) - mid[k], depth = reach - Math.abs(at);
+      if (depth <= 0) { face = -1; break; }
+      // it came in through the face it crossed last; nothing comes up through the floor
+      const sign = k === 1 ? 1 : Math.sign(at) || 1, real = k === 1 ? reach - at : depth, time = real / Math.max(-rel.dot(a) * sign, .6);
+      if (time < since) { since = time; face = k; out = sign; deep = real; }
+    }
+    if (face < 0) continue;
+    b.p.addScaledVector(axes[face], out * Math.min(deep, Math.max(.05, rel.length() * dt * 1.5)));
+    // bonnet and windscreen slope, so what meets them goes up and over
+    axis.copy(axes[face]).multiplyScalar(out);
+    if (!face && out > 0) axis.addScaledVector(up, mid === CABIN[0] ? 1.5 : .9).normalize();
+    const into = rel.dot(axis);
+    if (into >= 0) continue;
+    blow = Math.max(blow, -into * weight(b.size));
+    b.v.addScaledVector(axis, -into * (1 + .15 + .5 * light));
+    b.v.addScaledVector(rel.addScaledVector(axis, -into), -.06);
+    b.spin.addScaledVector(axis.cross(rel), .25 * light).clampLength(0, 8 + 22 * light);
+  }
+  return blow;
+}
+
 export class Fences {
   private readonly panels: Panel[] = [];
   private readonly drawn = new Map<string, THREE.InstancedMesh[]>();
@@ -110,17 +144,21 @@ export class Fences {
   private readonly bits: Bit[] = [];
   /** Pieces in the air and on the ground, by what they are made of. */
   private readonly flying: Record<'wood' | 'paint' | 'tin', THREE.InstancedMesh>;
+  /** Seconds since a piece last knocked on the car. */
+  private quiet = 1;
   private readonly o = new THREE.Object3D();
   private readonly near = new THREE.Vector3();
 
   constructor(detail: THREE.DataTexture) {
     this.material = villageMaterial(detail, true);
+    const loose = villageMaterial(detail, true);
+    keepOutside(loose);
     const pieces = (surface: number, tint: Rgb) => {
       const m = new Mesher(mulberry32(5));
       m.box(0, 0, 0, 1, 1, 1, surface, tint);
       const [g] = m.build();
       g.setAttribute('aPaint', new THREE.InstancedBufferAttribute(new Float32Array(BITS * 3).fill(1), 3));
-      const mesh = new THREE.InstancedMesh(g, this.material, BITS);
+      const mesh = new THREE.InstancedMesh(g, loose, BITS);
       mesh.count = 0;
       mesh.castShadow = true;
       mesh.frustumCulled = false;
@@ -192,7 +230,7 @@ export class Fences {
       this.burst(p, v);
       events.emit('breakable', { pos: this.near.set(p.x, p.y + .5, p.z).clone(), mesh: p.kind, category: 'fence', reaction: 'fly', speed: car.speedKmh, sound: p.kind === 'iron' ? 'iron' : 'wood', volume: Math.min(1, .3 + speed / 18), pitch: PITCH[p.kind] });
     }
-    this.fly(dt);
+    this.fly(car, dt);
   }
 
   private burst(p: Panel, v: THREE.Vector3): void {
@@ -210,8 +248,9 @@ export class Fences {
     }
   }
 
-  private fly(dt: number): void {
+  private fly(car: Vehicle, dt: number): void {
     const { bits, flying, o } = this;
+    this.quiet += dt;
     const meshes = Object.values(flying);
     if (!bits.length && meshes.every((m) => !m.count)) return;
     const turn = new THREE.Quaternion();
@@ -220,6 +259,8 @@ export class Fences {
       if ((b.life -= dt) <= 0) { bits.splice(i, 1); continue; }
       b.v.y -= 9.8 * dt;
       b.p.addScaledVector(b.v, dt);
+      const blow = b.p.distanceToSquared(car.position) < 16 ? bounce(b, car, dt) : 0;
+      if (blow > 5 && this.quiet > .1) { this.quiet = 0; events.emit('thump', { strength: Math.min(.5, blow / 60) }); }
       if (b.p.y < b.floor && b.v.y < 0) {
         b.p.y = b.floor;
         b.v.set(b.v.x * .55, Math.abs(b.v.y) > 1.5 ? -b.v.y * .3 : 0, b.v.z * .55);

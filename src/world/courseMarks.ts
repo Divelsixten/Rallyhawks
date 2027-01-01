@@ -57,7 +57,7 @@ function finishBanner(width: number) {
   return face;
 }
 
-export function courseMarks({ loop, crests, village, bridge }: Course, ground: Ground, soil: [number, number]) {
+export function courseMarks({ loop, crests, village, bridge }: Course, ground: Ground, soil: [number, number], railed: (s: number, side: number) => boolean = () => false) {
   const group = new THREE.Group();
   group.name = 'course-marks';
   const posts: THREE.Matrix4[] = [], colours: THREE.Color[] = [];
@@ -133,7 +133,7 @@ export function courseMarks({ loop, crests, village, bridge }: Course, ground: G
     if (s.s>soil[0]-20 && s.s<soil[1]+20 || s.s>village[0]-15 && s.s<village[1]+15) continue;
     for (const side of [-1,1]) {
       const low=(l:number) => s.y-ground(s.x-s.tz*side*(s.half+l),s.z+s.tx*side*(s.half+l));
-      if (low(15)<2.2) continue;
+      if (low(15)<2.2 || railed(s.s,side)) continue;
       station(s,side*(s.half+1.25));
       box(0,.36,0,.17,1.0,.17,chalk);
       box(0,.7,0,.176,.16,.176,carbon);

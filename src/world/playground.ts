@@ -8,6 +8,7 @@ import type { SurfaceQuery, Vehicle } from '../sim/vehicle';
 import { PathIndex, squareEdge, buildCourse, type Course, type CourseData, type Nearest } from './course';
 import { Airfield } from './airfield';
 import { Boulders } from './boulders';
+import { railed, railRuns, Rails, type RailRun } from './rails';
 import { courseMarks } from './courseMarks';
 import { Deadwood } from './deadwood';
 import { forestAt, plantForest, type Tree } from './forest';
@@ -214,7 +215,7 @@ function tread(maskTex: THREE.DataTexture, worn: Village['worn']): void {
 }
 
 /** Finish gate, corner chevrons, weathered outcrops and loose gravel on the verges. */
-function buildSteppeScenery(course: Course, soil: [number, number], baked: BakedField, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
+function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRun[], baked: BakedField, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
   const group = new THREE.Group();
   group.name = 'steppe-scenery';
   const rng = mulberry32(7875), ROCKS = 90;
@@ -226,7 +227,7 @@ function buildSteppeScenery(course: Course, soil: [number, number], baked: Baked
   const inVillage = (x: number, z: number) => loop.some((s) =>
     s.s > course.village[0] - 20 && s.s < course.village[1] + 20 && Math.hypot(s.x - x, s.z - z) < 60);
   const barren = (x: number, z: number, gap: number) => clear(x, z) < gap || height(x, z) < WATER_Y + 1.2 || inVillage(x, z);
-  group.add(courseMarks(course, height, soil));
+  group.add(courseMarks(course, height, soil, railed(runs, course.length)));
 
   // The rocks have colliders, so they keep their own PRNG stream. Small scree
   // and leaf variations use an independent stream and never add colliders.
@@ -391,6 +392,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const airfield = new Airfield(soil.track, heightAt, detail, rapier, world);
   tread(baked.maskTex, [...village.worn, ...airfield.worn]);
   const wayside = new Wayside(course, dem.course, heightAt, [main, forks], detail, rapier, world);
+  const runs = railRuns(course, forest, heightAt), rails = new Rails(course, runs, heightAt, [forks], detail, rapier, world);
   const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
   const ripples = new Ripples(), lake = buildLake(ground, reach * .75, ripples);
   const shore = buildShore(heightAt, [main, forks], course.bridge, detail, rapier, world);
@@ -398,11 +400,12 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     terrain.group,
     ...soilGrounds.map((g) => g.group),
     wayside.group,
+    rails.group,
     buildPanorama(HALF_WORLD, DEM_RES / PANORAMA_STEP, heightAt, horizon, woods, reach, detail),
     new Bridge(course, heightAt, detail, rapier, world).group,
     shore.group,
     lake,
-    buildSteppeScenery(course, forest, baked, rapier, world),
+    buildSteppeScenery(course, forest, runs, baked, rapier, world),
   );
 
   const surfaceAt: SurfaceQuery = (_c, _f, point): Surface => {
@@ -426,10 +429,12 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
       terrain.update(camera.position);
       for (const g of soilGrounds) g.update(camera.position);
       wayside.update(camera.position);
+      rails.update(camera.position);
     },
     collide: (car, dt) => {
       village.collide(car, dt);
       wayside.collide(car, dt);
+      rails.collide(car, dt);
       boulders.update(car, dt);
       const v = car.body.linvel(), up = soil.hop(car.wheels, v, dt);
       if (up) car.body.setLinvel({ x: v.x, y: Math.max(v.y, 0) + up, z: v.z }, true);
