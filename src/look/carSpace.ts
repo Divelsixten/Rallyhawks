@@ -1,6 +1,7 @@
 // The inside of the car as a box, so that water, grass, stones and flying bits that reach through its floor are not drawn.
 import * as THREE from 'three/webgpu';
-import { abs, max, positionWorld, select, uniform, vec3, vec4 } from 'three/tsl';
+import { abs, max, positionWorld, select, vec3, vec4 } from 'three/tsl';
+import { uniform } from './shared';
 
 type V3 = THREE.Node<'vec3'>;
 /** World to car. */

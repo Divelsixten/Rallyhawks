@@ -11,8 +11,8 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, abs, clamp, dot, exp, float, frameId, length, log2, max, min, mix, pass, perspectiveDepthToViewZ, pow, rand, rtt, step,
-  saturate, select, smoothstep, texture, uniform, uv, vec2, vec3, vec4,
-} from 'three/tsl';
+  saturate, select, smoothstep, texture, uv, vec2, vec3, vec4,} from 'three/tsl';
+import { uniform } from './shared';
 import { ao } from 'three/examples/jsm/tsl/display/GTAONode.js';
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
 import { fxaa } from 'three/examples/jsm/tsl/display/FXAANode.js';

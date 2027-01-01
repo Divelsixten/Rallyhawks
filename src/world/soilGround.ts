@@ -16,7 +16,7 @@ const PLAIN_REACH = 75; // m: on the low tier the plain ribbon takes over from h
 const AHEAD = 14, FORGET = 100; // m: when a finer level is built before it is needed, and when it is dropped
 const BEHIND = 18; // tiles of the ring kept behind the camera; the rest lies ahead
 const NEAR = 260; // m: a road further away needs no height map
-const GROUP = 16; // tiles per plain mesh
+const GROUP = 40; // tiles per plain mesh
 
 interface Chunk { x: number; y: number; z: number; levels: (THREE.Mesh | null)[] }
 type Height = (x: number, z: number) => number;

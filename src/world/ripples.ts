@@ -2,7 +2,7 @@
 // water ahead of them and leave a hollow behind; the waves run on, cross and die away, and foam stays where it was
 // churned up. lake.ts reads the map. The physics does not know about it.
 import * as THREE from 'three/webgpu';
-import { uniform } from 'three/tsl';
+import { uniform } from '../look/shared';
 import { mulberry32 } from './relief';
 
 export const TANK = 128, TANK_CELL = .125;

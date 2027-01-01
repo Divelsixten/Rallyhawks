@@ -1,7 +1,8 @@
 // The sky: a photographed evening with real clouds (tools/convert/sky.py), turned so that its sun stands where the
 // game's sun does, warmed to the light on the land and closed at the horizon by the same haze.
 import * as THREE from 'three/webgpu';
-import { atan, asin, cameraPosition, dot, exp, float, max, mix, normalize, positionWorld, pow, saturate, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl';
+import { atan, asin, cameraPosition, dot, exp, float, max, mix, normalize, positionWorld, pow, saturate, smoothstep, texture, vec2, vec3 } from 'three/tsl';
+import { uniform } from '../look/shared';
 import { publicUrl } from '../data';
 import { GOLD, fogU } from '../look/fog';
 

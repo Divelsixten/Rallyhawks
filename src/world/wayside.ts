@@ -51,7 +51,7 @@ function pole(kind: number): THREE.BufferGeometry {
 }
 
 /** Fence panels are drawn in parts of this many metres of road, up to FAR from the camera. */
-const PART = 170, FAR = 330;
+const PART = 340, FAR = 330;
 
 export class Wayside {
   readonly group: THREE.Group;

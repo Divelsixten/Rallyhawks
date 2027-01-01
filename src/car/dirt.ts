@@ -2,7 +2,8 @@
 // from damp earth, torn grass, water. Driving dries it, the ford washes it off. The numbers are here; how they look on
 // paint and tyres is further down, on the windows in windscreen.ts.
 import * as THREE from 'three/webgpu';
-import { attribute, cross, dFdx, dFdy, float, materialColor, materialMetalness, materialRoughness, max, mix, normalize, saturate, select, smoothstep, step, texture, uniform, varying, vec2, vec3 } from 'three/tsl';
+import { attribute, cross, dFdx, dFdy, float, materialColor, materialMetalness, materialRoughness, max, mix, normalize, saturate, select, smoothstep, step, texture, varying, vec2, vec3 } from 'three/tsl';
+import { uniform } from '../look/shared';
 import { mulberry32, noise } from '../world/relief';
 import type { N, V2, V3, V4 } from '../world/vegetation';
 

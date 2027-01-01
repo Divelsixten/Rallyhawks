@@ -1,7 +1,7 @@
 // The shared look uniforms: the web counterpart of the original's material parameter collection.
 // Every material reads them; the condition (conditions.json) and the camera write them.
 import * as THREE from 'three/webgpu';
-import { uniform } from 'three/tsl';
+import { uniform } from './shared';
 
 /** Surfaces with a per-condition grade: [r, g, b] multiplier and saturation. */
 export const TINTED = ['Grass', 'Gravel', 'Tarmac', 'Dirt', 'Rock', 'Water', 'Foliage', 'Flat'] as const;

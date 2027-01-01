@@ -2,8 +2,8 @@
 import * as THREE from 'three/webgpu';
 import {
   attribute, cameraPosition, cameraViewMatrix, dot, float, fract, length, max, mix, normalize, positionGeometry, positionWorld,
-  saturate, sin, smoothstep, specularColor, specularColorBlended, specularF90, texture, time, uniform, uv, vec2, vec3, vec4,
-} from 'three/tsl';
+  saturate, sin, smoothstep, specularColor, specularColorBlended, specularF90, texture, time, uv, vec2, vec3, vec4,} from 'three/tsl';
+import { uniform } from '../look/shared';
 import { fogU } from '../look/fog';
 import { carShade } from './meadow';
 import { mulberry32 } from './relief';

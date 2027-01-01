@@ -1,5 +1,6 @@
 // The old wooden bridge to the island: crooked piles, sagging beams, grey planks of every width, patched where they
 // broke, and boards laid lengthwise where the wheels run. Only the look is crooked: wheels roll on smooth colliders.
+import { inSight } from './sight';
 import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { attribute, float, fract, length as size, max, mix, normalWorld, positionGeometry, positionWorld, saturate, sin, smoothstep, texture, varying, vec2, vec3 } from 'three/tsl';
@@ -89,14 +90,18 @@ function weathered(detail: THREE.DataTexture, kind: Kind): THREE.MeshLambertNode
 
 export class Bridge {
   readonly group = new THREE.Group();
+  private readonly middle: { x: number; y: number; z: number };
+  private readonly half: number;
 
-  constructor({ loop, length, bridge: [from, to] }: Course, bed: (x: number, z: number) => number, detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
+  constructor({ loop, length, bridge: [from, to] }: Course, private readonly bed: (x: number, z: number) => number, detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
     this.group.name = 'bridge';
     const r = mulberry32(2203), o = new THREE.Object3D(), parts: Record<Kind, Piece[][]> = { plank: Array.from({ length: KINDS }, () => []), log: Array.from({ length: KINDS }, () => []) };
     const at = (s: number) => {
       const u = s / length * loop.length, i = Math.floor(u), t = u - i, a = loop[i], b = loop[(i + 1) % loop.length], mix1 = (k: 'x' | 'y' | 'z' | 'tx' | 'tz' | 'half') => a[k] + (b[k] - a[k]) * t;
       return { x: mix1('x'), y: mix1('y'), z: mix1('z'), tx: mix1('tx'), tz: mix1('tz'), wide: mix1('half') + .35 };
     };
+    this.middle = at((from + to) / 2);
+    this.half = (to - from) / 2 + 6;
     /** A piece `l` metres right of the centre with its middle `up` over the deck; turned about its own axes in degrees. */
     const put = (kind: Kind, s: number, l: number, up: number, scale: [number, number, number], shade: number, turn: [x: number, y: number, z: number] = [0, 0, 0], deck = 0) => {
       const f = at(s), d = Math.PI / 180;
@@ -181,4 +186,7 @@ export class Bridge {
       });
     }
   }
+
+  /** After the camera moved: nothing is drawn behind a hill. */
+  update(eye: THREE.Vector3): void { this.group.visible = inSight(this.bed, eye, this.middle.x, this.middle.z, this.half, this.middle.y + 3); }
 }

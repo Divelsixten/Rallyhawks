@@ -2,7 +2,8 @@
 // follows the car, nothing within the start distance, and a directional in-scatter toward the sun
 // (strong at sunset). A port of the original engine's height-fog line integral, as a scene fogNode.
 import * as THREE from 'three/webgpu';
-import { Fn, abs, cameraPosition, dot, exp2, float, length, max, min, output, positionWorld, pow, saturate, select, uniform, vec4 } from 'three/tsl';
+import { Fn, abs, cameraPosition, dot, exp2, float, length, max, min, output, positionWorld, pow, saturate, select, vec4 } from 'three/tsl';
+import { uniform } from './shared';
 
 type V3 = THREE.Node<'vec3'>;
 

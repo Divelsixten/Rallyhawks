@@ -149,6 +149,9 @@ export class Fences {
   private quiet = 1;
   private readonly o = new THREE.Object3D();
   private readonly near = new THREE.Vector3();
+  /** The panels worth a look while the car is within 15 m of `round`, and all that are down. */
+  private close: Panel[] = [];
+  private readonly round = new THREE.Vector3(Infinity, 0, 0);
 
   constructor(detail: THREE.DataTexture) {
     this.material = forCopies(villageMaterial(detail, true));
@@ -210,8 +213,13 @@ export class Fences {
   get broken(): number { return this.panels.filter((p) => p.down).length; }
 
   update(car: Vehicle, dt: number): void {
-    const { position: c, velocity: v, forward: f, right: s } = car, speed = v.length(), ahead = Math.min(speed * dt * 1.6, 1.2) + .06;
-    for (const p of this.panels) {
+    const { position: c, velocity: v, forward: f, right: s } = car;
+    if (this.round.distanceToSquared(c) > 15 * 15) {
+      this.round.copy(c);
+      this.close = this.panels.filter((p) => p.down || (p.x - c.x) ** 2 + (p.z - c.z) ** 2 < 21 * 21);
+    }
+    const speed = v.length(), ahead = Math.min(speed * dt * 1.6, 1.2) + .06;
+    for (const p of this.close) {
       const dx = p.x - c.x, dz = p.z - c.z, far = dx * dx + dz * dz;
       if (p.down) { if (far > AGAIN * AGAIN) this.show(p, true); continue; }
       if (far > 25 || c.y - p.y > HEIGHT[p.kind] || p.y - c.y > 1.8) continue;

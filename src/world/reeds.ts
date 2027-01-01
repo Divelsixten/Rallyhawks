@@ -14,6 +14,7 @@ import { U } from '../look/uniforms';
 import { mulberry32 } from './relief';
 import { WIND, carContact, gustAt, type N, type V2, type V3, type V4 } from './vegetation';
 import { keepOutside } from '../look/carSpace';
+import { inSight } from './sight';
 
 export interface Clump { x: number; y: number; z: number; yaw: number; wide: number; tall: number; tone: number; hue: number }
 type P = [number, number, number];
@@ -160,7 +161,7 @@ export class Reeds {
   /** What the eye sees. The mirror has a plain stand of its own: its picture is small and the waves break it up. */
   readonly models = new THREE.Group();
   private mirrored?: Stand;
-  private readonly cells: { x: number; z: number; clumps: Clump[] }[] = [];
+  private readonly cells: { x: number; z: number; top: number; clumps: Clump[]; seen: boolean; from: THREE.Vector3 }[] = [];
   private readonly shapes = ([0, 1, 2] as const).map((d) => reedGeometry(d, 7741));
   private stands: Stand[] = [];
   private reach = [0, 0];
@@ -168,7 +169,7 @@ export class Reeds {
   private readonly clip = new THREE.Matrix4();
   private readonly ball = new THREE.Sphere();
 
-  constructor(private readonly clumps: Clump[]) {
+  constructor(private readonly clumps: Clump[], private readonly height: (x: number, z: number) => number = () => -Infinity) {
     this.group.name = 'reeds';
     this.group.add(this.models);
     const cells = new Map<string, Clump[]>();
@@ -176,7 +177,7 @@ export class Reeds {
       const key = Math.floor(q.x / CELL) + ',' + Math.floor(q.z / CELL), list = cells.get(key);
       if (list) list.push(q); else cells.set(key, [q]);
     }
-    for (const [key, list] of cells) { const [i, j] = key.split(',').map(Number); this.cells.push({ x: (i + .5) * CELL, z: (j + .5) * CELL, clumps: list }); }
+    for (const [key, list] of cells) { const [i, j] = key.split(',').map(Number); this.cells.push({ x: (i + .5) * CELL, z: (j + .5) * CELL, top: Math.max(...list.map((q) => q.y + 3.2 * q.tall)), clumps: list, seen: true, from: new THREE.Vector3(Infinity, 0, 0) }); }
     this.setQuality({ spacing: 1, reach: 1 });
   }
 
@@ -202,6 +203,11 @@ export class Reeds {
       this.ball.center.set(cell.x, 1, cell.z);
       this.ball.radius = CELL * .71 + 1.5;
       if (!this.frustum.intersectsSphere(this.ball)) continue;
+      if (cell.from.distanceTo(eye) > 3) {
+        cell.from.copy(eye);
+        cell.seen = inSight(this.height, eye, cell.x, cell.z, CELL * .71, cell.top);
+      }
+      if (!cell.seen) continue;
       for (const q of cell.clumps) all.push(q);
       const far = Math.hypot(cell.x - eye.x, cell.z - eye.z) - CELL * .71;
       if (far > mid) { for (const q of cell.clumps) lists[2].push(q); continue; }

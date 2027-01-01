@@ -1,7 +1,8 @@
 // The lake's mirror: the world drawn once more, seen from below the water, into a small picture that lake.ts lays over
 // its waves. It only runs while there is water in front of the camera.
 import * as THREE from 'three/webgpu';
-import { float, screenUV, texture, uniform, vec2 } from 'three/tsl';
+import { float, screenUV, texture, vec2 } from 'three/tsl';
+import { uniform } from './shared';
 import { CAR_LAYER } from './shadows';
 
 /** What only the mirror shall see sits on this layer alone. */

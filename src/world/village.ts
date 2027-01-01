@@ -12,6 +12,7 @@ import { CLOTH, Mesher, PAINT, TIN, WOOD, type Rgb } from './mesher';
 import { loadProps, pedestal, PEDESTAL, PROPS, shop, type Prop, type Spot } from './square';
 import { mulberry32 } from './relief';
 import { WATER_Y } from './terrain';
+import { inSight } from './sight';
 import { chimneySmoke, villageMaterial } from './villageLook';
 
 /** Metres from the road's edge to the fences. */
@@ -30,12 +31,12 @@ export class Village {
   readonly trees: Tree[] = [];
   /** Where the downloaded models stand. */
   readonly spots: Spot[] = [];
-  private readonly lots: { near: THREE.Mesh; far: THREE.Mesh; x: number; z: number }[] = [];
+  private readonly lots: { near: THREE.Mesh; far: THREE.Mesh; x: number; z: number; wide: number; top: number }[] = [];
   private readonly settled = new THREE.Vector3(Infinity, 0, 0);
   private reach = 80;
   private readonly fences: Fences;
 
-  constructor(course: Course, height: (x: number, z: number) => number, roads: PathIndex[], private readonly detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
+  constructor(course: Course, private readonly height: (x: number, z: number) => number, roads: PathIndex[], private readonly detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
     this.group.name = 'village';
     const r = mulberry32(911), { loop, length, village: [from, to], square } = course, wood = villageMaterial(detail), tops: THREE.Vector3[] = [];
     const fences = this.fences = new Fences(detail);
@@ -71,9 +72,10 @@ export class Village {
         mesh.castShadow = mesh.receiveShadow = true;
         this.group.add(mesh);
         return mesh;
-      }), { x, z } = near.geometry.boundingSphere!.center;
+      }), { center: { x, z }, radius: wide } = near.geometry.boundingSphere!;
+      near.geometry.computeBoundingBox();
       near.visible = false;
-      this.lots.push({ near, far, x, z });
+      this.lots.push({ near, far, x, z, wide, top: near.geometry.boundingBox!.max.y });
       m = new Mesher(r);
     };
     /** Something small at x, z on the ground, if there is room. */
@@ -232,9 +234,12 @@ export class Village {
 
   /** After the camera moved: carvings, single boards and small things only close by. */
   update({ position: eye }: THREE.Camera): void {
-    if (Math.hypot(this.settled.x - eye.x, this.settled.z - eye.z) < 3) return;
+    if (this.settled.distanceTo(eye) < 3) return;
     this.settled.copy(eye);
-    for (const l of this.lots) l.far.visible = !(l.near.visible = Math.hypot(l.x - eye.x, l.z - eye.z) < this.reach);
+    for (const l of this.lots) {
+      l.near.visible = Math.hypot(l.x - eye.x, l.z - eye.z) < this.reach;
+      l.far.visible = !l.near.visible && inSight(this.height, eye, l.x, l.z, l.wide, l.top);
+    }
   }
 }
 

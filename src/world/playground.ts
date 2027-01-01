@@ -13,6 +13,7 @@ import { railed, railRuns, Rails, type RailRun } from './rails';
 import { courseMarks } from './courseMarks';
 import { Deadwood } from './deadwood';
 import { forestAt, plantForest, type Tree } from './forest';
+import { still } from '../look/still';
 import { Bridge } from './bridge';
 import { buildLake } from './lake';
 import { Ripples } from './ripples';
@@ -397,14 +398,15 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const runs = railRuns(course, forest, heightAt), rails = new Rails(course, runs, heightAt, [forks], detail, rapier, world);
   const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
   const ripples = new Ripples(), lake = buildLake(ground, reach * .75, ripples);
+  const bridge = new Bridge(course, heightAt, detail, rapier, world);
   const shore = buildShore(heightAt, [main, forks], course.bridge, detail, rapier, world);
   group.add(
-    terrain.group,
-    ...soilGrounds.map((g) => g.group),
-    wayside.group,
+    still(terrain.group),
+    ...soilGrounds.map((g) => still(g.group)),
+    still(wayside.group),
     rails.group,
     buildPanorama(HALF_WORLD, DEM_RES / PANORAMA_STEP, heightAt, horizon, woods, reach, detail),
-    new Bridge(course, heightAt, detail, rapier, world).group,
+    bridge.group,
     shore.group,
     lake,
     buildSteppeScenery(course, forest, runs, baked, rapier, world),
@@ -431,6 +433,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     update: (camera) => {
       terrain.update(camera.position);
       for (const g of soilGrounds) g.update(camera.position);
+      bridge.update(camera.position);
       wayside.update(camera.position);
       rails.update(camera.position);
     },

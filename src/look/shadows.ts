@@ -139,6 +139,9 @@ export class SunShadows extends THREE.ShadowBaseNode {
     return max(abs(dot(d, this.right as unknown as V3)).div(m.box.half.x), abs(dot(d, this.up as unknown as V3)).div(m.box.half.y)) as unknown as N;
   }
 
+  /** three asks for one, and warns in every frame without it. The maps update themselves. */
+  override updateBefore(): undefined {}
+
   override setup(builder: THREE.NodeBuilder): THREE.Node {
     return Fn(() => {
       (this as unknown as { setupShadowPosition(b: unknown): void }).setupShadowPosition(builder);

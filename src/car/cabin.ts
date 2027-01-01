@@ -4,8 +4,8 @@
 import * as THREE from 'three/webgpu';
 import {
   abs, attribute, cameraWorldMatrix, float, int, max, materialColor, materialMetalness, materialNormal, min, mix, normalLocal, normalize, positionView, positionWorld, pow,
-  reflect, saturate, select, smoothstep, step, texture, transformNormalToView, uniform, varying, vec2, vec3, vec4,
-} from 'three/tsl';
+  reflect, saturate, select, smoothstep, step, texture, transformNormalToView, varying, vec2, vec3, vec4,} from 'three/tsl';
+import { uniform } from '../look/shared';
 import { imagePixels } from '../data';
 import { skyAt } from '../world/sky';
 import type { N, V2, V3, V4 } from '../world/vegetation';

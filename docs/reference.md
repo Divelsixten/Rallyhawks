@@ -838,6 +838,13 @@ The quality tiers are in `src/look/quality.ts`:
   boot screen, and again after a tier change.
 - Rapier's wrapper looked at every collider after each physics step; `createWorld` turns that off.
 
+### Nothing per object that is the same for all
+
+- Global values use `uniform` from `src/look/shared.ts`, not from `three/tsl`: three sends a plain
+  uniform again for each object drawn, which made about 570 small uploads per frame.
+- `still` (`src/look/still.ts`) keeps three from working out the place of fixed things every frame.
+- `inSight` (`src/world/sight.ts`) leaves out houses, reeds and the bridge behind a hill.
+
 ### The cost of dither
 
 A shader that can discard pixels loses the early depth test of the GPU. Thus, trees

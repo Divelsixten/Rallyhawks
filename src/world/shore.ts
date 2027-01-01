@@ -44,5 +44,5 @@ export function buildShore(height: (x: number, z: number) => number, roads: Path
     mesh.computeBoundingSphere();
     group.add(mesh);
   }
-  return { group, reeds: new Reeds(reeds) };
+  return { group, reeds: new Reeds(reeds, height) };
 }

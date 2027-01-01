@@ -10,8 +10,8 @@ import * as THREE from 'three/webgpu';
 import {
   attribute, bool, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cameraWorldMatrix, cos, cross, dot, float, frameId,
   interleavedGradientNoise, length, max, min, mix, normalize, perspectiveDepthToViewZ, positionGeometry, positionLocal, positionView,
-  positionWorld, pow, saturate, screenCoordinate, sin, smoothstep, step, texture, uniform, vec2, vec3, vec4, viewportDepthTexture,
-} from 'three/tsl';
+  positionWorld, pow, saturate, screenCoordinate, sin, smoothstep, step, texture, vec2, vec3, vec4, viewportDepthTexture,} from 'three/tsl';
+import { uniform } from '../look/shared';
 import { imagePixels } from '../data';
 import { carAxis } from '../world/meadow';
 import { fogU } from '../look/fog';

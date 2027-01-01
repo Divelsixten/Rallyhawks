@@ -1,6 +1,7 @@
 // The same air mass moves the instanced plants and the colour on distant slopes.
 import * as THREE from 'three/webgpu';
-import { cameraPosition, dot, float, uniform, length, mix, positionWorld, saturate, sin, smoothstep, texture, time, vec2, vec3, vec4 } from 'three/tsl';
+import { cameraPosition, dot, float, length, mix, positionWorld, saturate, sin, smoothstep, texture, time, vec2, vec3, vec4 } from 'three/tsl';
+import { uniform } from '../look/shared';
 import { buildCoverMap } from './relief';
 import { U } from '../look/uniforms';
 import { keepOutside } from '../look/carSpace';
