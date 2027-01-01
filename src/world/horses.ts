@@ -65,7 +65,7 @@ const COATS: Record<string, Coat> = {
   bay: { coat: [.095, .043, .021], points: [.014, .011, .01], hair: [.016, .012, .01], socks: .5, dapple: 0 },
   golden: { coat: [.255, .16, .078], points: [.045, .026, .015], hair: [.03, .02, .014], socks: .6, dapple: .15 },
   chestnut: { coat: [.135, .056, .026], points: [.085, .035, .017], hair: [.15, .07, .034], socks: 1, dapple: 0 },
-  grey: { coat: [.2, .195, .184], points: [.085, .085, .088], hair: [.42, .41, .38], socks: .3, dapple: 1 },
+  grey: { coat: [.2, .195, .184], points: [.085, .085, .088], hair: [.3, .27, .225], socks: .3, dapple: 1 },
   dark: { coat: [.05, .024, .014], points: [.01, .009, .009], hair: [.011, .01, .01], socks: .2, dapple: .1 },
   dun: { coat: [.27, .185, .105], points: [.03, .022, .017], hair: [.05, .036, .025], socks: 0, dapple: 0 },
   palomino: { coat: [.3, .2, .1], points: [.18, .115, .06], hair: [.6, .52, .38], socks: 1, dapple: .2 },

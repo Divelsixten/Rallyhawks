@@ -4,6 +4,7 @@
 // once a frame after the physics, and setQuality() when the look's tier changes.
 //
 //   ?fx=0     no effect drawing at all (events still fire): for measuring what the effects cost
+import { weather } from '../world/weather';
 import * as THREE from 'three/webgpu';
 import type { Vehicle } from '../sim/vehicle';
 import { events } from '../game/events';
@@ -134,7 +135,7 @@ export class Fx {
   /** A horse's hoof kicks up dry steppe. */
   readonly hoof = (x: number, y: number, z: number, vx: number, vz: number, size: number): void => {
     const { rng } = this, { tint } = this.car, shade = rng.range(.85, 1.1);
-    if (!this.enabled || rng.next() < .35) return;
+    if (!this.enabled || rng.next() < .35 + 2 * weather.wet) return;
     this.pools.dust.emit({
       x: x + rng.range(-.3, .3), y: y + .08, z: z + rng.range(-.3, .3), vx: vx * .12 + rng.range(-.5, .5), vy: rng.range(.3, .9), vz: vz * .12 + rng.range(-.5, .5),
       life: rng.range(.9, 2), size0: .3 * size, size1: rng.range(1, 1.9) * size, r: .5 * shade * tint.r, g: .4 * shade * tint.g, b: .27 * shade * tint.b,
