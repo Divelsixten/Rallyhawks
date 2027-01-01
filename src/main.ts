@@ -37,6 +37,9 @@ import { GroundFeel } from './game/groundFeel';
 import { Mirror } from './look/mirror';
 import { steady } from './look/steady';
 import { showEverything } from './look/warm';
+import { soak, spareMirrors } from './look/wetLook';
+import { stirredBy } from './look/wetLight';
+import { puddleAt } from './world/puddles';
 import type { Paddle } from './world/ripples';
 import { SURFACE_ROUGHNESS } from './camera/cameraRig';
 import { buildPlayground, WATER_Y, type DemMeta, type SteppeDem } from './world/playground';
@@ -208,6 +211,7 @@ async function main() {
   const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants), playground.reeds, playground.deadwood, playground.village, playground.airfield];
   scene.add(...plants.map((p) => p.group));
   steady(playground.group, ...plants.map((p) => p.group));
+  for (const p of plants) soak(p.group);
 
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, playground.detail, { enabled: params.get('fx') !== '0', dampAt: playground.woodsAt });
   fx.setQuality(look.qualityName);
@@ -245,6 +249,8 @@ async function main() {
   look.update(0, sim.renderPos, innerWidth, innerHeight, chase.lens);
   fx.warmup();
   glazing?.rehearse();
+  spareMirrors(scene);
+  stirredBy(playground.ripples);
   const hideAgain = auto ? null : showEverything(scene); // auto quality has not chosen yet: see `lift`
   look.render();
   mirror.render(chase.camera, 1, look.freezeShadows, true);
@@ -505,6 +511,10 @@ async function main() {
       x: w.contactPoint.x, z: w.contactPoint.z, vx: vehicle.velocity.x, vz: vehicle.velocity.z,
       deep: Math.min(1, Math.max(0, (WATER_Y - w.contactPoint.y) / .2)), slip: Math.hypot(w.latSlipCms, w.longSlipCms) / 100, out: i % 2 ? 1 : -1,
     }]);
+    if (look.quality.mirrorSteps) for (const [i, w] of vehicle.wheels.entries()) {
+      const deep = w.inContact && w.surface !== 'water' ? puddleAt(w.contactPoint.x, w.contactPoint.z) : 0;
+      if (deep > .004) paddles.push({ x: w.contactPoint.x, z: w.contactPoint.z, vx: vehicle.velocity.x, vz: vehicle.velocity.z, deep: Math.min(.3, deep * 5), slip: 0, out: i % 2 ? 1 : -1 });
+    }
     playground.ripples.update(dt, sim.renderPos.x, sim.renderPos.z, paddles);
 
     recorder.done('world');

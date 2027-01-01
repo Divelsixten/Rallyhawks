@@ -192,7 +192,12 @@ export class Track {
       const f = this.at(i), d = (x - f.x) ** 2 + (z - f.z) ** 2;
       if (d < best) { best = d; k = i; }
     }
-    let s = k * this.every, l = 0;
+    return this.refine(x, z, k * this.every, margin);
+  }
+
+  /** The same, from a distance along the road that is right within a few metres. */
+  refine(x: number, z: number, s: number, margin = 0): Spot | null {
+    let l = 0;
     for (let turn = 0; turn < 2; turn++) {
       const f = this.frame(s, this.f), dx = x - f.x, dz = z - f.z;
       l = dz * f.tx - dx * f.tz;

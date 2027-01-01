@@ -1,8 +1,8 @@
 // How the soil looks: colour, crumbs and light from the living height map (soil.ts).
 import * as THREE from 'three/webgpu';
 import {
-  attribute, cameraPosition, cameraViewMatrix, dot, float, fract, length, max, mix, normalize, positionGeometry, positionWorld,
-  saturate, sin, smoothstep, specularColor, specularColorBlended, specularF90, texture, time, uv, vec2, vec3, vec4,} from 'three/tsl';
+  attribute, cameraPosition, cameraViewMatrix, dot, exp, float, fract, length, max, mix, normalize, positionGeometry, positionWorld,
+  saturate, sin, smoothstep, specularColor, specularColorBlended, specularF90, texture, time, uv, varying, vec2, vec3, vec4,} from 'three/tsl';
 import { uniform } from '../look/shared';
 import { fogU } from '../look/fog';
 import { carShade } from './meadow';
@@ -10,6 +10,8 @@ import { mulberry32 } from './relief';
 import type { Soil } from './soil';
 import { CELL } from './soilTrack';
 import { keepOutside } from '../look/carSpace';
+import { loweredU, mirroring, steepness, wetTone } from '../look/wetLook';
+import { weatherU } from './weather';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -95,7 +97,9 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown, 
   // skirts hang below the ground to hide the seams between levels of detail
   const spot = attribute('aSpot', 'vec4') as unknown as V4, drop = spot.x; // drop, metres from the centreline, metres from the other road's map, forest floor
   const way = attribute('aWay', 'vec3') as unknown as V3, earth = saturate(spot.w) as unknown as N, bed = saturate(spot.w.negate()) as unknown as N; // metres along, across, outside the driven width
-  mat.positionNode = (positionGeometry as unknown as V3).add(vec3(0, (beyond ? float(0) : soilAt(soil, at).r).sub(drop), 0));
+  // the surface of a puddle is the mesh itself, lifted to the level of the water: truly flat, and what lies below is hidden
+  const run = attribute('aAlong', 'vec3') as unknown as V3, sheet = run.y.sub(loweredU()) as unknown as N;
+  mat.positionNode = (positionGeometry as unknown as V3).add(vec3(0, (beyond ? max(sheet, 0) : max(soilAt(soil, at).r, sheet)).sub(drop), 0));
 
   const p = vec2(positionWorld.x, positionWorld.z) as unknown as V2;
   const eye = length(positionWorld.sub(cameraPosition)) as unknown as N;
@@ -114,8 +118,12 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown, 
   const e = read(1, 0).r, w = read(-1, 0).r, n = read(0, 1).r, s = read(0, -1).r;
   const ring = mix(float(0), read(5, 0).r.add(read(-5, 0).r).add(read(0, 5).r).add(read(0, -5).r).mul(.25), keep);
 
+  // water: how deep the ground lies below its surface here (m, < 0 = above it), and the wet earth round it
+  const under = varying(sheet, 'v_sheet').sub(h).toVar() as unknown as N, level = smoothstep(0, .009, under).toVar() as unknown as N;
+  const soaked = max(weatherU.wet as unknown as N, smoothstep(-.045, -.006, under)).toVar() as unknown as N;
+
   // frame of the road, and the plain ground's slope
-  const T = normalize(attribute('aAlong', 'vec3') as unknown as V3).toVar() as unknown as V3;
+  const T = normalize(vec3(run.x, 0, run.z)).toVar() as unknown as V3;
   const U0 = normalize(attribute('normal', 'vec3') as unknown as V3).toVar() as unknown as V3;
   const R = vec3(T.z.negate(), 0, T.x) as unknown as V3;
 
@@ -136,7 +144,7 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown, 
   const grain = g1.add(vec2(g2.x.mul(.819).add(g2.y.mul(.574)), g2.y.mul(.819).sub(g2.x.mul(.574)))).mul(loose).mul(crisp).mul(mix(float(1.35), float(1), earth));
   const steep = float(1).sub(smoothstep(22, 60, eye).mul(.6)).mul(keep).mul(1 / (2 * CELL));
   const world = normalize(U0.sub(T.mul(n.sub(s).mul(steep))).sub(R.mul(e.sub(w).mul(steep))).sub(vec3(grain.x, 0, grain.y)));
-  mat.normalNode = cameraViewMatrix.mul(vec4(world, 0)).xyz;
+  mat.normalNode = cameraViewMatrix.mul(vec4(mix(world, vec3(0, 1, 0), level), 0)).xyz;
 
   // The shadow maps are too coarse for ruts, so march a few steps towards the sun through the map itself.
   const sunFlat = max(length(fogU.toSun.xz), .001);
@@ -203,6 +211,10 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown, 
 
   const hollow = saturate(float(1).add(h.sub(ring).mul(9))).mul(.55).add(.5);
   tone = tone.mul(hollow).mul(lit) as unknown as V3;
+  // wet earth, and brown water over it, through which the ground shows only at the shallow rim
+  tone = wetTone(tone, soaked);
+  const murk = mix(vec3(.112, .084, .056), vec3(.05, .038, .026), earth).mul(macro.g.mul(.3).add(.85));
+  tone = mix(tone, murk, float(1).sub(exp(under.mul(-38))).mul(level)) as unknown as V3;
 
   // into the plain ground at the rim
   const ragged = macro.g.sub(.5).mul(1.2);
@@ -211,9 +223,16 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown, 
   if (beyond) mat.maskNode = shows.and(apart.greaterThanEqual(shown.half));
   else if (!track.closed) mat.maskNode = shows;
   const shared = track.fade > 1 ? smoothstep(.2, 2.1, spot.z) as unknown as N : float(1);
-  mat.colorNode = mix(plain, tone, own.mul(shared)).mul(float(1).sub(carShade(p)));
+  const ours = own.mul(shared).toVar() as unknown as N;
+  mat.colorNode = mix(wetTone(plain, soaked.mul(.85) as unknown as N), tone, ours).mul(float(1).sub(carShade(p)));
   mat.wet = damp.mul(own).mul(earth) as unknown as N;
   mat.roughnessNode = mix(float(1), float(.66), mat.wet);
+  // Still water by Fresnel's law; on wet ground a broken film that shines only towards the horizon, most where it is packed hard.
+  // Under trees there is little sky to shine.
+  const flat = float(1).sub(steepness()).toVar() as unknown as N, glance = flat.mul(flat).toVar();
+  const film = glance.mul(glance).mul(pack.mul(.16).add(.05)).mul(weatherU.wet as unknown as N);
+  mat.outputNode = mirroring(mix(film.mul(ours), glance.mul(glance).mul(flat).mul(.9).add(.045), level).mul(float(1).sub(earth.mul(.35))) as unknown as N);
+  mat.userData.wet = true; // it does all this itself
   keepOutside(mat);
   return mat;
 }

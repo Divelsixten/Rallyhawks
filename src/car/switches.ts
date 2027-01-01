@@ -6,6 +6,7 @@ import { attribute, cameraProjectionMatrix, exp, float, mix, modelViewMatrix, no
 import type { Lamp } from '../game/events';
 import type { N, V2, V3, V4 } from '../world/vegetation';
 import { lampU } from '../look/lamps';
+import { tailU } from '../look/wetLook';
 import { loose } from './wipers';
 
 export type SwitchId = 'lights' | 'spots' | 'wipers' | 'washer' | 'hazard' | 'cabin' | 'horn';
@@ -320,6 +321,7 @@ export class Switches {
     board.step(dt, pedals.dark);
     const head = (side: -1 | 1) => board.lamp('head', side, pedals), { beam } = lampU, ease = 1 - Math.exp(-dt * 5);
     lampU.dark.value += ((pedals.dark ?? 0) - lampU.dark.value) * (1 - Math.exp(-dt * 2));
+    tailU.value = board.lamp('tail', 1, pedals);
     lampU.dash.value += ((board.on.lights ? Math.max(.35, lampU.dark.value) : 0) - lampU.dash.value) * ease;
     lampU.cabin.value += ((board.on.cabin ? 1 : 0) - lampU.cabin.value) * ease;
     beam.value.set(head(-1), head(1), (['spotTop', 'spotLow'] as const).reduce((a, k) => a + board.lamp(k, -1, pedals) + board.lamp(k, 1, pedals), 0) / 4);

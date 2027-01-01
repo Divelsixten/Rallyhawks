@@ -22,6 +22,7 @@ import { fogPixel } from './fog';
 import { createLensDirtTexture } from './lensDirt';
 import { toCar } from './carSpace';
 import { lampLight } from './lamps';
+import { wetLight } from './wetLight';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -49,6 +50,8 @@ export interface PostQuality {
   scale: number;
   /** Steps of the light shafts towards the sun, 0 = none. */
   shaftTaps: number;
+  /** Steps of the search for what wet ground and puddles mirror; 0 = only the sky and the car. */
+  mirrorSteps?: number;
   /** Height fog once per pixel in this chain instead of per vertex in every material (fog.ts). */
   postFog: boolean;
 }
@@ -81,6 +84,8 @@ export const postU = {
   projInverse: uniform(new THREE.Matrix4()),
   camWorld: uniform(new THREE.Matrix4()),
   camPos: uniform(new THREE.Vector3()),
+  /** World to clip space. */
+  toScreen: uniform(new THREE.Matrix4()),
   // light shafts: where the sun stands on the screen, and how strongly it shines into the lens
   sunAt: uniform(new THREE.Vector2(.5, .8)),
   shafts: uniform(0),
@@ -246,11 +251,15 @@ export class Post {
     if (quality.postFog) {
       const view = getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3;
       const world = (postU.camWorld.mul(vec4(view, 1)).xyz as unknown as V3).toVar() as unknown as V3;
+      hdr = wetLight(hdr, colour, depth, world, quality.mirrorSteps ?? 0, false);
       // the headlights light the ground, the fog lies over it
       hdr = lampLight(hdr, world);
       // The sky dome leaves depth at the clear value and already includes atmospheric scattering.
       hdr = mix(fogPixel(hdr, world, postU.camPos as unknown as V3),hdr,step(postU.skyDepth, depth.r)) as V3;
-    } else hdr = lampLight(hdr, postU.camWorld.mul(vec4(getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3, 1)).xyz as unknown as V3);
+    } else {
+      const world = (postU.camWorld.mul(vec4(getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3, 1)).xyz as unknown as V3).toVar() as unknown as V3;
+      hdr = lampLight(wetLight(hdr, colour, depth, world, quality.mirrorSteps ?? 0, true), world);
+    }
 
     // ---- ambient occlusion (strong, 2.5 m)
     if (quality.ao > 0) {
@@ -359,6 +368,7 @@ export class Post {
     const cam = this.camera;
     postU.projInverse.value.copy(cam.projectionMatrixInverse);
     postU.camWorld.value.copy(cam.matrixWorld);
+    postU.toScreen.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     postU.camPos.value.setFromMatrixPosition(cam.matrixWorld);
     postU.near.value = cam.near;
     postU.far.value = cam.far;

@@ -28,6 +28,9 @@ import { BODY_SINK, Soil, Soils, insideAt, sinkAt } from './soil';
 import { SoilGround } from './soilGround';
 import { HALF as SOIL_HALF } from './soilTrack';
 import { Wayside } from './wayside';
+import { setPuddles } from './puddles';
+import { weather } from './weather';
+import { soak } from '../look/wetLook';
 import { DEM_RES, HALF_WORLD, HEIGHT_RES, TerrainMesh, WATER_Y, WORLD_SIZE, gridNormals, gridToWorld, heightOn, heightfieldCollider } from './terrain';
 
 export { DEM_RES, HALF_WORLD, HEIGHT_RES, WATER_Y, WORLD_SIZE } from './terrain';
@@ -399,6 +402,8 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const start = course.loop[0];
   const spawnPos = new THREE.Vector3(start.x, heightAt(start.x, start.z) + .35, start.z);
   const spawnYawDeg = Math.atan2(start.tz, start.tx) * 180 / Math.PI;
+  setPuddles((x, z) => soils.water(x, z, weather.puddles));
+  soak(group);
   return {
     group, boulders, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
