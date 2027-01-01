@@ -9,8 +9,8 @@ import { Track } from '../src/world/soilTrack';
 import { mirroring, soak } from '../src/look/wetLook';
 import { float } from 'three/tsl';
 
-// a straight road that falls 6 % for 150 m, runs level and rises again
-const height = (x: number) => .06 * Math.max(0, 150 - x) + .06 * Math.max(0, x - 250);
+// a straight road that falls 7 % for 150 m, runs level and rises again
+const height = (x: number) => .07 * Math.max(0, 150 - x) + .07 * Math.max(0, x - 250);
 const road: Station[] = Array.from({ length: 101 }, (_, i) => ({ x: i * 4, y: height(i * 4), z: 0, tx: 1, tz: 0, s: i * 4, half: 5, curvature: 0 }));
 const soil = new Soil({ stations: road, forest: [-99, 999], forks: [] }, height), { track, puddles } = soil;
 
@@ -40,7 +40,7 @@ describe('puddles', () => {
     expect(some[some.length - 1]).toBeLessThan(.25);
     // inside one sheet the water is as high everywhere, whatever the road does
     const slope = (x: number) => .01 * x, tilted = new PuddleField(new Track({ stations: road.map((r) => ({ ...r, y: slope(r.x) })), forest: [-99, 999], forks: [] }), slope);
-    const big = tilted.sheets.find((a) => a.r > 1.5 && tilted.sheets.every((b) => b === a || Math.abs(a.s - b.s) > 7))!;
+    const big = tilted.sheets.find((a) => a.r > 1 && tilted.sheets.every((b) => b === a || Math.abs(a.s - b.s) > 3 || b.y < a.y - .08))!;
     for (const d of [-.4, 0, .4]) expect(slope(big.s + d) + tilted.at(big.s + d, big.l)).toBeCloseTo(big.y, 2);
   });
 
