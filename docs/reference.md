@@ -324,8 +324,9 @@ A run has these steps:
    rival ghosts that raced. Select "restart stage", "choose another stage" or "main menu".
    In the career, the results show the stage with all the rivals (see [Career](#career)).
 
-**Pause in the Altai game.** P, Esc, the gamepad's Start or the PAUSE button stop the game and start it again
-(`src/hud/pause.ts`). Car, clock, effects and sounds stand still and nothing is drawn meanwhile.
+**Pause in the Altai game.** P, Esc or the gamepad's Start stop the game and start it again (`src/game/pause.ts`).
+Car, clock, effects and sounds stand still and nothing is drawn meanwhile. The file holds no menu: one imports `pause`,
+shows itself with `pause.watch(on => …)` and goes on with `pause.set(false)`.
 
 **Pause menu.** Esc or the gamepad's Start opens the pause menu: resume, restart stage, recover
 car (+5 s), settings, quit to menu. In the career, the menu shows the restarts that are

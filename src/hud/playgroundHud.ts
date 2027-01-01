@@ -38,7 +38,6 @@ export class PlaygroundHud {
         <span><kbd>F</kbd> Repair</span>
         <span><kbd>V</kbd> Look, click switches</span>
         <span><kbd>M</kbd> Sound</span>
-        <span><kbd>P</kbd> Pause</span>
       </div>
       <div class="pg-telemetry">
         <div class="pg-meta">

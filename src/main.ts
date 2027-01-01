@@ -12,7 +12,7 @@ import { Controls } from './input/controls';
 import { MouseLook } from './input/mouseLook';
 import { FrameHud } from './hud/frameHud';
 import { PlaygroundHud } from './hud/playgroundHud';
-import { Pause } from './hud/pause';
+import { pause } from './game/pause';
 import { Recorder } from './hud/recorder';
 import { createWorld, initPhysics } from './sim/physics';
 import { loadCarTuning } from './sim/tuning';
@@ -266,18 +266,19 @@ async function main() {
   const pgHud = new PlaygroundHud(document.body);
   const debugHud = new FrameHud(document.body, backend);
   const recorder = new Recorder(document.body, () => ({ backend, gpu, tier: look.qualityName, scale: look.scale, width: innerWidth, height: innerHeight, pixelRatio: renderer.getPixelRatio(), car: CAR_ID }));
-  const pause = new Pause(document.body, pgHud.root.querySelector('.pg-badge')!);
+  pause.attach(window);
   let sound: AudioSystem | null = null, windAt = 0;
-  pause.changed = (on) => {
+  pause.watch((on) => {
     sound?.setPaused(on);
     if (on && document.pointerLockElement) document.exitPointerLock();
     if (on) mouse.on = false;
+    hands?.update(0, chase.camera, model.root, false); // no click may reach the switch last looked at
     // three's own clock runs on: the wind goes on where it stopped
     const clockOf = (renderer as unknown as { _nodes?: { nodeFrame?: { time: number } } })._nodes?.nodeFrame;
     if (!clockOf) return;
     if (on) windAt = clockOf.time;
     else clockOf.time = windAt;
-  };
+  });
   void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params, () => chase.inside).then((a) => { sound = a?.sys ?? null; sound?.setPaused(pause.on); }).catch(() => {});
 
   addEventListener('keydown', (e) => {
@@ -340,7 +341,8 @@ async function main() {
     const input = curtain ? { ...noInput(), handbrake: true } : polled.input;
     if (curtain) polled.actions.clear();
     const { actions } = polled;
-    if (pause.poll(actions.has('pause'))) {
+    if (actions.has('pause')) pause.toggle();
+    if (pause.on) {
       recorder.skip();
       if (stale) look.render();
       stale = false;
