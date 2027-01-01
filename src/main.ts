@@ -307,7 +307,8 @@ async function main() {
   let last = performance.now();
   const curtainEnd = last + CURTAIN_MS;
   const tick = (now: number) => {
-    const frameMs = now - last, dt = Math.min(frameMs / 1000, 0.05);
+    // the first frame may carry a time from before the loading ended: counted backwards, the car would stand still that long
+    const frameMs = Math.max(0, now - last), dt = Math.min(frameMs / 1000, 0.05);
     last = now;
 
     recorder.begin(now);
