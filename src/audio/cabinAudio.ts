@@ -30,6 +30,7 @@ export class CabinAudio {
       events.on('wiper', (e) => this.wiper(e.wet, e.turn)),
       events.on('washer', () => this.samples.play('jet', { level: .2, out: this.near })),
       events.on('switch', (e) => this.samples.play('click', { level: .3, out: this.near, pitch: e.on ? 1 : .86 })),
+      events.on('relay', (e) => this.samples.play('click', { level: .13, out: this.near, pitch: e.on ? .78 : .66 })),
       events.on('horn', (e) => this.sound(e.on)),
     ];
   }
@@ -37,11 +38,6 @@ export class CabinAudio {
   update(dt: number): void {
     this.near.gain.setTargetAtTime(this.sys.inside ? 1 : .12, this.sys.ctx.currentTime, .05);
     if (this.horn && (this.held += dt) > HORN_MOST) this.sound(false);
-  }
-
-  /** The indicator's relay: call it at each change of the lamp. */
-  relay(on: boolean): void {
-    this.samples.play('click', { level: .13, out: this.near, pitch: on ? .78 : .66 });
   }
 
   private panel({ panel, what, strength, pos }: GameEvents['panel']): void {

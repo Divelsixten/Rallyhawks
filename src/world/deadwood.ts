@@ -5,7 +5,7 @@ import { attribute, float, fract, mix, normalWorld, positionLocal, positionWorld
 import type { PlantQuality } from '../look/quality';
 import type { PathIndex } from './course';
 import { LOOSE, type Boulder, type Boulders } from './boulders';
-import type { Stone, Stones } from './stones';
+import { bedded, type Stone, type Stones } from './stones';
 import { forestAt } from './forest';
 import { mulberry32, noise } from './relief';
 import { HALF_WORLD } from './terrain';
@@ -113,13 +113,14 @@ export class Deadwood {
         if (free < 40) world.createCollider(rapier.ColliderDesc.cylinder(.45 * s, .4 * s).setTranslation(x, h + .3 * s, z));
       } else {
         const s = .22 + a ** 3 * 1.5;
-        o.rotation.set((b - .5) * .5, yaw, (c - .5) * .5, 'XYZ');
-        const turn = o.quaternion.clone(), lie: Stone = { x, y: h + s * .12, z, size: [s, s, s], turn, sort: i % 3 ? 'broken' : 'worn', warm: a * .3, moss: 1 }, moved = stones.add(lie);
+        o.rotation.set((b - .5) * .36, yaw, (c - .5) * .36, 'XYZ');
+        const turn = bedded(o.quaternion, s * .8, x, z, height), lie: Stone = { x, y: h + s * .12, z, size: [s, s, s], turn, sort: i % 3 ? 'broken' : 'worn', warm: a * .3, moss: 1 }, moved = stones.add(lie);
         if (s < LOOSE.to) {
-          const it: Boulder = { x, y: h + s * .12, z, size: s, yaw, tilt: (c - .5) * .5 }, tip = (b - .5) * .5;
+          const it: Boulder = { x, y: h + s * .12, z, size: s, yaw, tilt: (c - .5) * .36 }, tip = (b - .5) * .36;
           it.draw = () => {
             [lie.x, lie.y, lie.z] = [it.x, it.y, it.z];
-            turn.setFromEuler(o.rotation.set(tip, it.yaw, it.tilt, 'XYZ'));
+            o.rotation.set(tip, it.yaw, it.tilt, 'XYZ');
+            turn.copy(bedded(o.quaternion, s * .8, it.x, it.z, height));
             moved();
           };
           boulders.add(it);

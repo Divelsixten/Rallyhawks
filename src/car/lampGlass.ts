@@ -239,6 +239,7 @@ export class LampGlass {
   /** Lamps whose pieces have to be cut anew. */
   private readonly stale = new Set<Lamp>();
   private readonly broken = new Map<Lamp, Break>();
+  private readonly states = new Map<Lamp, LampState>();
 
   /** `meshes`: all that have lamp glass in them, standing in the car's own coordinates. `look`: the material of broken edges (glazing.ts). */
   constructor(meshes: THREE.Mesh[], look: THREE.Material) {
@@ -267,29 +268,37 @@ export class LampGlass {
       p.z = THREE.MathUtils.clamp(p.z + (r() - .5) * room.z * .6, box.min.z + room.z * .2, box.max.z - room.z * .2);
       this.broken.set(lamp, { at: p, harm: Math.min(1, Math.max(.1, force)), seed: 1 + Math.floor(r() * 1e9) });
     }
+    this.states.delete(lamp);
     this.later(lamp);
     return this.state(lamp).stage;
   }
 
   state(lamp: Lamp): LampState {
-    const b = this.broken.get(lamp), harm = b?.harm ?? 0, stage = stageOf(harm);
-    return { stage, glow: stage === 'dead' ? 0 : 1 - .8 * harm, scatter: stage === 'dead' ? 1 : Math.min(1, harm * 1.3), seed: b ? b.seed / 1e9 : 0 };
+    const known = this.states.get(lamp); // asked for every frame
+    if (known) return known;
+    const b = this.broken.get(lamp), harm = b?.harm ?? 0, stage = stageOf(harm), state: LampState = { stage, glow: stage === 'dead' ? 0 : 1 - .8 * harm, scatter: stage === 'dead' ? 1 : Math.min(1, harm * 1.3), seed: b ? b.seed / 1e9 : 0 };
+    this.states.set(lamp, state);
+    return state;
   }
 
-  /** One blow may hit a lamp more than once, and dent the metal round it: its glass is cut once, when all of that is done. */
+  /** One blow may hit a lamp more than once, and dent the metal round it: its glass is cut once, when all of that is done, and where many break at once one lamp a frame (`step`). */
   private later(lamp: Lamp): void {
-    if (!this.stale.size) queueMicrotask(() => this.settle());
+    if (!this.stale.size) queueMicrotask(() => this.settle(false, 1));
     this.stale.add(lamp);
   }
 
-  /** Cut the glass of broken lamps anew, from where their corners are now. `all`: dents have moved them. */
-  settle(all = false): void {
+  /** Once a frame. */
+  step(): void { this.settle(false, 1); }
+
+  /** Cut the glass of broken lamps anew, from where their corners are now. `all`: dents have moved them; `most`: how many now, the others follow in `step`. */
+  settle(all = false, most = Infinity): void {
     if (all) for (const l of this.broken.keys()) this.stale.add(l);
     if (!this.stale.size) return;
     const g = this.edges.geometry, list = (name: string) => g.getAttribute(name) as THREE.BufferAttribute, pos = list('position'), normal = list('normal'), uv = list('uv'), crumb = list('aCrumb'), lists = [pos, normal, uv, crumb];
-    for (const a of [...this.sources.flatMap((s) => Object.values(s.shards.geometry.attributes) as THREE.BufferAttribute[]), ...lists]) a.clearUpdateRanges();
     const along = new THREE.Vector3(), into = new THREE.Vector3(), v = new THREE.Vector3(), glint = mulberry32(3);
     for (const lamp of this.stale) {
+      if (most-- <= 0) break;
+      this.stale.delete(lamp);
       const b = this.broken.get(lamp), from = LAMPS.indexOf(lamp) * EDGES;
       let used = from;
       for (const s of this.sources) if (s.box.has(lamp)) s.set(lamp, b ? pieces(b, s.box.get(lamp)!) : null, (a, c, mid, n) => {
@@ -308,7 +317,6 @@ export class LampGlass {
       (pos.array as Float32Array).fill(0, used * 3, (from + EDGES) * 3);
       for (const a of lists) a.addUpdateRange(from * a.itemSize, EDGES * a.itemSize);
     }
-    this.stale.clear();
     for (const a of lists) a.needsUpdate = true;
     for (const s of this.sources) {
       s.show(s.lamps.some((l) => this.broken.has(l)));
@@ -328,6 +336,7 @@ export class LampGlass {
   reset(): void {
     for (const l of this.broken.keys()) this.stale.add(l);
     this.broken.clear();
+    this.states.clear();
     this.settle();
   }
 }

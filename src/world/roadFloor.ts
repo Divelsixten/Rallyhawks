@@ -2,10 +2,9 @@
 // Everything stands on the living height map in the vertex shader, so it sinks and lifts with the ground.
 import * as THREE from 'three/webgpu';
 import {
-  attribute, cameraViewMatrix, cos, dot, float, fract, mix, normalize, positionGeometry, saturate, sin, smoothstep, step, varying, vec3, vec4,
+  attribute, cameraViewMatrix, cos, float, mix, normalize, positionGeometry, sin, smoothstep, step, varying, vec2, vec3, vec4,
 } from 'three/tsl';
-import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
-import { fogU } from '../look/fog';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LOOSE, type Boulder, type Boulders } from './boulders';
 import { breeze } from './meadow';
 import { mulberry32, noise, sat } from './numbers';
@@ -13,6 +12,7 @@ import type { Soil } from './soil';
 import { LOT, type Tile } from './soilMaker';
 import { HALF, ROWS } from './soilTrack';
 import { soilAt } from './soilLook';
+import { getQuarry, model, stoneLook } from './stones';
 import { keepOutside } from '../look/carSpace';
 
 type N = THREE.Node<'float'>;
@@ -22,26 +22,6 @@ type V4 = THREE.Node<'vec4'>;
 type Rng = () => number;
 
 // ---------------------------------------------------------------- shapes
-
-/** A stone: a lump cut by random planes, so it has worn faces and broken edges. */
-export function stone(r: Rng, detail: number, cuts: number, flat: number): THREE.BufferGeometry {
-  let geo: THREE.BufferGeometry = mergeVertices(new THREE.IcosahedronGeometry(1, detail).deleteAttribute('normal').deleteAttribute('uv'), 1e-3);
-  const p = geo.getAttribute('position'), v = new THREE.Vector3();
-  const planes = Array.from({ length: cuts }, () => ({ n: new THREE.Vector3(r() - .5, (r() - .5) * .8, r() - .5).normalize(), d: .5 + r() * .36 }));
-  const long = new THREE.Vector3(.8 + r() * .5, flat * (.75 + r() * .4), .7 + r() * .35), seed = r() * 90;
-  for (let k = 0; k < p.count; k++) {
-    v.fromBufferAttribute(p, k);
-    v.multiplyScalar(.9 + .2 * noise(v.x * 1.7 + seed, v.z * 1.7 + v.y * 1.3));
-    for (const q of planes) {
-      const over = v.dot(q.n) - q.d;
-      if (over > 0) v.addScaledVector(q.n, -over * .93);
-    }
-    if (detail > 1) v.multiplyScalar(1 + (noise(v.x * 6 + seed, v.z * 6 + v.y * 5) - .5) * .06);
-    p.setXYZ(k, v.x * long.x, v.y * long.y, v.z * long.z);
-  }
-  geo = toCreasedNormals(geo, .55);
-  return geo;
-}
 
 /** Collects triangles with a colour, a height share (0 root .. 1 tip) and an upward-leaning normal. */
 class Shape {
@@ -221,33 +201,20 @@ function turned(v: V3, yaw: N, tilt: N): V3 {
   return vec3(a.x.mul(cos(yaw)).add(a.z.mul(sin(yaw))), a.y, a.z.mul(cos(yaw)).sub(a.x.mul(sin(yaw)))) as V3;
 }
 
-function stoneMaterial(soil: Soil): THREE.MeshLambertNodeMaterial {
+/** `plain`: for the small ones, and for all in the low tier. */
+function stoneMaterial(soil: Soil, plain: boolean): THREE.MeshLambertNodeMaterial {
   const mat = new THREE.MeshLambertNodeMaterial();
   const local = positionGeometry as unknown as V3, place = root(), where = lie(), tone = kind();
   const lift = soilAt(soil, where.xy as unknown as V2).r as unknown as N;
   const shape = turned(local.mul(place.w) as unknown as V3, where.w as unknown as N, tone.y as unknown as N).toVar() as unknown as V3;
   mat.positionNode = vec3(place.x, place.y.add(lift).add(where.z), place.z).add(shape);
-  const n = varying(turned(attribute('normal', 'vec3') as unknown as V3, where.w as unknown as N, tone.y as unknown as N)) as unknown as V3;
-  mat.normalNode = normalize(cameraViewMatrix.mul(vec4(n, 0)).xyz);
-
-  // granite, sandstone, rusty slate; a vein or two, lichen on old faces, earth at the foot
-  const id = varying(tone.x) as unknown as N, seed = varying(tone.w) as unknown as N, above = varying(shape.y.add(where.z)) as unknown as N, size = varying(place.w) as unknown as N;
-  const q = varying(local) as unknown as V3;
-  const wave = (f: number, k: number) => sin(q.x.mul(f).add(seed.mul(k))).mul(sin(q.y.mul(f * 1.3).sub(seed.mul(k * .7)))).mul(sin(q.z.mul(f * .9).add(seed.mul(k * 1.9)))) as unknown as N;
-  const grey = vec3(.27, .25, .222), sand = vec3(.42, .315, .2), rust = vec3(.30, .18, .115);
-  const mixed = mix(mix(grey, sand, smoothstep(.3, .5, id)), rust, smoothstep(.72, .82, id));
-  const speck = wave(23, 5).mul(.22).add(wave(9, 3).mul(.2));
-  let tint = mixed.mul(fract(seed.mul(7.7)).mul(.55).add(.72)).mul(speck.add(1)) as unknown as V3;
-  const up = n.y as unknown as N, grown = smoothstep(.09, .2, size) as unknown as N;
-  const vein = smoothstep(.93, .985, sin(q.x.mul(2.1).add(q.y.mul(3.3)).add(q.z.mul(1.7)).add(seed.mul(9)).add(speck.mul(.8))));
-  tint = mix(tint, vec3(.5, .44, .36), vein.mul(.55)) as unknown as V3;
-  tint = mix(tint, vec3(.34, .335, .235), smoothstep(.2, .34, wave(4.3, 11)).mul(smoothstep(-.1, .5, up)).mul(grown).mul(.7)) as unknown as V3;
-  const shady = smoothstep(.1, -.75, dot(n, fogU.toSun)).mul(.6).add(smoothstep(.35, .95, up).mul(.55));
-  tint = mix(tint, mix(vec3(.03, .043, .012), vec3(.12, .145, .036), speck.mul(2).add(.5)), saturate(shady.add(wave(3.1, 4).mul(1.5)).sub(.28).mul(1.6)).mul(grown).mul(.85).mul(varying(tone.z))) as unknown as V3;
-  const high = above.div(size) as unknown as N;
-  const earth = float(1).sub(smoothstep(-.05, .3, high.add(speck.mul(.3))));
-  const drowned = mix(vec3(.4, .43, .36), vec3(1), smoothstep(-.12, .04, varying(place.y))); // wet and slimy in the ford
-  mat.colorNode = drowned.mul(mix(tint, mix(vec3(.29, .235, .165), vec3(.105, .062, .036), varying(tone.z)), earth.mul(.6)).mul(smoothstep(-.25, .4, high).mul(.4).add(.6)));
+  const size = varying(place.w) as unknown as N, own = varying(vec4(tone.x, tone.w, where.w, tone.y)) as unknown as V4, sort = varying(vec2(attribute('aKind', 'float'), tone.z)) as unknown as V2;
+  const { colour, normal } = stoneLook({
+    at: varying(local) as unknown as V3, scale: vec3(size) as unknown as V3, kind: sort.x.add(.5).floor() as unknown as N, seed: own.y as unknown as N, warm: own.x as unknown as N,
+    moss: sort.y.mul(smoothstep(.09, .2, size)) as unknown as N, high: varying(shape.y.add(where.z)).div(size) as unknown as N, turn: (v) => turned(v, own.z as unknown as N, own.w as unknown as N),
+  }, plain);
+  mat.normalNode = normalize(cameraViewMatrix.mul(vec4(normal, 0)).xyz);
+  mat.colorNode = mix(vec3(.4, .43, .36), vec3(1), smoothstep(-.12, .04, varying(place.y))).mul(colour); // wet and slimy in the ford
   keepOutside(mat);
   return mat;
 }
@@ -342,26 +309,21 @@ export class RoadFloor {
   /** Loose stones by half metre of road, for the wheels to kick. */
   private readonly loose = new Map<number, { batch: Batch; i: number }[]>();
   private readonly shapes: Record<string, THREE.BufferGeometry[]>;
-  /** The same kinds of stone from fewer triangles. */
-  private readonly plainShapes: Record<string, THREE.BufferGeometry[]>;
+  /** Made with the first tile that is dressed: the scans of the stones come after the world. */
+  private stones: { shapes: Record<string, THREE.BufferGeometry[]>; plainShapes: Record<string, THREE.BufferGeometry[]>; fine: THREE.Material; plain: THREE.Material } | null = null;
   private plain = false;
-  private readonly rocky: THREE.Material;
   private readonly green: THREE.Material;
   private kicks = 1;
 
   constructor(private readonly soil: Soil, private readonly base: (x: number, z: number) => number, boulders: Boulders) {
     this.group.name = 'road-floor';
     const r = mulberry32(90210);
-    this.rocky = stoneMaterial(soil);
     this.green = plantMaterial(soil);
     this.shapes = {
-      chips: [0, 1, 2].map(() => stone(r, 0, 4, .66)), grit: [0, 1, 2].map(() => stone(r, 1, 7, .62)), cobble: [0, 1, 2, 3].map(() => stone(r, 2, 9, .66)), rock: [0, 1, 2, 3].map(() => stone(r, 4, 13, .74)),
       ...Object.fromEntries(Object.entries(PLANTS).map(([name, make]) => [name, [make(r), make(r)]])),
       litter: [mergeGeometries([stick(r, .34, .0055, .06, 5, 4), stick(r, .16, .0035, .04, 4, 3).translate(.07, 0, .05)]), stick(r, .22, .004, .05, 4, 4), cone(r)],
       root: [stick(r, 2.5, .034, .22, 26, 7)],
     };
-    const q = mulberry32(90211);
-    this.plainShapes = { ...this.shapes, grit: [0, 1, 2].map(() => stone(q, 0, 5, .62)), cobble: [0, 1, 2, 3].map(() => stone(q, 1, 9, .66)), rock: [0, 1, 2, 3].map(() => stone(q, 2, 13, .74)) };
     soil.onTile.push(({ tile, lots }, replaced) => {
       this.strip(replaced);
       this.lots.delete(replaced);
@@ -388,6 +350,14 @@ export class RoadFloor {
     for (const tile of [...this.dressed.keys()]) this.strip(tile); // `update` dresses them again
   }
 
+  private getStones() {
+    const all = (kinds: number[], level: number) => kinds.map((k) => model(k, level)), { worn, broken } = getQuarry().sorts;
+    return this.stones ??= {
+      shapes: { chips: all(worn, 3), grit: all(worn, 2), cobble: all(worn, 1), rock: all(broken, 1) }, plainShapes: { chips: all(worn, 3), grit: all(worn, 3), cobble: all(worn, 2), rock: all(broken, 2) },
+      fine: stoneMaterial(this.soil, false), plain: stoneMaterial(this.soil, true),
+    };
+  }
+
   private dress(tile: number): void {
     const shown: Shown[] = [], lots = { ...this.lots.get(tile)! };
     // the finest stones are simpler and vanish earlier
@@ -401,12 +371,12 @@ export class RoadFloor {
     lots.grit = pick((v) => v >= .02);
     const several: Record<string, number> = { rock: 2, cobble: 2, grit: 2, litter: 3 };
     for (const [name, list] of Object.entries(lots)) {
-      const shapes = (this.plain ? this.plainShapes : this.shapes)[name], kinds = this.plain ? 1 : several[name] ?? 1, stony = name in { rock: 1, cobble: 1, grit: 1, chips: 1 };
+      const stones = this.getStones(), stony = name in stones.shapes, shapes = (stony ? this.plain ? stones.plainShapes : stones.shapes : this.shapes)[name], kinds = this.plain ? 1 : several[name] ?? 1;
       for (let k = 0; k < kinds; k++) {
         const mine: number[] = [];
         for (let i = k; i * LOT < list.length; i += kinds) mine.push(...list.subarray(i * LOT, (i + 1) * LOT));
         if (!mine.length) continue;
-        const batch = new Batch(shapes[(tile + k) % shapes.length], stony ? this.rocky : this.green, Float32Array.from(mine), this.soil, this.base);
+        const batch = new Batch(shapes[(tile + k) % shapes.length], stony ? (name === 'rock' || name === 'cobble') && !this.plain ? stones.fine : stones.plain : this.green, Float32Array.from(mine), this.soil, this.base);
         batch.mesh.castShadow = name === 'rock' || name === 'root';
         this.group.add(batch.mesh);
         shown.push({ batch, until: SEEN[name as keyof typeof SEEN] ?? (name === 'root' ? SEEN.cobble : SEEN.plant) });

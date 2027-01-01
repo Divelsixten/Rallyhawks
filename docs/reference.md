@@ -50,6 +50,22 @@ Its values are the `vaz2108` block in `public/data/cars_tuning.json`: 880 kg, fr
 - The engine tugs at the steering over uneven ground (`torque_steer`): under half a degree at the wheels, up to 60 km/h and fading out by 120, more visible at the steering wheel than felt.
 - `src/audio/rallyModel.ts` and `rallyAudio.ts` add gear whine, stones on the floor and a rougher engine, all made in code.
 
+### Damage
+
+It lasts until the key F repairs the car. The car always drives on: engine and wheels stay, and power and steering lose at most about a tenth.
+
+- `src/game/damage.ts` turns a collision (`fromCar`: where, which way, how fast, against what) into depth of the dent, paint, glass and lamps. `MADE` holds how earth, wood, stone, walls, iron and other cars differ, `PANES` and `LAMP_BREAKS` what glass stands. `?damage=0..1` starts beaten.
+- `src/car/dents.ts` bends the metal: each dent is a hollow with a few flat faces and sharp folds. Only corners near the hit are worked out, at most 5 ms per frame. `refine` splits large triangles at the start. `aHarm` tells the material how dented, scraped and folded each corner is; `beaten` in `src/car/dirt.ts` draws scratches, primer, bare metal, rust and crumpled sheet from it. Dirt stays longer in dents.
+- `src/car/glazing.ts`: the windscreen cracks and stays, never in the middle of the driver's view; the other panes burst and take their stickers with them. `src/car/lampGlass.ts` breaks each of the ten lamps from its own hit point: cracked, holed, dead.
+- `src/game/hinges.ts` and `src/car/panels.ts`: doors, hatch and bonnet spring open after a hard hit, swing with the car, slam, bend and tear off; the hatch never does. `Cutout` lets parts of one mesh be hidden or taken out without a second mesh, so a closed car draws as before. `src/car/engineBay.ts` moves the engine only while it can be seen.
+- `src/game/wheelDamage.ts` bends wheels by up to 4 degrees after hard landings; `src/car/tyres.ts` squashes the tyres under load.
+- Sounds: `crashModel.ts`, `fenceModel.ts`, `popModel.ts` and `cabinModel.ts` in `src/audio`, made in a worker while the game loads.
+- `test/hits.test.ts` drives the simulated car into walls and banks and checks the dent.
+
+### Switches, wipers and lights
+
+1 headlights, 2 driving and fog lamps, 3 wipers, 4 washer (hold), 5 hazard lights, 6 cabin light, H horn, comma and full stop indicators, F repair. With V one looks at a switch and clicks it (`src/car/switches.ts`). The wipers (`src/car/wipers.ts`) start by themselves, clear dry dust in lanes, smear damp mud and leave ridges where they turn. `src/look/lamps.ts` lights road and lamps; dials glow and headlights come on where it is dark. Broken lamps give a patchy light or none.
+
 ### Living soil
 
 Every road is a height map that wheels change (`src/world/soil.ts`). It has 4 cm cells in road coordinates and is 16 m wide. Each cell holds its height, how freshly it was torn up, how hard it is packed and how much still grows on it. Between the two distances in `forest` the road is damp forest floor, elsewhere dry gravel; they blend into each other (`earth`, 1 and 0).
@@ -89,6 +105,7 @@ All of them share the gusts of `breeze` in `meadow.ts`.
 - `src/world/village.ts` lays out lots along both sides of the street from one seed: house, gate, fence, shed, privy, garden, small things, trees. A second, plainer row stands behind. `worn` lists where grass is trodden down (`tread` in `playground.ts` draws it into the mask).
 - `src/world/houses.ts` builds a house from a `HouseSpec`: log, plaster or board walls, slate or tin roof, carved window frames. `src/world/mesher.ts` collects the faces; `either(close, far)` gives a part a simple form for the distance. Each lot is one mesh and changes form at 80 m times the tier's `reach`.
 - `src/world/villageLook.ts` holds the one material (kind of surface per face, attribute `aSurf`) and the chimney smoke.
+- `src/world/stones.ts`: every stone, from the outcrops to the gravel, is one of six views of five scans (`tools/convert/stones.py`). The scans are stored by direction from the middle of the stone, so colour and relief fit any number of triangles (720, 180, 80 or 20), and all stones of one level are one draw. Without the files the game makes its own shapes.
 - `src/world/boulders.ts`: stones of 0.2 to 0.56 m radius, beside the road and in the woods, are loose: the car knocks them away at about a quarter of their real weight. Bigger ones stay solid. They are back once the car is 170 m away.
 - The season is early summer, when the poppies bloom: colours of the grass in `meadow.ts`, of the leaves in `forest.ts`.
 - The chase camera (`KEEP` in `chaseCamera.ts`) never comes nearer than 5 m to the car's middle or lower than 2.1 m above it.
@@ -97,7 +114,7 @@ All of them share the gusts of `breeze` in `meadow.ts`.
 - `src/world/ripples.ts` is a wave tank of 16 m around the car. Wheels push water, spray falls back into it, and foam stays in the track. It is for the eye only; the physics does not read it.
 - `src/world/square.ts` builds the monument and the shop on the village square and loads the downloaded models (`public/assets/village.glb`, made by `tools/convert/props.mjs`). The village drives the same if they fail to load; their colliders come from `PROPS`.
 - The square is a fork (`square` in `altai-course.json`) that passes the monument on the short side. `squareEdge` in `path.ts` tells the soil, the terrain and the plants where its open ground lies, so that no verge shows between the two lanes.
-- `src/world/fences.ts`: panels of 2 m, gates and firewood piles. Whatever the car touches breaks at any speed, costs up to 4.5 % of it and stands again when the car is 160 m away. It breaks into rigid lumps of pales and rail with the weight of pine or iron (`timber`), which fall, slide and lie still; at most 110 pieces and 384 boxes per material. Posts leave stumps and the next panels are pulled askew. Houses, sheds and the bridge's railing do not break. The crash is mixed from recordings by `tools/convert/fence_sounds.py`.
+- `src/world/fences.ts`: panels of 2 m, gates and firewood piles. Whatever the car touches breaks at any speed, costs up to 4.5 % of it and stands again when the car is 160 m away. It breaks into rigid lumps of pales and rail with the weight of pine or iron (`timber`), which fall, slide and lie still; at most 110 pieces and 384 boxes per material. Posts leave stumps and the next panels are pulled askew. Houses, sheds and the bridge's railing do not break. The sounds are made in code (`src/audio/fenceModel.ts`).
 - `src/world/rails.ts`: guard rails, placed by themselves where the outside of a bend falls away by more than 2.2 m or any edge by more than 4.5 m; not in the village, the woods, the ford or on the bridge. They don't break: a car that touches one is led along it, loses speed by how squarely it came and has its nose turned back.
 
 ## Clock and recovery
