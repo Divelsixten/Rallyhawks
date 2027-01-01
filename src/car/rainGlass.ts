@@ -26,8 +26,8 @@ function throughDrop(lens: V2, far: N, view: V3): V3 {
   const sky = U.skyColor as unknown as V3, haze = fogU.color as unknown as V3, sun = fogU.toSun as unknown as V3;
   const up = view.y.sub(lens.y.mul(.8)).toVar() as unknown as N;
   const above = mix(haze, sky.mul(1.5), saturate(up.mul(1.6))).mul(1.12), below = haze.mul(vec3(.17, .16, .13)).add(sky.mul(.03));
-  const plain = mix(below, above, smoothstep(-.16, .14, up)), seen = glance((screenUV as unknown as V2).add(lens.mul(vec2(-.13, .17))) as unknown as V2).toVar() as unknown as V4;
-  const scene = mix(plain, seen.rgb.div(max(seen.a, .05)), saturate(seen.a.mul(1.3)).mul(.72)).toVar() as unknown as V3;
+  const plain = mix(below, above, smoothstep(-.16, .14, up)), seen = glance((screenUV as unknown as V2).add(lens.mul(vec2(-.18, .26))) as unknown as V2).toVar() as unknown as V4;
+  const scene = mix(plain, seen.rgb.div(max(seen.a, .05)), saturate(seen.a.mul(1.3)).mul(.6)).toVar() as unknown as V3;
   // towards its edge the glass of a drop turns the light away; the lower edge gathers what comes from the sky
   const edge = smoothstep(.5, 1, far), foot = smoothstep(-.25, -.85, lens.y);
   const shaded = scene.mul(edge.mul(mix(float(.9), float(.25), foot)).oneMinus()).add(above.mul(smoothstep(.55, .8, far).mul(smoothstep(1, .84, far)).mul(foot).mul(.55)));
@@ -90,15 +90,16 @@ export class DropCards {
     const long = length(shape.xy).toVar() as unknown as N, c = mix(vec2(1, 0), shape.xy.div(max(long, 1e-4)), step(.001, long)) as unknown as V2, r = drop.w as unknown as N;
     const ahead = right.mul(c.x).add(up.mul(c.y)) as unknown as V3, aside = up.mul(c.x).sub(right.mul(c.y)) as unknown as V3;
     // along its way x runs from the tail to just before the head, in radii
-    const corner = positionGeometry as unknown as V3, tail = long.mul(2.3).add(1), x = mix(tail.negate().sub(.2), float(1.25), corner.x.mul(.5).add(.5)), y = corner.y.mul(1.25);
+    const corner = positionGeometry as unknown as V3, tail = long.mul(3.2).add(1), x = mix(tail.negate().sub(.2), float(1.25), corner.x.mul(.5).add(.5)), y = corner.y.mul(1.25);
     mat.positionNode = drop.xyz.add(ahead.mul(x.mul(r))).add(aside.mul(y.mul(r))).add(out.mul(r.mul(.2).add(.0008)));
     const p = varying(vec2(x, y)) as unknown as V2, t = varying(tail) as unknown as N, seed = varying(shape.z) as unknown as N, ofEye = (v: V3): V2 => (cameraViewMatrix.mul(modelWorldMatrix.mul(vec4(v, 0))) as unknown as V4).xy as unknown as V2;
     const eyeAhead = varying(ofEye(ahead)) as unknown as V2, eyeAside = varying(ofEye(aside)) as unknown as V2, strip = varying(shape.w.fract().mul(2)) as unknown as N;
     const view = normalize((positionWorld as unknown as V3).sub(cameraPosition)) as unknown as V3;
     const both = Fn(() => {
       // round at the head, drawn out to a narrow tail; no drop on glass is a perfect circle
-      const back = step(p.x, 0), s = p.x.div(mix(float(1), t, back)) as unknown as N, slim = mix(float(1), float(.42), back.mul(saturate(s.negate())).mul(saturate(t.sub(1).mul(.9)))), a = p.y.atan(p.x), rough = a.mul(2).add(seed.mul(40)).sin().mul(.1).add(a.mul(3).add(seed.mul(77)).sin().mul(.07)).mul(saturate(float(1.7).sub(t))).add(1);
-      const at = vec2(s, p.y.div(slim)).div(rough).toVar() as unknown as V2, far = length(at).toVar() as unknown as N, w = fwidth(far).clamp(.02, .6);
+      const back = step(p.x, 0), s = p.x.div(mix(float(1), t, back)) as unknown as N, slim = mix(float(1), float(.5), smoothstep(0, .8, s.negate()).mul(saturate(t.sub(1).mul(.7)))).mul(saturate(t.sub(1.4).mul(.5)).mul(.28).oneMinus()), a = p.y.atan(p.x), rough = a.mul(2).add(seed.mul(40)).sin().mul(.1).add(a.mul(3).add(seed.mul(77)).sin().mul(.07)).mul(saturate(float(1.7).sub(t))).add(1);
+      // the tail is drawn out evenly and ends round, not in a point
+      const even = s.mul(mix(float(1), s.abs(), back.mul(saturate(t.sub(1).mul(.6))))), at = vec2(even, p.y.div(slim)).div(rough).toVar() as unknown as V2, far = length(at).toVar() as unknown as N, w = fwidth(far).clamp(.02, .6);
       const lens = eyeAhead.mul(at.x).add(eyeAside.mul(at.y)) as unknown as V2;
       return vec4(throughDrop(lens, saturate(far) as unknown as N, view), smoothstep(float(1).add(w.mul(.4)), float(1).sub(w), far).mul(.93).mul(strip.mul(.85).oneMinus()));
     })().toVar() as unknown as V4;

@@ -15,11 +15,11 @@ import type { N, V2, V3, V4 } from '../world/vegetation';
 import { weatherU, type Air } from '../world/weather';
 
 /** Streaks in a cloudburst, per tier. */
-const MANY: Record<string, number> = { high: 15000, medium: 10000, low: 5500 }, MOST = MANY.high;
+const MANY: Record<string, number> = { high: 22000, medium: 16000, low: 11000 }, MOST = MANY.high;
 /** Edge of the two boxes (m); the large one is a multiple of the small one, so that one clock serves both. */
 const NEAR = 12, FAR = 48, SPLASHES = 140;
 /** Seconds a splash lasts, and how long the eye gathers the light of a streak. */
-const SPLASH = .22, SHUTTER = 1 / 55;
+const SPLASH = .22, SHUTTER = 1 / 42;
 /** How fast drops fall (m/s): large ones in a storm faster. */
 export const falls = (rain: number): number => 6 + 3 * rain;
 const wrap = (x: number) => x - FAR * Math.floor(x / FAR);
@@ -75,13 +75,13 @@ export class Rain {
   private streakMaterial(): THREE.MeshBasicNodeMaterial {
     const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
     const seed = attribute('aSeed', 'vec4') as unknown as V4, corner = positionGeometry as unknown as V3, rush = this.rush as unknown as V3, eye = cameraPosition as unknown as V3;
-    const distant = step(.42, seed.w) as unknown as N, box = mix(float(NEAR), float(FAR), distant) as unknown as N;
+    const distant = step(.3, seed.w) as unknown as N, box = mix(float(NEAR), float(FAR), distant) as unknown as N;
     // its place beside the eye
     const at = fract(seed.xyz.add((this.fallen as unknown as V3).div(box))).sub(.5).mul(box).toVar() as unknown as V3, far = length(at).toVar() as unknown as N;
     const size = fract(seed.w.mul(57.3)).mul(.7).add(.65) as unknown as N, pace = length(rush).max(.1) as unknown as N, along = rush.div(pace) as unknown as V3;
     const long = pace.mul(SHUTTER).mul(size), aside = normalize(cross(along, normalize(at.add(vec3(1e-3)))).add(vec3(1e-4))) as unknown as V3;
     // never thinner than half a pixel, but paler; close to the eye it is out of focus: wide and faint
-    const real = size.mul(.0011), pixel = far.mul(1.1).div(screenSize.y) as unknown as N, blur = smoothstep(2.2, .5, far).mul(.006) as unknown as N, wide = max(real.add(blur), pixel.mul(.62)) as unknown as N;
+    const real = size.mul(.0011), pixel = far.mul(1.1).div(screenSize.y) as unknown as N, blur = smoothstep(2.2, .5, far).mul(.006) as unknown as N, wide = max(real.add(blur), pixel.mul(.78)) as unknown as N;
     const p = at.add(along.mul(corner.y.sub(.5).mul(long))).add(aside.mul(corner.x.mul(wide))) as unknown as V3;
     // the car is dry inside, and nothing falls through its roof
     const car = (toCar.mul(vec4(eye.add(at), 1)) as unknown as V4).xyz.toVar() as unknown as V3;
@@ -92,8 +92,8 @@ export class Rain {
     const beam = lampU.beam as unknown as V3, ahead = car.x.sub(1.9) as unknown as N, off = car.z.abs().sub(.5).max(0).div(max(ahead, .3)).mul(2.2) as unknown as N, high = car.y.sub(.66).abs().div(max(ahead, .3)).mul(5) as unknown as N;
     const lit = exp(off.mul(off).add(high.mul(high)).negate()).mul(step(0, ahead)).mul(beam.x.add(beam.y).mul(.5).add(beam.z)).mul(lampU.dark as unknown as N).div(ahead.mul(ahead).mul(.012).add(1)) as unknown as N;
     const into = pow(saturate(dot(at.div(max(far, .01)), fogU.toSun as unknown as V3)), 6).mul((weatherU.cover as unknown as N).oneMinus());
-    const light = varying(sky().mul(1.05).add(vec3(1, .9, .72).mul(lit.mul(1.6))).add(vec3(1, .8, .5).mul(into.mul(2.5)))) as unknown as V3;
-    const thin = min(pow(real.div(wide), .55).mul(1.3), 1), strong = varying(thin.mul(mix(float(.62), float(.8), distant)).mul(smoothstep(box.mul(.5), box.mul(.33), far)).mul(shown).mul(lit.mul(1.5).add(1))) as unknown as N;
+    const light = varying(sky().mul(1.08).add(vec3(1, .9, .72).mul(lit.mul(1.6))).add(vec3(1, .8, .5).mul(into.mul(2.5)))) as unknown as V3;
+    const thin = min(pow(real.div(wide), .45).mul(1.4), 1), strong = varying(thin.mul(mix(float(.6), float(.95), distant)).mul(smoothstep(box.mul(.5), box.mul(.33), far)).mul(shown).mul(pow(fract(seed.w.mul(311.7)), 1.3).mul(.85).add(.35)).mul(lit.mul(1.5).add(1))) as unknown as N;
     const q = uv() as unknown as V2, x = q.x.mul(2).sub(1);
     mat.colorNode = light;
     mat.opacityNode = strong.mul(x.mul(x).oneMinus()).mul(smoothstep(0, .25, q.y)).mul(smoothstep(1, .7, q.y)).min(.8);

@@ -4,6 +4,7 @@
 import * as THREE from 'three/webgpu';
 import { attribute, cross, dFdx, dFdy, float, Fn, fwidth, If, materialColor, materialMetalness, materialNormal, materialRoughness, max, mix, normalize, saturate, select, smoothstep, step, texture, transformNormalToView, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { uniform } from '../look/shared';
+import { U } from '../look/uniforms';
 import { puddleAt } from '../world/puddles';
 import { mulberry32, noise } from '../world/relief';
 import type { N, V2, V3, V4 } from '../world/vegetation';
@@ -413,7 +414,9 @@ export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, 
   if (hurt && rain && face) {
     const across = max(face.x, face.y), tilt = vec3(rain.x.mul(across), rain.y.mul(face.x.oneMinus()), rain.y.mul(face.x).add(rain.x.mul(across.oneMinus()))) as unknown as V3;
     mat.normalNode = normalize(hurt.normal.add((transformNormalToView(tilt.add(vec3(1e-5, 0, 0)) as unknown as V3) as unknown as V3).mul(tilt.length())));
-    mat.colorNode = (mat.colorNode as unknown as V3).mul(rain.z.mul(.22).oneMinus());
+    // a bead is dark on the side the light comes from and gathers it on the other, with a bright point of sky on top
+    const point = smoothstep(.5, .1, rain.xy.sub(vec2(-.42, .5)).length()).mul(rain.z);
+    mat.colorNode = (mat.colorNode as unknown as V3).mul(rain.z.mul(.2).add(rain.y.mul(.42)).oneMinus()).add((U.skyColor as unknown as V3).mul(point).mul(.9));
   }
   mat.roughnessNode = rain ? mix(gloss, float(.07), rain.z.mul(.85)) : gloss;
   return mat;

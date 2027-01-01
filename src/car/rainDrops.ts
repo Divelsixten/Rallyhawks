@@ -27,7 +27,7 @@ export const COLS = 256, ROWS = [128, 64, 64, 64] as const, FIRST = [0, 128, 192
 const GX = 64, GY = 32;
 export const MOST = 1024;
 /** Radius (mm) up to which a drop holds on to clean upright glass; once it runs it takes far less to keep it going. */
-const HOLDS = 2.4, SLIDES = .5;
+const HOLDS = 2.1, SLIDES = .5;
 /** The wind's push: m/s² per (m/s)² on a drop of 1 mm. At some 50 km/h it holds a drop on the windscreen against its weight. */
 const WIND = [.085, .06, .06, .004] as const;
 const RUN = .0048, FASTEST = .8;
@@ -257,6 +257,11 @@ export class RainDrops {
     return -1;
   }
 
+  private clean(c: number, left: number, film: number): void {
+    this.px[2 * c] = (this.fine[c] *= left) * 255;
+    this.px[2 * c + 1] = (this.film[c] = Math.max(this.film[c], film)) * 255;
+  }
+
   private cell(s: number, u: number, v: number): number {
     const f = FRAMES[s], i = Math.floor((u - f.u0) / f.wide * COLS), j = Math.floor((v - f.v0) / f.high * ROWS[s]);
     return i < 0 || j < 0 || i >= COLS || j >= ROWS[s] ? -1 : (FIRST[s] + j) * COLS + i;
@@ -270,6 +275,12 @@ export class RainDrops {
       const s = this.sheet[i], f = FRAMES[s], blow = WIND[s] * speed * speed / r;
       // round the sides of the windscreen the air turns outwards, along the doors it goes straight back
       const wu = s === LEFT || s === RIGHT ? -1 : s === SCREEN ? this.u[i] * .9 : 0, wv = s === LEFT || s === RIGHT ? .05 : 1;
+      // most of them are far too small for anything to move them
+      if (!this.pace[i] && (16 + 1.5 * blow) * r * r < 9.8 * HOLDS * HOLDS * this.grip[i]) {
+        if (!rain || r < .9) this.r[i] = r - dt * (rain ? .012 : .02 + .004 * speed);
+        if (r < .3) this.r[i] = 0;
+        continue;
+      }
       // in the whirls it comes and goes, so that a drop that is held in balance trembles
       const gust = 1 + .4 * Math.sin(this.time * (17 + 9 * this.seed[i]) + 40 * this.seed[i]) * Math.min(1, speed / 12);
       const au = dot(pull, f.right) + blow * wu * gust, av = dot(pull, f.up) + blow * wv * gust, a = Math.hypot(au, av), runs = this.pace[i] > .004;
@@ -307,8 +318,7 @@ export class RainDrops {
           const c = this.cell(s, u - cv * side * r * .0009, v + cu * side * r * .0009);
           if (c < 0) continue;
           r = Math.cbrt(r ** 3 + this.fine[c] * ds * 500);
-          this.fine[c] *= side ? .35 : .05;
-          this.film[c] = side ? Math.max(this.film[c], .5) : 1;
+          this.clean(c, side ? .35 : .05, side ? .5 : 1);
         }
         const met = this.near(s, u, v, r, i);
         if (met >= 0) {
@@ -338,7 +348,7 @@ export class RainDrops {
     this.swing = to;
     if (from === to || this.away[0]) return;
     const a = Math.min(from, to), b = Math.max(from, to), { random } = this;
-    for (const cells of this.swept) for (let k = Math.round(a * BUCKETS); k <= Math.round(b * BUCKETS); k++) for (const c of cells[k]) { this.fine[c] *= .04; this.film[c] = 1; }
+    for (const cells of this.swept) for (let k = Math.round(a * BUCKETS); k <= Math.round(b * BUCKETS); k++) for (const c of cells[k]) this.clean(c, .04, 1);
     for (let i = this.count - 1; i >= 0; i--) if (this.sheet[i] === SCREEN) for (const blade of BLADES) {
       const p = polar(blade, this.u[i], this.v[i]), s = p.swing / blade.swing;
       if (p.far < blade.from - .002 || p.far > blade.to + .002 || s < a || s > b) continue;
@@ -361,11 +371,10 @@ export class RainDrops {
       const come = 1 - Math.exp(-t * .5 * rain * RainDrops.meets(s, speed)), most = Math.min(1, .35 + rain), go = Math.exp(-t * (rain ? 0 : .035 + .004 * speed)), thin = Math.exp(-t * (s === SCREEN ? 2.2 : 1.1));
       for (let j = part; j < ROWS[s]; j += 4) for (let c = (FIRST[s] + j) * COLS, end = c + COLS; c < end; c++) {
         const f = fine[c];
-        fine[c] = f < most ? (f + (most - f) * come) * go : f * go;
-        film[c] *= thin;
+        px[2 * c] = (fine[c] = f < most ? (f + (most - f) * come) * go : f * go) * 255;
+        px[2 * c + 1] = (film[c] *= thin) * 255;
       }
     }
-    for (let c = 0; c < fine.length; c++) { px[2 * c] = fine[c] * 255; px[2 * c + 1] = film[c] * 255; }
     this.changed = true;
   }
 }
