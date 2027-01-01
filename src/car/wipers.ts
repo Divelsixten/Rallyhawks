@@ -227,6 +227,8 @@ export class Wipers {
   /** The jets, 0..1. */
   jet = 0;
   on: WiperEvents = {};
+  /** How hard it rains on the windscreen, 0..1: the driver does not wait until he sees nothing. */
+  rain = 0;
   /** What they do now. */
   pace: 'off' | 'interval' | 'slow' | 'fast' = 'off';
   /** Of one stroke there and back, 0..1. */
@@ -273,8 +275,8 @@ export class Wipers {
       if (this.mode !== 'auto') this.pace = this.mode;
       else {
         const busy = this.pace !== 'off';
-        this.pace = s.wet > .5 || arrival.wet > 1.5 ? 'fast' : s.wet > (busy ? .05 : .12) ? 'slow' : 'off';
-        if (!this.squirt && this.calm <= 0 && s.wet < .2 && (s.dust > .42 || s.mud > .17 || s.smear > .3)) { this.wash(); this.calm = 9; }
+        this.pace = this.rain > .03 ? this.rain > .75 ? 'fast' : this.rain > .2 ? 'slow' : 'interval' : s.wet > .5 || arrival.wet > 1.5 ? 'fast' : s.wet > (busy ? .05 : .12) ? 'slow' : 'off';
+        if (!this.squirt && this.calm <= 0 && this.rain < .2 && s.wet < .2 && (s.dust > .42 || s.mud > .17 || s.smear > .3)) { this.wash(); this.calm = 9; }
       }
       if (this.pace === 'off' && this.after > 0) this.pace = 'slow';
     }

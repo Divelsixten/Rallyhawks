@@ -28,12 +28,15 @@ import { QUALITY } from './look/quality';
 import { AUTO_DEFAULTS, AutoQuality, discrete, initialRung } from './look/autoQuality';
 import { Fx } from './fx/fx';
 import type { FxJson } from './fx/config';
+import { Rain } from './fx/rain';
+import { RainOnCar } from './car/rainOnCar';
 import { CarEvents, mainSurface } from './game/carEvents';
 import { events as fxEvents } from './game/events';
 import { Damage, fromCar, type Hit } from './game/damage';
 import { createRenderer, dofOptions, gpuName, lookOverrides, type DofJson } from './boot';
 import { attachCircuit } from './game/circuit';
 import { GroundFeel } from './game/groundFeel';
+import { Glance } from './look/glance';
 import { Mirror } from './look/mirror';
 import { steady } from './look/steady';
 import { showEverything } from './look/warm';
@@ -42,6 +45,7 @@ import { SURFACE_ROUGHNESS } from './camera/cameraRig';
 import { buildPlayground, WATER_Y, type DemMeta, type SteppeDem } from './world/playground';
 import type { CourseData } from './world/course';
 import { Dirt } from './car/dirt';
+import { rainU } from './car/rainGlass';
 import { SwitchControls } from './car/switches';
 import { showFilm, Wipers } from './car/wipers';
 import { Tyres } from './car/tyres';
@@ -162,6 +166,7 @@ async function main() {
     dents?.repair();
     glazing?.reset();
     dirt.rust = 0;
+    windows?.clear();
   };
 
   const chase = new ChaseCamera(camCfg, innerWidth / innerHeight);
@@ -211,6 +216,10 @@ async function main() {
 
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, playground.detail, { enabled: params.get('fx') !== '0', dampAt: playground.woodsAt });
   fx.setQuality(look.qualityName);
+  const rain = new Rain(playground.heightAt), glance = new Glance(renderer), windows = model.rain ? new RainOnCar(model.rain, glazing, panels) : null;
+  fx.group.add(rain.group);
+  rain.setQuality(look.qualityName);
+  windows?.setQuality(look.qualityName);
   carEvents.onHit = beat;
   carEvents.waterAt = playground.waterAt;
 
@@ -225,6 +234,8 @@ async function main() {
     playground.setQuality(q.plants);
     for (const p of plants) p.setQuality(q.plants);
     fx.setQuality(name);
+    rain.setQuality(name);
+    windows?.setQuality(name);
     mirror.scale = q.mirror;
   };
 
@@ -248,6 +259,7 @@ async function main() {
   const hideAgain = auto ? null : showEverything(scene); // auto quality has not chosen yet: see `lift`
   look.render();
   mirror.render(chase.camera, 1, look.freezeShadows, true);
+  glance.draw(look.post.scenePicture, true, true);
   hideAgain?.();
 
   const controls = new Controls();
@@ -448,11 +460,13 @@ async function main() {
     instruments?.update(dt, { kmh: vehicle.speedKmh, rpm: vehicle.rpm, load: vehicle.input.throttle, gear: vehicle.gear, lap: clock.elapsed }, chase.inside);
     dirt.step(vehicle, dt, playground.woodsAt);
     if (model.wipers) {
+      wipers.rain = weather.air.rain * (.85 + vehicle.speedKmh / 300);
       wipers.step(dt, dirt.glass, dirt.arrival, dirt.dry);
       model.wipers.pose(wipers.swing);
       showFilm(wipers);
       model.jets?.show(panels?.hinges.all.bonnet.torn ? 0 : wipers.jet, dt); // the nozzles are on the bonnet
     }
+    windows?.update(dt, vehicle, sim.renderRot, wipers.swing, chase.inside);
     if (switches) {
       const { board } = switches;
       board.wiping = wipers.pace !== 'off' || wipers.moving;
@@ -501,6 +515,8 @@ async function main() {
     look.update(dt, sim.renderPos, innerWidth, innerHeight, chase.lens);
     fx.update(dt, vehicle, sim.renderPos, sim.renderRot, { sun: look.sun, sky: look.sky, cond: look.cond, eye: chase.camera.position });
 
+    rain.update(dt, weather.air, chase.camera.position, sim.renderPos, camState.forward);
+
     const paddles = vehicle.wheels.flatMap((w, i): Paddle[] => !w.inContact || w.surface !== 'water' ? [] : [{
       x: w.contactPoint.x, z: w.contactPoint.z, vx: vehicle.velocity.x, vz: vehicle.velocity.z,
       deep: Math.min(1, Math.max(0, (WATER_Y - w.contactPoint.y) / .2)), slip: Math.hypot(w.latSlipCms, w.longSlipCms) / 100, out: i % 2 ? 1 : -1,
@@ -510,11 +526,12 @@ async function main() {
     recorder.done('world');
     const renderStart = performance.now();
     // build every shader of the chosen tier now, not in the race when a thing first comes into view
-    const hideAgain = final || (rebuilt && !curtain) ? (fx.warmup(), showEverything(scene)) : null;
+    const built = rebuilt || final, hideAgain = final || (rebuilt && !curtain) ? (fx.warmup(), showEverything(scene)) : null;
     mirror.render(chase.camera, dt, look.freezeShadows, rebuilt || final);
     rebuilt = false;
     recorder.done('mirror');
     look.render();
+    glance.draw(look.post.scenePicture, rainU.on.value > 0, built);
     hideAgain?.();
     recorder.done('picture');
     const renderMs = performance.now() - renderStart;

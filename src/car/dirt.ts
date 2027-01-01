@@ -2,10 +2,13 @@
 // from damp earth, torn grass, water. Driving dries it, the ford washes it off. The numbers are here; how they look on
 // paint and tyres is further down, on the windows in windscreen.ts.
 import * as THREE from 'three/webgpu';
-import { attribute, cross, dFdx, dFdy, float, fwidth, materialColor, materialMetalness, materialNormal, materialRoughness, max, mix, normalize, saturate, select, smoothstep, step, texture, transformNormalToView, varying, vec2, vec3 } from 'three/tsl';
+import { attribute, cross, dFdx, dFdy, float, Fn, fwidth, If, materialColor, materialMetalness, materialNormal, materialRoughness, max, mix, normalize, saturate, select, smoothstep, step, texture, transformNormalToView, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { uniform } from '../look/shared';
+import { puddleAt } from '../world/puddles';
 import { mulberry32, noise } from '../world/relief';
 import type { N, V2, V3, V4 } from '../world/vegetation';
+import { weather } from '../world/weather';
+import { beadMap } from './beads';
 
 /** How much of each, 0..1. */
 export interface Coat { dust: number; mud: number; wet: number; grass: number }
@@ -41,12 +44,15 @@ export class Dirt {
   rust = 0;
   /** How far the wind has blown the drops along the windows. */
   run = 0;
+  /** The rain on the body: how wet it is, how far it has washed the dirt down from the roof, how far its rivulets have run, and how the wind slants them. */
+  readonly shower = { soak: 0, rinse: 0, run: 0, slant: 0 };
   /** What comes onto the windows now (1/s), and how fast they dry: the wipers' maps follow it (wipers.ts). */
   arrival = { dust: 0, mud: 0, wet: 0, wash: 0 };
   dry = .05;
 
   step(car: Driven, dt: number, dampAt: (x: number, z: number) => number): void {
     const { body, glass } = this, fast = sat(car.speedKmh / 90), roll = sat(car.speedKmh / 25);
+    const { wet: soaked, air: { rain } } = weather;
     let dust = 0, mud = 0, grass = 0, wash = 0;
     car.wheels.forEach((w, i) => {
       const t = this.tyres[i];
@@ -60,18 +66,27 @@ export class Dirt {
         wash += .25 * (.15 + fast + .4 * slip);
         return;
       }
-      const meadow = w.surface === 'grass' && w.soilEarth < 0, damp = Math.max(sat(Math.max(w.soilEarth, dampAt(w.contactPoint.x, w.contactPoint.z)) * 1.6), meadow ? .25 + .5 * slip : 0), loose = w.surface === 'rock' || w.surface === 'tarmac' ? .25 : meadow ? .15 : 1;
+      const pool = sat((puddleAt(w.contactPoint.x, w.contactPoint.z) - .004) / .05);
+      if (pool) {
+        // brown water: it rinses the tyre, and flies up the sides with the mud it holds
+        t.wet = fill(t.wet, 12 * pool, dt);
+        for (const k of ['dust', 'mud'] as const) t[k] = fade(t[k], 1.5 * roll * pool, dt);
+        wash += .07 * pool * (fast + .4 * slip);
+        if (w.surface !== 'tarmac' && w.surface !== 'rock') mud += share * work * .7 * pool;
+      }
+      t.wet = Math.max(t.wet, .7 * soaked);
+      const meadow = w.surface === 'grass' && w.soilEarth < 0, damp = Math.max(sat(Math.max(w.soilEarth, dampAt(w.contactPoint.x, w.contactPoint.z)) * 1.6), meadow ? .25 + .5 * slip : 0, .8 * soaked), loose = w.surface === 'rock' || w.surface === 'tarmac' ? .25 : meadow ? .15 : 1;
       // wet rubber turns the finest dust into mud
       const sticky = Math.max(damp, t.wet * loose);
       t.mud = fill(fade(t.mud, .28 * roll * (1 - sticky), dt), .9 * work * sticky, dt);
       t.dust = fill(fade(t.dust, .9 * work * sticky, dt), .8 * work * loose * (1 - sticky), dt);
       t.grass = meadow ? fill(t.grass, work * .8, dt) : fade(t.grass, .35 * roll, dt);
       dust += share * work * loose * (1 - sticky);
-      mud += share * work * sticky;
+      mud += share * work * sticky * (1 + .6 * soaked) * (soaked ? Math.max(loose, .15) : 1);
       if (meadow) grass += share * work;
       if (loose) this.tone.lerp(w.surface === 'rock' || w.surface === 'tarmac' ? STONE : DRY, 1 - Math.exp(-.02 * work * dt));
     });
-    const before = { ...glass };
+    const before = { ...glass }, pours = rain * (.1 + .22 * fast);
     for (const [c, k] of [[body, 1], [glass, .8]] as const) {
       // dust that settles on wet paint stays there as mud
       c.mud = fill(c.mud, k * (mud + .5 * dust * c.wet) / MUD_S, dt);
@@ -79,18 +94,30 @@ export class Dirt {
       c.grass = fill(c.grass, k * grass / GRASS_S, dt);
       c.wet = fade(c.wet, .05 + .07 * fast, dt);
       c.grass = fade(c.grass, .012 * fast, dt);
-      if (wash) {
-        c.wet = fill(c.wet, 3.5 * wash, dt);
-        for (const q of ['dust', 'mud', 'grass'] as const) c[q] = fade(c[q], .75 * wash, dt);
+      // on the body the rain has to soak the mud first, smooth windows it clears soon
+      const off = .75 * wash + pours * (c === glass ? .75 : .2);
+      if (off) {
+        c.wet = fill(c.wet, 3.5 * (wash + pours), dt);
+        for (const [q, k] of [['dust', 1], ['mud', c === glass ? 1 : .6], ['grass', 1]] as const) c[q] = fade(c[q], off * k, dt);
       }
     }
     for (const q of ['dust', 'mud'] as const) this.kept[q] = Math.max(body[q], fade(this.kept[q], .1 * wash, dt));
     this.rust = fill(this.rust, (.15 + body.wet + .6 * body.mud) / 420, dt);
-    this.arrival = { dust: .8 * dust / DUST_S, mud: .8 * (mud + .5 * dust * glass.wet) / MUD_S, wet: 3.5 * wash, wash };
+    this.arrival = { dust: .8 * dust / DUST_S, mud: .8 * (mud + .5 * dust * glass.wet) / MUD_S, wet: 3.5 * (wash + pours), wash: wash + pours };
+    this.pour(rain, car.speedKmh, dust + mud, dt);
     this.dry = .05 + .07 * fast;
-    this.residue(before, wash, fast, dust, dt);
+    this.residue(before, wash + pours, fast, dust, dt);
     this.run = (this.run + Math.max(0, car.speedKmh - 15) / 3.6 * dt * .03) % 4; // the shader repeats at whole numbers and quarters
     show(this);
+  }
+
+  private pour(rain: number, kmh: number, fresh: number, dt: number): void {
+    const s = this.shower, fast = sat(kmh / 90);
+    s.soak = rain ? fill(s.soak, .5 * rain, dt) : Math.max(0, fade(s.soak, .025 + .05 * fast, dt) - .002 * dt);
+    // half a minute of a cloudburst at speed, over a minute standing; new dirt hides it again once it is dry
+    s.rinse = rain ? fill(s.rinse, .022 * rain * (1 + 1.3 * fast), dt) : Math.max(0, fade(s.rinse, .05 * fresh, dt) - .0005 * dt);
+    s.slant += (sat(kmh / 110) - s.slant) * (1 - Math.exp(-1.5 * dt));
+    if (s.soak) s.run = (s.run + dt * (.035 + .12 * fast) * Math.min(1, s.soak + rain)) % 1;
   }
 
   /** `was`: the windows before this step; wash and dust: what this step brought. */
@@ -111,7 +138,7 @@ export class Dirt {
 // ------------------------------------------------------------------ what the shaders read
 const four = () => uniform(new THREE.Vector4(0, 0, 0, 0));
 /** dust, mud, wet, grass of body, windows and tyres. */
-export const dirtU = { body: four(), glass: four(), tyres: [four(), four(), four(), four()], tone: uniform(DRY.clone()), run: uniform(0), /** big, lanes, stain, silt */ film: four(), smear: uniform(0), /** dust and mud in the dents, rust */ kept: uniform(new THREE.Vector3()) };
+export const dirtU = { body: four(), glass: four(), tyres: [four(), four(), four(), four()], tone: uniform(DRY.clone()), run: uniform(0), /** big, lanes, stain, silt */ film: four(), smear: uniform(0), /** dust and mud in the dents, rust */ kept: uniform(new THREE.Vector3()), /** soak, rinse, run, slant */ shower: four() };
 
 function show(d: Dirt): void {
   const put = (u: { value: THREE.Vector4 }, c: Coat) => u.value.set(c.dust, c.mud, c.wet, c.grass);
@@ -122,6 +149,7 @@ function show(d: Dirt): void {
   dirtU.run.value = d.run;
   dirtU.film.value.set(d.film.big, d.film.lanes, d.film.stain, d.film.silt);
   dirtU.smear.value = d.film.smear;
+  dirtU.shower.value.set(d.shower.soak, d.shower.rinse, d.shower.run, d.shower.slant);
   dirtU.kept.value.set(d.kept.dust, d.kept.mud, d.rust);
 }
 
@@ -302,6 +330,27 @@ function beaten(uv: V2, picture: V4, base: V3, name: string, top: N, side: N): H
   };
 }
 
+/**
+ * Rain on the paint: the slope of the beads that stand on it (across and up), how wet it is at this spot, and the tongues
+ * in which the water takes the dirt along. All 0 before the first rain.
+ */
+function showered(uv: V2, top: N, out: N, picture: V4): V4 {
+  const s = dirtU.shower as unknown as V4;
+  return Fn(() => {
+    const is = vec4(0).toVar();
+    If(max(s.x, s.y).greaterThan(0), () => {
+      // rivulets: down the sides, the faster the car the more aslant, and back over bonnet and roof. Their way winds a little.
+      const wind = picture.y.sub(.5).mul(.05), flow = mix(vec2(uv.x.sub(uv.y.mul(s.w).mul(1.3)).add(wind), uv.y), vec2(uv.y.add(wind), uv.x), top) as unknown as V2;
+      const run = texture(splashes(), vec2(flow.x.div(.62), flow.y.div(7).add(s.z))) as unknown as V4, tongue = texture(splashes(), vec2(flow.x.div(.9).add(.4), flow.y.div(9))) as unknown as V4;
+      const stream = smoothstep(.5, .72, run.z).mul(mix(float(1), s.w, top)).mul(s.x) as unknown as N;
+      const b = texture(beadMap(), uv.div(.34)) as unknown as V4, bead = smoothstep(.02, .1, b.z.sub(float(1).sub(s.x.mul(.85)))).mul(stream.oneMinus()) as unknown as N;
+      const slope = b.xy.mul(2).sub(1).mul(bead).mul(1.3).mul(out);
+      is.assign(vec4(slope, max(s.x.mul(.45), max(bead, stream)).mul(out), tongue.z.mul(.6).add(run.y.mul(.4))));
+    });
+    return is;
+  })() as unknown as V4;
+}
+
 /** A car's own material with dirt on it; for a tyre, `wheel` holds its amounts and `radius` its size. */
 export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, number], radius: number, wheel?: ReturnType<typeof four>): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial();
@@ -312,7 +361,7 @@ export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, 
 
   const at = varying(attribute('aAt', 'vec3')) as unknown as V3, map = splashes(), base = (materialColor as unknown as V4).rgb as unknown as V3;
   const own = dirtU.body as unknown as V4;
-  let dust: N, mud: N, wet: N, grass: N, picture: V4, blades: N, hurt: Hurt | null = null;
+  let dust: N, mud: N, wet: N, grass: N, picture: V4, blades: N, hurt: Hurt | null = null, rain: V4 | null = null, face: V2 | null = null;
   if (wheel) {
     // round the tyre and across it; the tread takes what the ground gives at once, the rim what flies about
     const w = wheel as unknown as V4, far = at.xy.length(), turn = at.y.atan(at.x).div(2 * Math.PI), tyre = smoothstep(.69, .74, far.div(radius)), tread = smoothstep(.9, .95, far.div(radius)), uv = vec2(turn.mul(4), at.z.div(.45).add(far.div(.45))) as unknown as V2;
@@ -336,10 +385,14 @@ export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, 
     // not in the cabin
     const out = max(max(smoothstep(.6, .66, at.z.abs()), smoothstep(.36, .4, at.y).oneMinus()), max(max(smoothstep(.72, .8, at.x), smoothstep(-1.62, -1.7, at.x)), smoothstep(1.24, 1.28, at.y)));
     const settled = top.mul(.3), streaks = (texture(map, vec2(uv.x.div(1.9), uv.y.div(.6))) as unknown as V4).y;
+    face = vec2(top, side) as unknown as V2;
+    rain = showered(uv, top as unknown as N, out as unknown as N, picture).toVar() as unknown as V4;
+    // washed clean from the roof down, in tongues
+    const shower = dirtU.shower as unknown as V4, left = smoothstep(-.13, .13, float(1.62).sub(shower.y.mul(1.3)).add(rain.w.sub(.35).mul(shower.y).mul(.8)).sub(at.y)) as unknown as N;
     const { dent } = hurt, kept = dirtU.kept as unknown as V3;
-    dust = saturate(max(own.x, kept.x.mul(dent)).mul(reach.mul(1.15).add(dent.mul(.55)).add(settled).add(.12)).mul(picture.y.mul(.8).add(streaks.mul(.5)).add(.3))).mul(out) as unknown as N;
+    dust = saturate(max(own.x, kept.x.mul(dent)).mul(reach.mul(1.15).add(dent.mul(.55)).add(settled).add(.12)).mul(picture.y.mul(.8).add(streaks.mul(.5)).add(.3))).mul(out).mul(left) as unknown as N;
     const flung = own.y.mul(reach).add(kept.y.mul(dent).mul(.6)).toVar() as unknown as N;
-    mud = max(covers(max(picture.x, small.x.mul(.94)).add(small.y.sub(.5).mul(.22)) as unknown as N, flung.mul(.85).min(.92) as unknown as N, .09), smoothstep(.45, 1.15, flung.add(picture.y.sub(.5).mul(.6)).add(small.y.sub(.5).mul(.3))).mul(.9)).mul(out) as unknown as N;
+    mud = max(covers(max(picture.x, small.x.mul(.94)).add(small.y.sub(.5).mul(.22)) as unknown as N, flung.mul(.85).min(.92) as unknown as N, .09), smoothstep(.45, 1.15, flung.add(picture.y.sub(.5).mul(.6)).add(small.y.sub(.5).mul(.3))).mul(.9)).mul(out).mul(left) as unknown as N;
     wet = own.z.mul(out) as unknown as N;
     grass = own.w.mul(reach).mul(out) as unknown as N;
     blades = (texture(map, uv.div(vec2(1.3, .3)).add(.21)) as unknown as V4).x as unknown as N;
@@ -351,12 +404,17 @@ export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, 
   tone = mix(tone, soil, mud) as unknown as V3;
   tone = mix(tone, mix(vec3(.14, .19, .05), vec3(.5, .42, .2), picture.y), stuck.mul(.9)) as unknown as V3;
   // drops stand on the paint for a while
-  const drop = covers(picture.z as unknown as N, wet.mul(.8) as unknown as N).mul(float(1).sub(mud));
+  const drop = covers(picture.z as unknown as N, wet.mul(.8).mul(rain ? step(.001, (dirtU.shower as unknown as V4).x).oneMinus() : float(1)) as unknown as N).mul(float(1).sub(mud));
   const dull = saturate(film.add(mud).add(stuck));
   mat.colorNode = tone.mul(float(1).sub(wet.mul(.28))).mul(drop.mul(.25).add(1));
   const metal = materialMetalness as unknown as N, rough = materialRoughness as unknown as N;
   mat.metalnessNode = (hurt ? mix(metal, float(.45), hurt.shiny) : metal).mul(float(1).sub(dull));
-  if (hurt) mat.normalNode = hurt.normal;
-  mat.roughnessNode = mix(mix(hurt ? hurt.rough(rough) : rough, float(.97), dull), float(.22), wet.mul(.55).add(drop.mul(.4)).min(.85));
+  const gloss = mix(mix(hurt ? hurt.rough(rough) : rough, float(.97), dull), float(.22), wet.mul(.55).add(drop.mul(.4)).min(.85)) as unknown as N;
+  if (hurt && rain && face) {
+    const across = max(face.x, face.y), tilt = vec3(rain.x.mul(across), rain.y.mul(face.x.oneMinus()), rain.y.mul(face.x).add(rain.x.mul(across.oneMinus()))) as unknown as V3;
+    mat.normalNode = normalize(hurt.normal.add((transformNormalToView(tilt.add(vec3(1e-5, 0, 0)) as unknown as V3) as unknown as V3).mul(tilt.length())));
+    mat.colorNode = (mat.colorNode as unknown as V3).mul(rain.z.mul(.22).oneMinus());
+  }
+  mat.roughnessNode = rain ? mix(gloss, float(.07), rain.z.mul(.85)) : gloss;
   return mat;
 }

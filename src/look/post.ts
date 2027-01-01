@@ -155,6 +155,8 @@ function spiral(n: number): [number, number][] {
 
 export class Post {
   readonly pipeline: THREE.RenderPipeline;
+  /** The scene before all that happens to it here. */
+  readonly scenePicture: THREE.RenderTarget;
   enabled = true;
   private aoNode: ReturnType<typeof ao> | null = null;
   private bloomNode: ReturnType<typeof bloom> | null = null;
@@ -175,6 +177,7 @@ export class Post {
     const scenePass = pass(scene, camera, { samples: msaa });
     scenePass.setResolutionScale(scale);
     this.owned.push(scenePass);
+    this.scenePicture = scenePass.renderTarget;
     const colour = scenePass.getTextureNode('output');
     const depth = scenePass.getTextureNode('depth');
     const viewDepth = (d: N): N => perspectiveDepthToViewZ(d, postU.near, postU.far).negate() as N;
