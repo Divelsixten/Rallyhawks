@@ -1,0 +1,202 @@
+// Atmospheric native <dialog> Pause Menu overlay matching the Altai / Direction D rally UI.
+import { fmtDelta, fmtTime } from './playgroundHud';
+
+export interface PauseSnapshot {
+  carName: string;
+  stageName: string;
+  stageDistM: number;
+  stageLenM: number;
+  lapTimeS: number;
+  sectorDelta: number | null;
+  muted: boolean;
+  cameraName: string;
+  assistOn: boolean;
+}
+
+export interface PauseActions {
+  onResume: () => void;
+  onRestart: () => void;
+  onRepair: () => void;
+  onToggleMute: () => boolean;
+  onCycleCamera: () => string;
+  onToggleAssist: () => boolean;
+}
+
+const CONTROLS_LIST: readonly [string, string][] = [
+  ['W / S', 'Gas / Bremse'],
+  ['A / D', 'Lenken'],
+  ['Leertaste', 'Handbremse'],
+  ['C', 'Kamera wechseln'],
+  ['R', 'Auf Strecke zurücksetzen'],
+  ['F', 'Fahrzeug reparieren'],
+  ['1 / 2', 'Abblendlicht / Zusatzscheinwerfer'],
+  ['3 / 4', 'Scheibenwischer / Waschanlage'],
+  ['5  ·  , / .', 'Warnblinker · Blinker links / rechts'],
+  ['M', 'Ton ein / aus'],
+  ['P / Esc', 'Pause'],
+];
+
+export class PauseMenu {
+  readonly dialog: HTMLDialogElement;
+  private readonly titleEl: HTMLHeadingElement;
+  private readonly subEl: HTMLParagraphElement;
+  private readonly timeEl: HTMLDivElement;
+  private readonly timeMetaEl: HTMLDivElement;
+  private readonly detailEl: HTMLDivElement;
+  private readonly buttons: HTMLButtonElement[];
+  private panel: 'none' | 'controls' | 'settings' = 'none';
+  private snapshot: PauseSnapshot | null = null;
+
+  constructor(parent: HTMLElement, private readonly actions: PauseActions) {
+    this.dialog = document.createElement('dialog');
+    this.dialog.id = 'pause-menu';
+    this.dialog.setAttribute('aria-labelledby', 'pause-title');
+    this.dialog.innerHTML = `
+      <div class="pause-shell">
+        <div class="pause-left">
+          <div class="pause-head">
+            <span class="pause-kicker">PAUSIERT</span>
+            <h1 id="pause-title" class="pause-title">Altai Steppe</h1>
+            <p class="pause-sub"></p>
+          </div>
+          <div class="pause-rule" aria-hidden="true"></div>
+          <nav class="pause-nav" aria-label="Pausenmenü">
+            <button type="button" class="pause-item" data-act="resume" autofocus>Fortfahren</button>
+            <button type="button" class="pause-item" data-act="restart">Etappe neu starten</button>
+            <button type="button" class="pause-item" data-act="repair">Fahrzeug reparieren</button>
+            <button type="button" class="pause-item" data-act="controls">Steuerung</button>
+            <button type="button" class="pause-item" data-act="settings">Einstellungen</button>
+          </nav>
+          <p class="pause-hint">ESC Fortfahren &nbsp;&nbsp;·&nbsp;&nbsp; ↑ ↓ Auswählen &nbsp;&nbsp;·&nbsp;&nbsp; ENTER Bestätigen</p>
+        </div>
+        <div class="pause-right">
+          <div class="pause-detail" hidden></div>
+          <div class="pause-summary">
+            <div class="pause-time">0:00.0</div>
+            <div class="pause-time-meta">Aktuelle Etappenzeit</div>
+          </div>
+        </div>
+      </div>
+    `;
+    parent.appendChild(this.dialog);
+
+    this.titleEl = this.dialog.querySelector('.pause-title')!;
+    this.subEl = this.dialog.querySelector('.pause-sub')!;
+    this.timeEl = this.dialog.querySelector('.pause-time')!;
+    this.timeMetaEl = this.dialog.querySelector('.pause-time-meta')!;
+    this.detailEl = this.dialog.querySelector('.pause-detail')!;
+    this.buttons = [...this.dialog.querySelectorAll<HTMLButtonElement>('.pause-item')];
+
+    this.dialog.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
+      if (!btn) return;
+      this.handleAction(btn.dataset.act!);
+    });
+
+    this.dialog.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const idx = this.buttons.indexOf(document.activeElement as HTMLButtonElement);
+      if (idx < 0) return;
+      e.preventDefault();
+      const next = (idx + (e.key === 'ArrowDown' ? 1 : -1) + this.buttons.length) % this.buttons.length;
+      this.buttons[next].focus();
+    });
+
+    // Native <dialog> handles Esc and close(); reset returnValue and notify caller once.
+    this.dialog.addEventListener('close', () => {
+      this.dialog.returnValue = '';
+      this.panel = 'none';
+      this.renderDetail();
+      this.actions.onResume();
+    });
+  }
+
+  get open(): boolean {
+    return this.dialog.open;
+  }
+
+  show(snap: PauseSnapshot): void {
+    this.snapshot = snap;
+    this.panel = 'none';
+    const stageKm = Math.max(0.1, snap.stageLenM / 1000);
+    const curKm = Math.min(stageKm, Math.max(0, snap.stageDistM / 1000));
+    this.titleEl.textContent = snap.stageName;
+    this.subEl.textContent = `${snap.carName}  ·  Etappe ${curKm.toFixed(1)} / ${stageKm.toFixed(1)} km`;
+    this.timeEl.textContent = fmtTime(snap.lapTimeS);
+    this.timeMetaEl.textContent = snap.sectorDelta !== null
+      ? `Aktuelle Etappenzeit  ·  Sektor ${fmtDelta(snap.sectorDelta)}`
+      : 'Aktuelle Etappenzeit';
+    this.renderDetail();
+    if (!this.dialog.open) this.dialog.showModal();
+    this.buttons[0].focus();
+  }
+
+  close(): void {
+    if (this.dialog.open) this.dialog.close();
+  }
+
+  private handleAction(act: string): void {
+    switch (act) {
+      case 'resume':
+        this.close();
+        break;
+      case 'restart':
+        this.actions.onRestart();
+        this.close();
+        break;
+      case 'repair':
+        this.actions.onRepair();
+        this.close();
+        break;
+      case 'controls':
+        this.panel = this.panel === 'controls' ? 'none' : 'controls';
+        this.renderDetail();
+        break;
+      case 'settings':
+        this.panel = this.panel === 'settings' ? 'none' : 'settings';
+        this.renderDetail();
+        break;
+      case 'toggle-mute':
+        if (this.snapshot) this.snapshot.muted = this.actions.onToggleMute();
+        this.renderDetail();
+        break;
+      case 'cycle-camera':
+        if (this.snapshot) this.snapshot.cameraName = this.actions.onCycleCamera();
+        this.renderDetail();
+        break;
+      case 'toggle-assist':
+        if (this.snapshot) this.snapshot.assistOn = this.actions.onToggleAssist();
+        this.renderDetail();
+        break;
+    }
+  }
+
+  private renderDetail(): void {
+    this.buttons.forEach((b) => {
+      const active = (b.dataset.act === 'controls' && this.panel === 'controls') || (b.dataset.act === 'settings' && this.panel === 'settings');
+      b.classList.toggle('is-open', active);
+    });
+    if (this.panel === 'none' || !this.snapshot) {
+      this.detailEl.hidden = true;
+      this.detailEl.innerHTML = '';
+      return;
+    }
+    this.detailEl.hidden = false;
+    if (this.panel === 'controls') {
+      this.detailEl.innerHTML = `
+        <h2 class="pause-detail-title">Steuerung</h2>
+        <dl class="pause-keys">${CONTROLS_LIST.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+      `;
+      return;
+    }
+    const s = this.snapshot;
+    this.detailEl.innerHTML = `
+      <h2 class="pause-detail-title">Einstellungen</h2>
+      <div class="pause-opts">
+        <button type="button" class="pause-opt" data-act="toggle-mute"><span>Ton</span><strong>${s.muted ? 'Aus' : 'Ein'}</strong></button>
+        <button type="button" class="pause-opt" data-act="cycle-camera"><span>Kamera</span><strong>${s.cameraName}</strong></button>
+        <button type="button" class="pause-opt" data-act="toggle-assist"><span>Traktionshilfe</span><strong>${s.assistOn ? 'Ein' : 'Aus'}</strong></button>
+      </div>
+    `;
+  }
+}

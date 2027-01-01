@@ -1,9 +1,8 @@
-// The pause itself, without a menu: P, Esc or Start on the gamepad turn it on and off. While it is on, main.ts works
-// out and draws nothing; the last picture stays on the screen. A menu imports `pause`, shows itself through `watch`
-// and goes on with `pause.set(false)`.
+// The pause itself; its menu is src/hud/pauseMenu.ts. P, Esc or Start on the gamepad turn it on and off. While it is
+// on, main.ts works out and draws nothing; the last picture stays on the screen.
 
-/** Keys that would work switches of the car or hand the camera to the mouse. */
-const DEAF = /^(KeyV|KeyH|Digit\d|Comma|Period)$/;
+/** Keys that would work switches of the car or hand the camera to the mouse; and Esc, with which the menu closes itself. */
+const DEAF = /^(Escape|KeyV|KeyH|Digit\d|Comma|Period)$/;
 
 export class Pause {
   private stopped = false;

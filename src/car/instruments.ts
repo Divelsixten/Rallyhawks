@@ -98,6 +98,9 @@ export class Instruments {
     this.write('N', 0);
   }
 
+  /** Current simulated coolant temperature (°C). */
+  get water(): number { return this.engine.water; }
+
   update(dt: number, s: CarState, visible: boolean): void {
     this.time += dt;
     this.engine.step(dt, s);

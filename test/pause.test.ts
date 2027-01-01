@@ -21,7 +21,7 @@ describe('pause', () => {
     const press = () => { for (const code of ['KeyV', 'Digit3', 'KeyH', 'KeyW', 'Enter', 'ArrowUp', 'Escape', 'KeyP']) target.dispatchEvent(Object.assign(new Event('keydown'), { code })); };
     p.set(true);
     press();
-    expect(got).toEqual(['KeyW', 'Enter', 'ArrowUp', 'Escape', 'KeyP']);
+    expect(got).toEqual(['KeyW', 'Enter', 'ArrowUp', 'KeyP']);
     got.length = 0;
     p.set(false);
     press();

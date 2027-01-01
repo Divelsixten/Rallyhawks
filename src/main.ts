@@ -11,6 +11,7 @@ import { ChaseCamera, type CarState } from './camera/chaseCamera';
 import { Controls } from './input/controls';
 import { MouseLook } from './input/mouseLook';
 import { FrameHud } from './hud/frameHud';
+import { PauseMenu } from './hud/pauseMenu';
 import { PlaygroundHud } from './hud/playgroundHud';
 import { pause } from './game/pause';
 import { Recorder } from './hud/recorder';
@@ -21,6 +22,7 @@ import { Simulation } from './sim/simulation';
 import { createArcade } from './sim/arcade';
 import { Look } from './look/look';
 import type { ConditionsJson } from './look/conditions';
+import { lampU } from './look/lamps';
 import { postU } from './look/post';
 import { QUALITY } from './look/quality';
 import { AUTO_DEFAULTS, AutoQuality, discrete, initialRung } from './look/autoQuality';
@@ -53,8 +55,7 @@ import { loadPuffs } from './fx/materials';
 import { loadStones } from './world/stones';
 import { loadFoliage } from './world/foliage';
 import { loadSky } from './world/sky';
-import { startPlaygroundAudio } from './audio';
-import type { AudioSystem } from './audio/system';
+import { startPlaygroundAudio, type AudioHandle } from './audio';
 
 const params = new URLSearchParams(location.search);
 /** Longest wait behind the boot screen for auto quality to settle (ms). */
@@ -169,15 +170,12 @@ async function main() {
   fxEvents.on('thump', (e) => { if (!e.from) chase.triggerImpact(.15 + .3 * e.strength); });
   fxEvents.on('breakable', (e) => { if (e.sound === 'stone' ) chase.triggerImpact(.2); });
 
-  let lastAirPeak = 0;
-  let airHoldTimer = 0;
   const carEvents = new CarEvents();
-  const { clock, recover } = attachCircuit(sim, arcade, playground, () => {
+  const { clock, recover, restart } = attachCircuit(sim, arcade, playground, () => {
     chase.snap();
     wheelDamage.snap();
     carEvents.snap();
     panels?.snap();
-    lastAirPeak = airHoldTimer = 0;
   });
   const feel = new GroundFeel(), watch = sim.onStep;
   sim.onStep = (dt) => {
@@ -264,22 +262,70 @@ async function main() {
   fxEvents.on('repair', () => { wipers.bare = false; });
   camState.free = mouse;
   const pgHud = new PlaygroundHud(document.body);
+  fxEvents.on('landing', (e) => pgHud.jolt(e.strength));
+  fxEvents.on('impact', (e) => pgHud.jolt(Math.min(e.speed / 70, 1.1)));
   const debugHud = new FrameHud(document.body, backend);
   const recorder = new Recorder(document.body, () => ({ backend, gpu, tier: look.qualityName, scale: look.scale, width: innerWidth, height: innerHeight, pixelRatio: renderer.getPixelRatio(), car: CAR_ID }));
+  let audioHandle: AudioHandle | null = null;
+  void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params, () => chase.inside).then((h) => {
+    audioHandle = h;
+    h?.sys.setPaused(pause.on);
+  }).catch(() => {});
+
+  let roadHint = 0;
+  let stageDistM = 0;
+  const pauseMenu = new PauseMenu(document.body, {
+    onResume: () => pause.set(false),
+    onRestart: () => {
+      repair();
+      restart();
+      roadHint = 0;
+      stageDistM = 0;
+    },
+    onRepair: () => repair(),
+    onToggleMute: () => {
+      if (!audioHandle) return true;
+      audioHandle.sys.volumes.muted = !audioHandle.sys.volumes.muted;
+      audioHandle.sys.applyVolumes(false, false);
+      return audioHandle.sys.volumes.muted;
+    },
+    onCycleCamera: () => {
+      chase.cycle();
+      chase.snap();
+      model.setInside(chase.inside);
+      stale = true;
+      return chase.presetName;
+    },
+    onToggleAssist: () => {
+      vehicle.setTractionAssist(!vehicle.tractionAssist);
+      return vehicle.tractionAssist;
+    },
+  });
+
+  let windAt = 0;
   pause.attach(window);
-  let sound: AudioSystem | null = null, windAt = 0;
   pause.watch((on) => {
-    sound?.setPaused(on);
+    audioHandle?.sys.setPaused(on);
     if (on && document.pointerLockElement) document.exitPointerLock();
     if (on) mouse.on = false;
     hands?.update(0, chase.camera, model.root, false); // no click may reach the switch last looked at
     // three's own clock runs on: the wind goes on where it stopped
     const clockOf = (renderer as unknown as { _nodes?: { nodeFrame?: { time: number } } })._nodes?.nodeFrame;
-    if (!clockOf) return;
-    if (on) windAt = clockOf.time;
-    else clockOf.time = windAt;
+    if (clockOf && on) windAt = clockOf.time;
+    else if (clockOf) clockOf.time = windAt;
+    if (!on) return pauseMenu.close();
+    pauseMenu.show({
+      carName: car.name,
+      stageName: 'Altai Steppe',
+      stageDistM,
+      stageLenM: playground.road.length,
+      lapTimeS: clock.elapsed,
+      sectorDelta: clock.sectorDelta,
+      muted: audioHandle?.sys.volumes.muted ?? false,
+      cameraName: chase.presetName,
+      assistOn: vehicle.tractionAssist,
+    });
   });
-  void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params, () => chase.inside).then((a) => { sound = a?.sys ?? null; sound?.setPaused(pause.on); }).catch(() => {});
 
   addEventListener('keydown', (e) => {
     if (e.repeat) return;
@@ -344,7 +390,11 @@ async function main() {
     if (actions.has('pause')) pause.toggle();
     if (pause.on) {
       recorder.skip();
-      if (stale) look.render();
+      if (stale) {
+        chase.update(0, camState);
+        look.update(0, sim.renderPos, innerWidth, innerHeight, chase.lens);
+        look.render();
+      }
       stale = false;
       requestAnimationFrame(tick);
       return;
@@ -371,15 +421,6 @@ async function main() {
     });
 
     recorder.done('physics');
-
-    // Track live air-time and briefly hold peak jump time on touchdown
-    if (vehicle.airTime >= 0.25) {
-      lastAirPeak = vehicle.airTime;
-      airHoldTimer = 1.25;
-    } else if (airHoldTimer > 0) {
-      airHoldTimer = Math.max(0, airHoldTimer - dt);
-    }
-    const airDisplay = vehicle.airTime >= 0.25 ? vehicle.airTime : airHoldTimer > 0 ? lastAirPeak : 0;
 
     model.root.position.copy(sim.renderPos);
     model.root.quaternion.copy(sim.renderRot);
@@ -486,7 +527,35 @@ async function main() {
       } else final = curtain && !rebuilt && (auto.settled || now > curtainEnd);
     }
 
-    pgHud.update(vehicle.speedKmh, vehicle.gear, camState.surface, clock.lap, clock.elapsed, clock.best, airDisplay);
+    const proj = playground.road.project(sim.renderPos, roadHint);
+    roadHint = proj.index;
+    // the car starts a little before the line, where the last lap would end
+    stageDistM = clock.elapsed < 10 && proj.s > playground.road.length * .9 ? 0 : proj.s;
+    const board = switches?.board;
+    const pedals = { brake: vehicle.input.brake > .05, reverse: vehicle.gear < 0, handbrake: vehicle.input.handbrake };
+    pgHud.update({
+      dt,
+      speedKmh: vehicle.speedKmh,
+      rpm: vehicle.rpm,
+      maxRpm: vehicle.t.maxRpm,
+      gear: vehicle.gear,
+      waterC: instruments?.water ?? 88,
+      stageDistM,
+      stageLenM: playground.road.length,
+      lapTimeS: clock.elapsed,
+      sectorDelta: clock.sectorDelta,
+      sectorDeltaAge: clock.sectorDeltaAge,
+      telltales: {
+        turnLeft: board ? board.signal('left', pedals) : false,
+        turnRight: board ? board.signal('right', pedals) : false,
+        handbrake: vehicle.input.handbrake,
+        lowBeam: board ? board.on.lights : false,
+        highBeam: board ? board.on.spots : false,
+        hazard: board ? board.on.hazard && board.blink : false,
+      },
+      dark: look.cond.name === 'night' ? 1 : Math.min(1, Math.max(0, look.cond.mpc.nightGlow)),
+      dash: lampU.dash.value,
+    });
     if (showDebug) {
       debugHud.extra = `${CAR_ID} · ${look.qualityName} · ${chase.presetName} · lap ${clock.lap} · sim ${sim.lastStepMs.toFixed(1)} ms · draw ${renderMs.toFixed(1)} ms · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`
         + ` · code ${(performance.now() - workStart).toFixed(0)} ms · GPU ${gpuMs ? `${gpuMs.toFixed(0)} ms` : '?'} · scale ${look.scale} · ${gpu}`;
