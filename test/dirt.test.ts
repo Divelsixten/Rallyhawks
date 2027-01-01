@@ -47,6 +47,28 @@ describe('dirt on the car', () => {
     expect(wet.body.wet).toBeLessThan(.1);
   });
 
+  it('leaves traces on the windows where dirt and water meet', () => {
+    const dirty = new Dirt(), clean = new Dirt();
+    drive(dirty, 90, 'gravel');
+    for (const d of [dirty, clean]) { drive(d, 1.5, 'water', { kmh: 50 }); }
+    expect(dirty.film.silt).toBeGreaterThan(.1);
+    expect(clean.film.silt).toBe(0);
+    // the wind empties a moving car's windows of big drops, a standing one keeps them
+    const parked = new Dirt();
+    drive(parked, 1.5, 'water', { kmh: 50 });
+    drive(parked, 10, 'tarmac', { kmh: 0, slip: 0 });
+    expect(parked.film.big).toBeGreaterThan(.5);
+    for (const d of [dirty, clean]) drive(d, 10, 'tarmac');
+    expect(dirty.film.big).toBeLessThan(.1);
+    expect(dirty.film.lanes).toBeGreaterThan(.3);
+    for (const d of [dirty, clean]) drive(d, 40, 'tarmac');
+    expect(dirty.film.stain).toBeGreaterThan(clean.film.stain * 1.5);
+    const stained = dirty.film.stain;
+    drive(dirty, 4, 'water');
+    expect(dirty.film.stain).toBeLessThan(stained * .3);
+    for (const v of [...Object.values(dirty.film), ...Object.values(dirty.glass)]) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1); }
+  });
+
   it('has splashes of every height, so that more keep appearing', () => {
     const { data } = splashes().image as { data: Uint8Array }, share = (c: number, over: number) => { let n = 0; for (let i = c; i < data.length; i += 4) if (data[i] > over * 255) n++; return n / (data.length / 4); };
     for (const c of [0, 2]) { expect(share(c, .9)).toBeLessThan(.15); expect(share(c, .5)).toBeGreaterThan(share(c, .8) * 1.3); expect(share(c, .2)).toBeGreaterThan(.15); }

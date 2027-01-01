@@ -81,10 +81,12 @@ export function dirtyGlass(glass: THREE.Mesh): THREE.Mesh {
   const q = varying(attribute('uv', 'vec2')) as unknown as V2, wiped = varying(attribute('aWiped', 'float')) as unknown as N, at = positionLocal as unknown as V3;
   const cloud = texture(map, q.div(.8)) as unknown as V4, fine = texture(map, q.div(.33).add(.43)) as unknown as V4;
   // the blades' arcs, and the ridge of dirt they push to their ends
-  let swept = float(0) as unknown as N, ridge = float(0) as unknown as N;
+  let swept = float(0) as unknown as N, ridge = float(0) as unknown as N, arcs = float(0) as unknown as N;
   for (const [x, y, r0, r1] of WIPERS) {
-    const far = q.sub(vec2(x, y)).length().add(cloud.y.sub(.5).mul(.008));
-    swept = max(swept, smoothstep(r0 - .01, r0 + .01, far).mul(smoothstep(r1 - .004, r1 + .006, far).oneMinus())) as unknown as N;
+    const d = q.sub(vec2(x, y)), far = d.length().add(cloud.y.sub(.5).mul(.008)), on = smoothstep(r0 - .01, r0 + .01, far).mul(smoothstep(r1 - .004, r1 + .006, far).oneMinus());
+    swept = max(swept, on) as unknown as N;
+    // mud drawn out along the blade's way
+    arcs = max(arcs, on.mul((texture(map, vec2(d.x.div(max(d.y.abs(), .05)).atan().mul(.12).add(x), far.mul(5.3))) as unknown as V4).y)) as unknown as N;
     ridge = max(ridge, smoothstep(.002, .016, far.sub(r1 + .008).abs()).oneMinus()) as unknown as N;
   }
   swept = swept.mul(wiped) as unknown as N;
@@ -93,21 +95,32 @@ export function dirtyGlass(glass: THREE.Mesh): THREE.Mesh {
   // more at the back and low down, like on the body
   const rear = smoothstep(-1.1, -1.5, at.x), low = smoothstep(.85, 1.25, at.y).oneMinus(), reach = rear.mul(.45).add(low.mul(.35)).add(wiped.mul(.3)).add(.62).toVar() as unknown as N;
   const wet = own.z.mul(mix(float(1), float(.55), swept)) as unknown as N;
-  const dust = saturate(own.x.mul(reach).mul(cloud.y.mul(.9).add(fine.y.mul(.5)).add(.2))).mul(keep).add(ridge.mul(own.x).mul(.35)).mul(wet.mul(.8).oneMinus()).min(.9) as unknown as N;
+  // the wind drives big drops up the windscreen and back along the sides; on the tail, in its lee, they run down
+  const film = dirtU.film as unknown as V4, tail = step(.6, (attribute('normal', 'vec3') as unknown as V3).x.negate()) as unknown as N, behind = varying(tail) as unknown as N, upright = max(wiped, behind) as unknown as N;
+  const along = mix(q.x, q.y, upright), aside = mix(q.y, q.x, upright).add(cloud.y.sub(.5).mul(.05)), drift = (dirtU.run as unknown as N).mul(wiped.sub(behind.mul(.25)).sub(upright.oneMinus()));
+  const lane = texture(map, vec2(aside.div(.35), along.div(.9).sub(drift))) as unknown as V4, trail = (texture(map, vec2(aside.div(.3).add(.17), along.div(4.5))) as unknown as V4).z;
+  const streak = smoothstep(.52, .68, trail).toVar() as unknown as N, lanes = streak.mul(film.y).mul(behind.mul(.5).oneMinus()) as unknown as N;
+  const dust = saturate(own.x.mul(reach).mul(cloud.y.mul(.9).add(fine.y.mul(.5)).add(.2))).mul(keep).add(ridge.mul(own.x).mul(.35)).mul(wet.mul(.8).oneMinus()).mul(lanes.mul(.75).oneMinus()).min(.9) as unknown as N;
   const mud = covers(max(cloud.x, fine.x.mul(.94)).add(fine.y.sub(.5).mul(.2)) as unknown as N, own.y.mul(reach).mul(mix(float(.7), float(.16), swept)).add(ridge.mul(own.y).mul(.25)) as unknown as N);
   const grass = covers((texture(map, q.div(vec2(.9, .2)).add(.21)) as unknown as V4).x as unknown as N, own.w.mul(reach).mul(keep).mul(.28) as unknown as N, .02);
-  // drops sit still, and a few run back with the wind
-  const run = dirtU.run as unknown as N, still = texture(map, q.div(.3)) as unknown as V4, lane = texture(map, q.div(vec2(.35, .9)).sub(vec2(wiped.oneMinus().mul(run).mul(-1), wiped.mul(run)))) as unknown as V4;
-  const sit = covers(still.z as unknown as N, wet.mul(.85) as unknown as N, .12), flow = covers(lane.z as unknown as N, wet.mul(.5) as unknown as N, .1), drop = max(sit, flow) as unknown as N;
+  // small drops sit where they are and shrink, big ones are on their way, each with a wet trail
+  const still = texture(map, q.div(.3)) as unknown as V4;
+  const sit = covers(still.z as unknown as N, wet.mul(.85) as unknown as N, .12), flow = covers(lane.z as unknown as N, film.x.mul(.6).mul(swept.mul(.5).oneMinus()) as unknown as N, .1), drop = max(max(sit, flow), streak.mul(film.x).mul(.22)) as unknown as N;
+  // where a drop dried, its dirt is left along the rim, and a pale run behind those that moved
+  const rim = smoothstep(.34, .4, still.z).mul(smoothstep(.43, .55, still.z).mul(.75).oneMinus()), stain = max(rim.mul(.65), streak.mul(smoothstep(.66, .84, trail).oneMinus()).mul(.55)).mul(film.z).mul(swept.mul(.7).oneMinus()).mul(wet.mul(1.4).min(1).oneMinus());
+  // what the water took down lies along the lower edge, deepest in the corners
+  const foot = mix(mix(float(.85), float(.9), behind), q.x.mul(q.x).mul(.15).add(.013), wiped), corner = wiped.mul(smoothstep(.35, .66, q.x.abs())), deep = film.w.mul(corner.mul(.07).add(.035)).mul(cloud.y.add(trail.mul(.7)).add(.35));
+  const silt = smoothstep(.25, 1, q.y.sub(foot).div(deep.add(.001))).oneMinus().mul(smoothstep(0, .15, film.w)).mul(fine.y.mul(.5).add(.6)).min(.95);
+  const smear = smoothstep(.35, .7, arcs).mul(wiped).mul(dirtU.smear as unknown as N).mul(.6);
   // a drop is bright at its foot and dark at its top, like a lens
-  const shade = smoothstep(-.12, .12, (texture(map, q.div(.3).add(vec2(0, .008))) as unknown as V4).z.sub((texture(map, q.div(.3).sub(vec2(0, .008))) as unknown as V4).z)) as unknown as N;
+  const shade = smoothstep(-.12, .12, still.z.sub((texture(map, q.div(.3).sub(vec2(0, .012))) as unknown as V4).z)) as unknown as N;
 
   // dirt on a window is lit from outside and shines through a little towards the inside
   const view = normalize((positionWorld as unknown as V3).sub(cameraPosition)) as unknown as V3, sun = fogU.toSun as unknown as V3, n = varying(modelWorldMatrix.mul(vec4(attribute('normal', 'vec3') as unknown as V3, 0)).xyz) as unknown as V3;
-  const day = (U.skyColor as unknown as V3).mul(.75).add(vec3(1, .86, .66).mul(saturate(dot(normalize(n), sun)).mul(.75))) as unknown as V3, glow = pow(saturate(dot(view, sun)), 6).mul(.5).add(1);
+  const day = (U.skyColor as unknown as V3).mul(1.9).add(vec3(1, .86, .66).mul(saturate(dot(normalize(n), sun)).mul(.75))) as unknown as V3, glow = pow(saturate(dot(view, sun)), 6).mul(.5).add(1);
   const soil = mix(DRY_MUD, DAMP_MUD, saturate(wet.mul(1.5))).mul(fine.y.add(.5)), green = mix(vec3(.16, .2, .06), vec3(.45, .38, .18), cloud.y);
-  const solid = max(mud, grass).toVar() as unknown as N, tone = mix(mix((dirtU.tone as unknown as V3).mul(glow), soil, mud), green, grass).mul(day) as unknown as V3;
-  const water = (U.skyColor as unknown as V3).mul(mix(float(.35), float(1.5), shade)) as unknown as V3, a = max(dust.mul(.82), solid.mul(.94)).toVar() as unknown as N, over = drop.mul(.42).mul(solid.oneMinus()).toVar() as unknown as N;
+  const solid = max(max(mud, silt), grass).toVar() as unknown as N, thin = max(stain, smear), pale = mix((dirtU.tone as unknown as V3).mul(glow), DRY_MUD.mul(1.5), smear.div(max(thin.add(dust), .001)).min(1)), tone = mix(mix(pale, soil, max(mud, silt)), green, grass).mul(day) as unknown as V3;
+  const water = (U.skyColor as unknown as V3).mul(mix(float(.35), float(1.5), shade)) as unknown as V3, a = max(max(dust.mul(.9), thin), solid.mul(.94)).toVar() as unknown as N, over = drop.mul(.42).mul(solid.oneMinus()).toVar() as unknown as N;
   // all of it lies on the outer side: behind the sun strip the driver sees no more of it than a faint shadow
   const covered = step(0, dot(view, normalize(n))).mul(step(STRIP, q.y)).mul(step(.5, wiped)) as unknown as N;
   mat.opacityNode = a.add(over.mul(a.oneMinus())).mul(covered.mul(.88).oneMinus());
