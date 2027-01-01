@@ -8,7 +8,7 @@
 // right headlight and the four driving lamps together. Multiply a lamp's brightness by glow; with scatter widen its beam
 // and break it up into patches and streaks laid out by seed. A dead lamp has glow 0.
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, dot, float, max, mix, modelWorldMatrix, normalize, positionLocal, positionWorld, pow, saturate, sign, smoothstep, step, texture, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { attribute, cameraPosition, dot, float, fwidth, max, min, mix, modelWorldMatrix, normalize, positionLocal, positionWorld, pow, reflect, saturate, sign, smoothstep, step, texture, varying, vec2, vec3, vec4 } from 'three/tsl';
 import type { Lamp, Pane } from '../game/events';
 import { fogU } from '../look/fog';
 import { U } from '../look/uniforms';
@@ -174,23 +174,36 @@ const curve = (angle: number, r: () => number): ((far: number) => number) => {
 // ------------------------------------------------------------------ what is drawn of it
 /** How far the rubber seal reaches over the edge of a pane (m). */
 const SEAL = .021;
-/** The windscreen once more for the webs, and the crumbs that stay in the seal round every window. `of`: whose each triangle is, 'rim' for the crumbs of the windscreen. */
+/** 0..1, always the same at the same place, so that two splinters meet at the edge they share. */
+const chance = (p: THREE.Vector3, salt: number): number => {
+  const s = Math.sin(Math.round(p.x * 2000) * 12.9898 + Math.round(p.y * 2000) * 78.233 + Math.round(p.z * 2000) * 37.719 + salt) * 43758.5453;
+  return s - Math.floor(s);
+};
+/** How far the glass still stands out of the seal (m; below 0: nothing left). It comes and goes along the frame. */
+const stump = (p: THREE.Vector3, screen: boolean): number => {
+  const wave = .5 + .3 * Math.sin(p.x * 17 + p.y * 11 + p.z * 23) + .2 * Math.sin(p.x * 41 - p.y * 29 + p.z * 57 + 2), c = chance(p, 1);
+  return screen ? .024 * (wave - .36) + .013 * c + (c > .86 ? .014 * wave : 0) : .014 * (wave - .62) + .007 * c;
+};
+
+/**
+ * The windscreen once more for the webs, and the splinters that stay in the seal round every window: `uv` of those says how
+ * far a point is from the two broken edges of its triangle (m), `aCrumb` is above 1, and the normal is tilted a little
+ * for each. `of`: whose each triangle is, 'rim' for the splinters of the windscreen.
+ */
 function brokenGeometry(glass: THREE.Mesh): { geometry: THREE.BufferGeometry; of: (Pane | 'rim')[] } {
   const g = panes(glass, -9, .002), at = g.getAttribute('position'), uv = g.getAttribute('uv'), T = g.getAttribute('aRight'), B = g.getAttribute('aUp'), out = g.getAttribute('normal');
-  const pos: number[] = [], normal: number[] = [], place: number[] = [], right: number[] = [], up: number[] = [], crumbs: number[] = [], of: (Pane | 'rim')[] = [], r = mulberry32(77);
+  const pos: number[] = [], normal: number[] = [], place: number[] = [], right: number[] = [], up: number[] = [], crumbs: number[] = [], of: (Pane | 'rim')[] = [];
   const name = (v: THREE.Vector3) => v.toArray().map((e) => Math.round(e * 200)).join();
   const edges = new Map<string, { a: THREE.Vector3; b: THREE.Vector3; n: THREE.Vector3; mid: THREE.Vector3; pane: Pane; times: number }>();
-  /** `i`: a vertex of the pane it is taken from; `crumb` 0 = part of the windscreen. */
-  const push = (v: THREE.Vector3, i: number, crumb: number) => {
-    pos.push(...v.toArray());
-    crumbs.push(crumb);
-    place.push(crumb ? 9 : uv.getX(i), crumb ? 9 : uv.getY(i));
-    for (const [list, a] of [[normal, out], [right, T], [up, B]] as const) list.push(a.getX(i), a.getY(i), a.getZ(i));
-  };
   for (let i = 0; i < at.count; i += 3) {
     const p = [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(at, i + k)), mid = p[0].clone().add(p[1]).add(p[2]).divideScalar(3), pane = paneAt(mid.x, mid.y, mid.z);
     if (pane === 'windscreen') {
-      p.forEach((v, k) => push(v, i + k, 0));
+      p.forEach((v, k) => {
+        pos.push(...v.toArray());
+        crumbs.push(0);
+        place.push(uv.getX(i + k), uv.getY(i + k));
+        for (const [list, a] of [[normal, out], [right, T], [up, B]] as const) list.push(a.getX(i + k), a.getY(i + k), a.getZ(i + k));
+      });
       of.push(pane);
     }
     p.forEach((a, k) => {
@@ -199,31 +212,44 @@ function brokenGeometry(glass: THREE.Mesh): { geometry: THREE.BufferGeometry; of
       else edges.set(key, { a, b, n: new THREE.Vector3().fromBufferAttribute(out, i), mid, pane, times: 1 });
     });
   }
-  const along = new THREE.Vector3(), inward = new THREE.Vector3(), probe = new THREE.Vector3(), on = onPane(glass);
+  const along = new THREE.Vector3(), inward = new THREE.Vector3(), probe = new THREE.Vector3(), line = new THREE.Line3(), on = onPane(glass);
+  /** A triangle of a splinter; the two `broken` edges are the ones that show, `null` = it runs on there. */
+  const piece = (p: readonly THREE.Vector3[], broken: readonly (readonly [THREE.Vector3, THREE.Vector3] | null)[], n: THREE.Vector3, tone: number, whose: Pane | 'rim') => {
+    for (const v of p) {
+      pos.push(...v.toArray());
+      normal.push(n.x, n.y, n.z);
+      right.push(along.x, along.y, along.z);
+      up.push(inward.x, inward.y, inward.z);
+      crumbs.push(1 + tone);
+      for (const e of broken) place.push(e ? line.set(...e).closestPointToPoint(v, false, probe).distanceTo(v) : 1);
+    }
+    of.push(whose);
+  };
   for (const { a, b, n, mid, pane, times } of edges.values()) {
     const long = along.subVectors(b, a).length();
     if (times > 1 || long < .002) continue;
     along.divideScalar(long);
     inward.subVectors(mid, a);
     inward.addScaledVector(along, -inward.dot(along)).addScaledVector(n, -inward.dot(n)).normalize();
-    // laminated glass breaks off in larger splinters
-    const screen = pane === 'windscreen', big = screen ? 1.7 : 1, high = screen ? .06 : .034;
-    let heap = r();
-    for (let s = 0, wide = 0; s < long; s += wide * .8) {
-      wide = (.005 + .005 * r()) * big;
-      // they hang in heaps, with bare stretches between them
-      heap = THREE.MathUtils.clamp(heap + (r() - .5) * .45, 0, 1);
+    // laminated glass breaks into longer splinters, safety glass into crumbs as wide as it is thick
+    const screen = pane === 'windscreen', count = Math.max(1, Math.round(long / (screen ? .013 : .0065)));
+    const foot = (k: number) => a.clone().lerp(b, k / count), whose = screen ? 'rim' : pane;
+    const tip = (f: THREE.Vector3) => {
+      const high = stump(f, screen);
+      return high <= 0 ? null : f.clone().addScaledVector(inward, SEAL + high).addScaledVector(along, (chance(f, 2) - .5) * (screen ? .009 : .003)).addScaledVector(n, (chance(f, 3) - .5) * .003);
+    };
+    for (let k = 0; k < count; k++) {
+      const f0 = foot(k), f1 = foot(k + 1), t0 = tip(f0), t1 = tip(f1);
       // some edges inside a pane have no partner either, there is no frame to hold anything
-      if (on(probe.copy(a).addScaledVector(along, s).addScaledVector(inward, -.006)) === pane) continue;
-      for (let h = SEAL; h < SEAL + high * heap ** 2.5 - .002; h += wide * .85) {
-        const x = s + (r() - .5) * .003, turn = r() * 1.6, tone = .3 + .7 * r(), i = crumbs.length, q = [0, 1, 2, 3].map((k) => {
-          const t = turn + k * 1.571 + (r() - .5) * (screen ? 1.3 : .5), far = wide * (screen ? .25 + .7 * r() : .5 + .2 * r());
-          return a.clone().addScaledVector(along, x + Math.cos(t) * far).addScaledVector(inward, h + Math.sin(t) * far).addScaledVector(n, (r() - .5) * .004);
-        });
-        for (const k of [0, 1, 2, 0, 2, 3]) push(q[k], 0, tone);
-        for (let k = 0; k < 6; k++) normal.splice(3 * (i + k), 3, n.x, n.y, n.z);
-        of.push(screen ? 'rim' : pane, screen ? 'rim' : pane);
-      }
+      if (!t0 && !t1 || on(probe.copy(f0).lerp(f1, .5).addScaledVector(inward, -.006)) === pane) continue;
+      // the seal hides where they begin
+      for (const f of [f0, f1]) f.addScaledVector(inward, SEAL * .6);
+      const tone = chance(f0, 4), lean = n.clone().addScaledVector(along, (chance(f0, 5) - .5) * .7).addScaledVector(inward, (chance(f0, 6) - .5) * .7).normalize();
+      if (!t0 || !t1) { const t = (t0 ?? t1)!; piece([f0, f1, t], [[f0, t], [f1, t]], lean, tone, whose); continue; }
+      piece([f0, t1, t0], [[f0, t0], [t0, t1]], lean, tone, whose);
+      // now and then a crack runs across, and the other half leans another way
+      const split = chance(f1, 7) < .45;
+      piece([f0, f1, t1], [[f1, t1], split ? [f0, t1] : null], split ? lean.clone().addScaledVector(along, .3).normalize() : lean, split ? chance(f1, 8) : tone, whose);
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -253,12 +279,19 @@ function brokenMaterial(map: THREE.Texture): THREE.MeshBasicNodeMaterial {
   const web = mix(broken, soil, dirt.mul(.75)) as unknown as V3;
   // broken safety glass is green along the break
   const green = vec3(.52, .64, .6).mul(crumb.mul(.9).add(.35)).mul(day.mul(1.3).add(warm.mul(lit.mul(.55)))) as unknown as V3, isCrumb = step(.01, crumb) as unknown as N;
+  // what is left in the frame is clear glass: a little sky in it, now and then the sun, and a bright line where it broke
+  const shard = step(1, crumb) as unknown as N, tone = crumb.sub(1) as unknown as N, far = min(q.x, q.y) as unknown as N, wide = fwidth(far).toVar() as unknown as N;
+  const rim = smoothstep(0, max(float(.0016), wide.mul(1.4)), far).oneMinus().mul(float(.0022).div(max(wide, .0022)).max(.35)).toVar() as unknown as N;
+  const face = n.mul(sign(dot(n, view)).negate()) as unknown as V3, slant = pow(dot(face, view).add(1).clamp(0, 1), 3) as unknown as N, spark = pow(saturate(dot(reflect(view, face), sun)), 24) as unknown as N, through = pow(toward, 12) as unknown as N;
+  const clear = mix(vec3(.5, .66, .6).mul(day), day.mul(1.25), slant).add(warm.mul(spark.mul(1.6).add(through.mul(.3)))) as unknown as V3, broke = vec3(.72, .92, .84).mul(day.mul(tone.mul(.9).add(.55))).add(warm.mul(lit.mul(.25).add(spark).add(through.mul(tone)))) as unknown as V3;
+  const body = saturate(tone.mul(.12).add(.1).add(slant.mul(.5)).add(spark.mul(.6)).add(dirt.mul(.35))) as unknown as N, shardAlpha = max(body, rim.mul(tone.mul(.35).add(.5))) as unknown as N;
+  const shardColour = mix(mix(clear, soil, dirt.mul(.7)), broke, rim) as unknown as V3;
   // cracks run on through the sun strip, which is printed on the glass: they are drawn just before it on either side
   const from = (cameraPosition as unknown as V3).sub(modelWorldMatrix.mul(vec4(attribute('position', 'vec3') as unknown as V3, 1)).xyz), out = attribute('normal', 'vec3') as unknown as V3;
   mat.positionNode = (positionLocal as unknown as V3).add(out.mul(sign(dot(from, modelWorldMatrix.mul(vec4(out, 0)).xyz))).mul(step(attribute('aCrumb', 'float') as unknown as N, 0)).mul(.014));
   const covered = mix(float(.72), float(.45), step(0, dot(view, n))).mul(step(STRIP, q.y)).mul(isCrumb.oneMinus()) as unknown as N; // dark on the white print
-  mat.colorNode = mix(web, mix(green, soil, dirt.mul(.6)), isCrumb).mul(covered.oneMinus()) as unknown as V3;
-  mat.opacityNode = mix(a, crumb.mul(.35).add(.45), isCrumb) as unknown as N;
+  mat.colorNode = mix(web, mix(mix(green, soil, dirt.mul(.6)), shardColour, shard), isCrumb).mul(covered.oneMinus()) as unknown as V3;
+  mat.opacityNode = mix(a, mix(crumb.mul(.35).add(.45), shardAlpha, shard), isCrumb) as unknown as N;
   return mat;
 }
 

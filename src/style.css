@@ -609,6 +609,24 @@ html, body {
   text-underline-offset: 4px;
 }
 
+.pause-weather-title {
+  margin-top: 28px;
+}
+
+.pause-weather {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 20px;
+}
+
+.pause-weather .pause-opt[aria-pressed='true'] {
+  color: #f7f5f0;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+
 .pause-time {
   font-size: 36px;
   font-weight: 600;
