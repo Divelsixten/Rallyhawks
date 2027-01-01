@@ -189,7 +189,7 @@ export class PlaygroundHud {
 
       <div class="hud-crescent">
         <div class="hud-crescent-bg" aria-hidden="true"></div>
-        <svg class="hud-crescent-svg" width="304" height="304" viewBox="0 0 304 304" fill="none" aria-hidden="true">
+        <svg class="hud-crescent-svg" width="304" height="246" viewBox="0 0 304 246" fill="none" aria-hidden="true">
           <path class="hud-rpm-track" d="${ringSectorPath(CX, CY, R_IN, R_OUT, RPM_START, redStart)}"/>
           <path class="hud-rpm-redtrack" d="${ringSectorPath(CX, CY, R_IN, R_OUT, redStart, redEnd)}"/>
           <path class="hud-rpm-fill" d=""/>
