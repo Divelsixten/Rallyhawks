@@ -28,7 +28,13 @@ export class Dirt {
   readonly tyres = [coat(), coat(), coat(), coat()];
   /** The colour of the last dust. */
   readonly tone = DRY.clone();
-  /** Metres the drops on the windows have been blown along. */
+  /**
+   * What water does to dirty windows. big: drops heavy enough for the wind to move; lanes: how far they have cleaned
+   * their way through the dust; stain: rims and runs left by drops that dried; silt: washed down to the lower edges;
+   * smear: what the wipers spread for want of water.
+   */
+  readonly film = { big: 0, lanes: 0, stain: 0, silt: 0, smear: 0 };
+  /** How far the wind has blown the drops along the windows. */
   run = 0;
 
   step(car: Driven, dt: number, dampAt: (x: number, z: number) => number): void {
@@ -57,6 +63,7 @@ export class Dirt {
       if (meadow) grass += share * work;
       if (loose) this.tone.lerp(w.surface === 'rock' || w.surface === 'tarmac' ? STONE : DRY, 1 - Math.exp(-.02 * work * dt));
     });
+    const before = { ...glass };
     for (const [c, k] of [[body, 1], [glass, .8]] as const) {
       // dust that settles on wet paint stays there as mud
       c.mud = fill(c.mud, k * (mud + .5 * dust * c.wet) / MUD_S, dt);
@@ -69,15 +76,30 @@ export class Dirt {
         for (const q of ['dust', 'mud', 'grass'] as const) c[q] = fade(c[q], .75 * wash, dt);
       }
     }
-    this.run += car.speedKmh / 3.6 * dt * .012;
+    this.residue(before, wash, fast, dust, dt);
+    this.run = (this.run + Math.max(0, car.speedKmh - 15) / 3.6 * dt * .03) % 4; // the shader repeats at whole numbers and quarters
     show(this);
+  }
+
+  /** `was`: the windows before this step; wash and dust: what this step brought. */
+  private residue(was: Coat, wash: number, fast: number, dust: number, dt: number): void {
+    const { film: f, glass } = this, dirt = Math.max(glass.dust, glass.mud), gone = Math.max(0, was.dust + was.mud - glass.dust - glass.mud), dried = Math.max(0, was.wet - glass.wet);
+    // the faster the car, the sooner the wind has driven the big drops off; standing still they stay
+    f.big = wash ? fill(f.big, 4 * wash, dt) : fade(f.big, .02 + .28 * fast, dt);
+    f.lanes = fade(fill(f.lanes, .9 * f.big * fast, dt), .06 * dust, dt);
+    f.silt = sat(fade(f.silt, .12 * wash + .002 * fast, dt) + .7 * gone);
+    // clean water leaves next to nothing when it dries
+    f.stain = sat(fade(f.stain, 1.3 * wash, dt) + dried * (.08 + 1.1 * Math.max(dirt, .6 * f.silt)));
+    // a damp screen smears, a wet one is wiped clean
+    const damp = sat((glass.wet - .04) / .1) * sat((.75 - glass.wet) / .3);
+    f.smear = damp ? fill(f.smear, .5 * damp * dirt, dt) : fade(f.smear, glass.wet > .5 ? 1.2 : .03, dt);
   }
 }
 
 // ------------------------------------------------------------------ what the shaders read
 const four = () => uniform(new THREE.Vector4());
 /** dust, mud, wet, grass of body, windows and tyres. */
-export const dirtU = { body: four(), glass: four(), tyres: [four(), four(), four(), four()], tone: uniform(DRY.clone()), run: uniform(0) };
+export const dirtU = { body: four(), glass: four(), tyres: [four(), four(), four(), four()], tone: uniform(DRY.clone()), run: uniform(0), /** big, lanes, stain, silt */ film: four(), smear: uniform(0) };
 
 function show(d: Dirt): void {
   const put = (u: { value: THREE.Vector4 }, c: Coat) => u.value.set(c.dust, c.mud, c.wet, c.grass);
@@ -86,6 +108,8 @@ function show(d: Dirt): void {
   d.tyres.forEach((t, i) => put(dirtU.tyres[i], t));
   dirtU.tone.value.copy(d.tone);
   dirtU.run.value = d.run;
+  dirtU.film.value.set(d.film.big, d.film.lanes, d.film.stain, d.film.silt);
+  dirtU.smear.value = d.film.smear;
 }
 
 const SIZE = 512;
