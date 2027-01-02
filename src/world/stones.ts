@@ -432,6 +432,8 @@ function stonesMaterial(plain: boolean): THREE.MeshLambertNodeMaterial {
 // ---------------------------------------------------------------- placing
 
 export interface Stone {
+  /** Something else sees to what happens when the car hits it; otherwise Nearby does (playground.ts). */
+  solid?: boolean;
   x: number; y: number; z: number;
   /** Half its size along its axes (m). */
   size: [number, number, number];

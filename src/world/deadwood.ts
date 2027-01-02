@@ -1,6 +1,7 @@
 // What lies between the trees: fallen trunks, stumps and mossy boulders. Only those around the camera are drawn.
 import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
+import { rock, type Nearby } from './nearby';
 import { attribute, float, fract, mix, normalWorld, positionLocal, positionWorld, sin, smoothstep, texture, vec2, vec3 } from 'three/tsl';
 import type { PlantQuality } from '../look/quality';
 import type { PathIndex } from './course';
@@ -79,13 +80,16 @@ function material(detail: THREE.DataTexture): THREE.MeshLambertNodeMaterial {
   return mat;
 }
 
+/** A cylinder stands; a trunk lies along x. */
+const ALONG = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+
 export class Deadwood {
   readonly group = new THREE.Group();
   private readonly kinds: { items: Item[]; mesh: THREE.InstancedMesh }[] = [];
   private readonly settled = new THREE.Vector3(Infinity, 0, 0);
   private reach = 120;
 
-  constructor(height: (x: number, z: number) => number, roads: PathIndex[], detail: THREE.DataTexture, private readonly stones: Stones, rapier: typeof RAPIER, world: RAPIER.World, boulders: Boulders) {
+  constructor(height: (x: number, z: number) => number, roads: PathIndex[], detail: THREE.DataTexture, private readonly stones: Stones, rapier: typeof RAPIER, world: RAPIER.World, boulders: Boulders, nearby: Nearby) {
     this.group.name = 'deadwood';
     const r = mulberry32(3391), o = new THREE.Object3D(), logs: Item[][] = [[], []], stumps: Item[][] = [[], []];
     const gap = (x: number, z: number) => Math.min(...roads.map((q) => { const n = q.nearest(x, z); return n.dist - n.half; }));
@@ -103,18 +107,20 @@ export class Deadwood {
         o.rotation.set(0, yaw, Math.atan2(h1 - h0, 6 * s), 'YZX');
         o.scale.setScalar(s);
         put(logs[i % 2]);
-        if (free < 40) world.createCollider(rapier.ColliderDesc.cuboid(2.9 * s, .17 * s, .17 * s).setTranslation(x, o.position.y, z).setRotation(o.quaternion));
+        const lies = o.quaternion.clone().multiply(ALONG), up = o.position.y, trunk = () => rapier.ColliderDesc.cylinder(2.9 * s, .17 * s).setTranslation(x, up, z).setRotation(lies);
+        if (free < 40) world.createCollider(trunk()); else nearby.add(x, z, trunk);
       } else if (pick < .6) {
         const s = .45 + a * .4;
         o.position.set(x, h - .03, z);
         o.rotation.set((b - .5) * .15, yaw, (c - .5) * .15, 'XYZ');
         o.scale.set(s, s * (.6 + b * .7), s);
         put(stumps[i % 2]);
-        if (free < 40) world.createCollider(rapier.ColliderDesc.cylinder(.45 * s, .4 * s).setTranslation(x, h + .3 * s, z));
+        const stump = () => rapier.ColliderDesc.cylinder(.45 * s, .4 * s).setTranslation(x, h + .3 * s, z);
+        if (free < 40) world.createCollider(stump()); else nearby.add(x, z, stump);
       } else {
         const s = .22 + a ** 3 * 1.5;
         o.rotation.set((b - .5) * .36, yaw, (c - .5) * .36, 'XYZ');
-        const turn = bedded(o.quaternion, s * .8, x, z, height), lie: Stone = { x, y: h + s * .12, z, size: [s, s, s], turn, sort: i % 3 ? 'broken' : 'worn', warm: a * .3, moss: 1 }, moved = stones.add(lie);
+        const turn = bedded(o.quaternion, s * .8, x, z, height), lie: Stone = { x, y: h + s * .12, z, size: [s, s, s], turn, sort: i % 3 ? 'broken' : 'worn', warm: a * .3, moss: 1, solid: true }, moved = stones.add(lie);
         if (s < LOOSE.to) {
           const it: Boulder = { x, y: h + s * .12, z, size: s, yaw, tilt: (c - .5) * .36 }, tip = (b - .5) * .36;
           it.draw = () => {
@@ -124,7 +130,7 @@ export class Deadwood {
             moved();
           };
           boulders.add(it);
-        } else if (free < 40) world.createCollider(rapier.ColliderDesc.ball(s * .72).setTranslation(x, h + s * .05, z));
+        } else if (free < 40) world.createCollider(rock(rapier, lie)); else nearby.stone(lie);
       }
     }
     const woody = material(detail);

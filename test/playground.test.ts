@@ -28,6 +28,46 @@ beforeAll(async () => {
 }, 40_000); // builds the whole world
 afterAll(() => world.free());
 
+describe('what can be seen can be hit', () => {
+  const at = (x: number, y: number, z: number) => {
+    let hit = false;
+    world.intersectionsWithShape({ x, y, z }, { x: 0, y: 0, z: 0, w: 1 }, new rapier.Ball(.05), () => { hit = true; return false; }, undefined, undefined, undefined, undefined, (c) => c.shapeType() !== rapier.ShapeType.HeightField);
+    return hit;
+  };
+  /** Where the car would be, and nothing else of it. */
+  const visit = (x: number, z: number) => { pg.nearby.update({ position: new THREE.Vector3(x, 0, z) }); world.step(); };
+
+  it('trees far from every road are solid as soon as the car is near, and cost nothing when it is gone', () => {
+    const before = world.colliders.len(), far = pg.trees.filter((t) => !t.solid), some = far.filter((_, i) => i % Math.ceil(far.length / 25) === 0);
+    expect(far.length).toBeGreaterThan(500);
+    let most = 0;
+    for (const t of some) {
+      visit(t.x + 5, t.z);
+      expect(at(t.x, t.y + 1, t.z)).toBe(true);
+      expect(t.solid).toBeDefined();
+      most = Math.max(most, pg.nearby.count);
+    }
+    expect(most).toBeLessThan(220); // the densest wood, out of some thousands
+    visit(5000, 5000);
+    expect(pg.nearby.count).toBe(0);
+    expect(world.colliders.len()).toBe(before);
+    expect(some.every((t) => !t.solid)).toBe(true);
+  });
+
+  it('large rocks are as long and as flat as they look', () => {
+    const big = pg.stones.all.filter((s) => s.sort === 'outcrop' && Math.max(...s.size) > 3).slice(0, 20), v = new THREE.Vector3();
+    expect(big).toHaveLength(20);
+    for (const s of big) {
+      visit(s.x, s.z + 8);
+      const on = (x: number, y: number, z: number) => at(...v.set(x * s.size[0], y * s.size[1], z * s.size[2]).applyQuaternion(s.turn).add(s as unknown as THREE.Vector3).toArray());
+      // well inside both ends and the flanks, and free above it
+      expect([on(.6, 0, 0), on(-.6, 0, 0), on(0, 0, .6), on(0, 0, -.6), on(0, .6, 0)]).toEqual([true, true, true, true, true]);
+      expect(on(0, 1.25, 0) && !pg.stones.all.some((o) => o !== s && Math.hypot(o.x - s.x, o.z - s.z) < 4)).toBe(false);
+    }
+    visit(5000, 5000);
+  });
+});
+
 describe('Altai circuit', () => {
   it('keeps dryness and poppy masks within [0, 1]', () => {
     for (const [x, z] of [[0, 0], [220, -140], [-310, 260], [400, 120]]) {

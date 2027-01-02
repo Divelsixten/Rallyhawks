@@ -751,7 +751,7 @@ export class Vehicle {
       const q = m.normal();
       if (Math.abs(q.x * n.x + q.y * n.y + q.z * n.z) < .5) return;
       const shape = other.shapeType();
-      by = this.others.has(other.handle) ? 'car' : shape === ShapeType.HeightField || shape === ShapeType.TriMesh ? 'earth' : shape === ShapeType.Cylinder ? 'wood' : shape === ShapeType.Ball ? 'stone' : 'wall';
+      by = this.others.has(other.handle) ? 'car' : shape === ShapeType.HeightField || shape === ShapeType.TriMesh ? 'earth' : shape === ShapeType.Cylinder ? 'wood' : shape === ShapeType.Ball || shape === ShapeType.ConvexPolyhedron ? 'stone' : 'wall';
       for (let i = 0; i < m.numSolverContacts(); i++) { const p = m.solverContactPoint(i); if (p) out.push(new Vector3(p.x, p.y, p.z)); }
     }));
     const { struck } = this;

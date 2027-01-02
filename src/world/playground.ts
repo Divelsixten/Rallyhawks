@@ -19,7 +19,8 @@ import { Bridge } from './bridge';
 import { buildLake } from './lake';
 import { Ripples } from './ripples';
 import { buildShore } from './shore';
-import { Stones, bedded, type Sort } from './stones';
+import { Nearby, rock } from './nearby';
+import { Stones, bedded, type Sort, type Stone } from './stones';
 import type { Reeds } from './reeds';
 import { terrainMaterial, terrainTone } from './meadow';
 import { hillTrees, whenHills } from './hills';
@@ -222,6 +223,9 @@ function tread(maskTex: THREE.DataTexture, worn: Village['worn']): void {
   }
 }
 
+/** Stones smaller than this pass below the car or are pressed into the ground (radius, m). */
+const WHEEL_HIGH = .35;
+
 /** Finish gate, corner chevrons, weathered outcrops and loose gravel on the verges. */
 function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRun[], baked: BakedField, stones: Stones, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
   const group = new THREE.Group();
@@ -241,8 +245,11 @@ function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRu
   // and leaf variations use an independent stream and never add colliders.
   const variation = mulberry32(28561);
   const transform = new THREE.Object3D();
-  const place = (x: number, y: number, z: number, size: [number, number, number], sort: Sort) =>
-    stones.add({ x, y, z, size, turn: bedded(transform.quaternion, Math.max(size[0], size[2]) * .8, x, z, height), sort, warm: .25 + .75 * variation(), moss: 0 });
+  const place = (x: number, y: number, z: number, size: [number, number, number], sort: Sort, solid = false): Stone => {
+    const s: Stone = { x, y, z, size, turn: bedded(transform.quaternion, Math.max(size[0], size[2]) * .8, x, z, height), sort, warm: .25 + .75 * variation(), moss: 0, solid };
+    stones.add(s);
+    return s;
+  };
   let count = 0;
   for (let attempt = 0; attempt < 900 && count < ROCKS; attempt++) {
     const rx = (rng() - 0.5) * (WORLD_SIZE - 90);
@@ -253,10 +260,8 @@ function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRu
     const sy = 0.65 + rng() * 1.4;
     const sz = 1.5 + rng() * 3.4;
     transform.rotation.set((rng() - 0.5) * 0.25, rng() * Math.PI * 2, (rng() - 0.5) * 0.25);
-    place(rx, ry + sy * .18, rz, [sx, sy, sz], 'outcrop');
+    world.createCollider(rock(rapier, place(rx, ry + sy * .18, rz, [sx, sy, sz], 'outcrop', true)));
     count++;
-    const col = rapier.ColliderDesc.ball(Math.min(sx, sz) * 0.68).setTranslation(rx, ry + sy * 0.18, rz);
-    world.createCollider(col);
     // Exposed edges split along a common bedding plane.
     const yaw = transform.rotation.y;
     for (let i=0;i<4;i++) {
@@ -288,6 +293,9 @@ export interface Playground {
   soil: Soil;
   soils: Soils;
   trees: Tree[];
+  /** What is solid only while the car is near. */
+  nearby: Nearby;
+  stones: Stones;
   felling: Felling;
   reeds: Reeds;
   /** The waves the wheels make in the lake. */
@@ -373,13 +381,14 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const boulders = new Boulders(heightAt);
   const soilGrounds = soils.maps.map((map) => new SoilGround(map, heightAt, plain, detail, boulders));
   const stones = new Stones(heightAt);
-  const deadwood = new Deadwood(heightAt, [main, forks], detail, stones, rapier, world, boulders);
+  const nearby = new Nearby(rapier, world), deadwood = new Deadwood(heightAt, [main, forks], detail, stones, rapier, world, boulders, nearby);
   const village = new Village(course, heightAt, [main, forks], detail, rapier, world);
   const airfield = new Airfield(soil.track, heightAt, detail, rapier, world);
   tread(baked.maskTex, [...village.worn, ...airfield.worn]);
   const wayside = new Wayside(course, dem.course, heightAt, [main, forks], detail, rapier, world);
   const runs = railRuns(course, forest, heightAt), rails = new Rails(course, runs, heightAt, [forks], detail, rapier, world);
   const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
+  for (const t of trees) if (!t.solid) nearby.tree(t);
   whenHills((h) => { trees.push(...hillTrees(h, HALF_WORLD, heightAt)); });
   const felling = new Felling(trees, heightAt);
   const ripples = new Ripples(), lake = buildLake(ground, reach * .75, ripples);
@@ -398,6 +407,8 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     buildSteppeScenery(course, forest, runs, baked, stones, rapier, world),
   );
 
+  for (const s of stones.all) if (!s.solid && Math.max(...s.size) > WHEEL_HIGH) nearby.stone(s);
+
   const surfaceAt: SurfaceQuery = (_c, _f, point): Surface => {
     const ground = heightAt(point.x, point.z), shore = ground < WATER_Y + .6;
     // over the water only the bridge can carry a wheel
@@ -412,7 +423,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   setPuddles((x, z) => soils.water(x, z, weather.puddles));
   soak(group);
   return {
-    group, boulders, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, fenced: [...village.fences.line, ...wayside.fences.line], surfaceAt, heightAt,
+    group, boulders, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, fenced: [...village.fences.line, ...wayside.fences.line], surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
@@ -430,6 +441,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
       wayside.collide(car, dt);
       rails.collide(car, dt);
       boulders.update(car, dt);
+      nearby.update(car);
       felling.step(car, dt);
       const v = car.body.linvel(), up = soil.hop(car.wheels, v, dt);
       if (up) car.body.setLinvel({ x: v.x, y: Math.max(v.y, 0) + up, z: v.z }, true);
