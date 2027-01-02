@@ -404,7 +404,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
 
   const detail = buildDetailMap();
   const slopeTex = bakeSlope(baked);
-  const terrain = new TerrainMesh(baked.bed, baked.normals, terrainMaterial(baked.maskTex, slopeTex, detail, WORLD_SIZE));
+  const terrain = new TerrainMesh(baked.bed, baked.normals, baked.wood, (less) => terrainMaterial(baked.maskTex, slopeTex, detail, WORLD_SIZE, less));
   const reach = dem.meta.horizon.sizeM / 2;
   const horizon = (x: number, z: number) => sampleDem(dem.horizon, dem.meta.horizon, x, z);
   const woods = (x: number, z: number) => {

@@ -6,7 +6,11 @@ import { buildPlayground, DEM_RES, HALF_WORLD, HEIGHT_RES, WATER_Y, WORLD_SIZE, 
 import type { WheelState } from '../src/sim/vehicle';
 import { Soil } from '../src/world/soil';
 import { NL, RING, ROWS } from '../src/world/soilTrack';
-import { gridToWorld } from '../src/world/terrain';
+import { AFAR } from '../src/world/meadow';
+import { buildDetailMap } from '../src/world/relief';
+import { gridToWorld, RANGES, TerrainMesh } from '../src/world/terrain';
+import { sorted } from '../src/world/soilGround';
+import { INNER } from '../src/world/soilLook';
 import { BRACE } from '../src/world/wayside';
 
 function loadDem(): SteppeDem {
@@ -28,6 +32,55 @@ beforeAll(async () => {
   world.step();
 }, 40_000); // builds the whole world
 afterAll(() => world.free());
+
+describe('ground that is coloured with fewer steps', () => {
+  it('is far enough away, or has no tree on it', () => {
+    expect(RANGES[0]).toBeGreaterThan(AFAR);
+    // where no wood is the noise alone must not bring needles: smoothstep(.25, ...) of (g - .5) * .6
+    const noise = buildDetailMap().image.data as Uint8Array;
+    let most = 0;
+    for (let k = 1; k < noise.length; k += 4) most = Math.max(most, noise[k]);
+    expect((most / 255 - .5) * .6).toBeLessThan(.25);
+    // a wood of a single tree, on the seam of two chunks
+    const wood = new Float32Array(HEIGHT_RES ** 2), flat = new Float32Array(HEIGHT_RES ** 2), up = Float32Array.from({ length: 3 * flat.length }, (_, i) => +(i % 3 === 1)), [x, z] = [gridToWorld(300), gridToWorld(330)];
+    wood[300 + 330 * HEIGHT_RES] = .1;
+    const terrain = new TerrainMesh(flat, up, wood, ({ far, open }) => { const m = new THREE.Material(); m.userData = { far, open }; return m; });
+    terrain.update(new THREE.Vector3(x, 2, z));
+    const box = new THREE.Box3(), here = new THREE.Vector3(x, 0, z);
+    let near = 0;
+    for (const m of terrain.group.children as THREE.Mesh[]) {
+      box.setFromBufferAttribute(m.geometry.attributes.position as THREE.BufferAttribute);
+      const { far, open } = (m.material as THREE.Material).userData, gap = box.distanceToPoint(here);
+      expect(open).toBe(gap > 1.7);
+      if (m.visible && gap < AFAR) { near++; expect(far).toBe(false); }
+      if (m.visible && gap > 700) expect(far).toBe(true);
+    }
+    expect(near).toBeGreaterThan(2);
+  });
+
+  it('is the middle of the road on dry land', () => {
+    let lean = 0, all = 0;
+    for (const group of pg.group.children.filter((c) => c.name === 'living-soil')) for (const m of group.children as THREE.Mesh[]) {
+      if (!Array.isArray(m.material)) continue;
+      const { index, attributes: { aWay: way, aSpot: spot }, groups } = m.geometry;
+      expect(groups[0]).toMatchObject({ start: 0, materialIndex: 0 });
+      expect(groups.reduce((n, g) => n + g.count, 0)).toBe(index!.count);
+      for (let i = 0; i < groups[0].count; i++) { const v = index!.getX(i); if (Math.abs(way.getY(v)) > INNER || spot.getW(v) < 0) throw new Error('the plain ground or the river could show here'); }
+      lean += groups[0].count; all += index!.count;
+    }
+    expect(lean / all).toBeGreaterThan(.45);
+  });
+
+  it('keeps every triangle', () => {
+    const geo = new THREE.PlaneGeometry(16, 4, 16, 4), p = geo.attributes.position, way = new Float32Array(3 * p.count), spot = new Float32Array(4 * p.count);
+    for (let i = 0; i < p.count; i++) { way[3 * i + 1] = p.getX(i); spot[4 * i + 3] = p.getY(i) > 1 ? -1 : 0; }
+    geo.setAttribute('aWay', new THREE.BufferAttribute(way, 3)).setAttribute('aSpot', new THREE.BufferAttribute(spot, 4));
+    const corners = (list: ArrayLike<number>) => { const t: string[] = []; for (let i = 0; i < list.length; i += 3) t.push([list[i], list[i + 1], list[i + 2]].join()); return t.sort(); };
+    const a = sorted(geo), b = sorted(geo, true);
+    for (const s of [a, b]) expect(corners(s.list.array)).toEqual(corners(geo.index!.array));
+    expect([a.inner, b.inner]).toEqual([10 * 3 * 6, 10 * 4 * 6]);
+  });
+});
 
 describe('what can be seen can be hit', () => {
   const at = (x: number, y: number, z: number) => {

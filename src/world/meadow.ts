@@ -133,8 +133,13 @@ function litterNearby(litter: V3, p: V2, eye: N, kinds: V4, under: N, dirt: V4):
   return mix(mix(litter,humus,torn),mix(near,mix(litter,humus,torn.mul(.8)),under.mul(.85)).mul(lit.add(1)),crisp) as V3;
 }
 
+/** What a piece of ground can do without. `far`: nobody comes nearer than `AFAR`, so nothing shows between the plants. `open`: no tree stands there. */
+export interface Less { far?: boolean; open?: boolean }
+/** From here on (m) the ground is only canopy, at full reach of the plants. */
+export const AFAR = 95;
+
 /** Colour of the plain ground: gravel road, shoulders, litter and the canopy seen from afar. `earth`: here the road is forest earth, no gravel lies beside it. */
-export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataTexture, detail: THREE.DataTexture, size: number, earth: N = float(0) as unknown as N) {
+export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataTexture, detail: THREE.DataTexture, size: number, earth: N = float(0) as unknown as N, { far: afar = false, open = false }: Less = {}) {
   const p = vec2(positionWorld.x,positionWorld.z);
   const n = maskTex.image.width;
   const m = texture(maskTex,p.div(size).mul((n-1)/n).add(.5));
@@ -181,16 +186,17 @@ export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataText
   const tint = grassTint(grassPatches(texture(detail,p.div(43)) as unknown as V4,dry as unknown as N,0));
   const moss = smoothstep(.42,.62,dirt.r.mul(.6).add(dirt.g.mul(.4)));
   // two prints of the same picture take turns, so that it does not repeat
-  const print = mix((texture(needlePhoto,p.div(1.5)) as unknown as V4).rgb,(texture(needlePhoto,vec2(p.x.mul(.819).sub(p.y.mul(.574)),p.x.mul(.574).add(p.y.mul(.819))).div(2.3)) as unknown as V4).rgb,smoothstep(.42,.58,dirt.b)) as unknown as V3;
-  const needles = woodFloor(moss as unknown as N,print,stone.b as unknown as N,texture(detail,p.div(37)) as unknown as V4,texture(detail,p.div(151)) as unknown as V4);
-  const under = smoothstep(.25,.75,wood.add(dirt.g.sub(.5).mul(.6)));
+  const print = open ? vec3(0) as unknown as V3 : mix((texture(needlePhoto,p.div(1.5)) as unknown as V4).rgb,(texture(needlePhoto,vec2(p.x.mul(.819).sub(p.y.mul(.574)),p.x.mul(.574).add(p.y.mul(.819))).div(2.3)) as unknown as V4).rgb,smoothstep(.42,.58,dirt.b)) as unknown as V3;
+  const needles = open ? print : woodFloor(moss as unknown as N,print,stone.b as unknown as N,texture(detail,p.div(37)) as unknown as V4,texture(detail,p.div(151)) as unknown as V4);
+  const under = open ? float(0) : smoothstep(.25,.75,wood.add(dirt.g.sub(.5).mul(.6)));
   const kinds = covers(dry as unknown as N,texture(detail,p.div(97)) as unknown as V4,positionWorld.y as unknown as N);
   const bald = EARTH.mul(stone.b.mul(.5).add(stone.a.mul(.5)).add(dirt.r.mul(.3)).add(.3)), bare = kinds.x.mul(smoothstep(.3,.6,stone.g.mul(.5).add(dirt.g.mul(.5))).mul(.4).add(.3));
   const shaded = coverTone(kinds).mul(.42).add(plumeTone(kinds).mul(.12));
-  const litter = mix(mix(mix(meadowBase(dry),shaded,.75).mul(tint).mul(glints.mul(.5).add(.8)),bald,bare.mul(.5)),needles,under);
+  const turf = mix(mix(meadowBase(dry),shaded,.75).mul(tint).mul(glints.mul(.5).add(.8)),bald,bare.mul(.5)), litter = open ? turf : mix(turf,needles,under);
   // seen from afar the ground is the canopy; between the plants close by it is what lies in their shade, in the same colours
-  const canopy = mix(canopyTone(kinds,featherCover(kinds,m.a as unknown as N) as unknown as N,light as unknown as N).mul(tint).mul(glints.add(1)),mix(needles,vec3(.07,.092,.03).mul(glints.add(1)),.55),under.mul(.75));
-  const grass = mix(litterNearby(litter as unknown as V3,p,eye as unknown as N,kinds,under as unknown as N,dirt as unknown as V4),canopy,smoothstep(26,95,eye.div(plantReach)));
+  const leaves = canopyTone(kinds,featherCover(kinds,m.a as unknown as N) as unknown as N,light as unknown as N).mul(tint).mul(glints.add(1));
+  const canopy = open ? leaves : mix(leaves,mix(needles,vec3(.07,.092,.03).mul(glints.add(1)),.55),under.mul(.75));
+  const grass = afar ? canopy : mix(litterNearby(litter as unknown as V3,p,eye as unknown as N,kinds,under as unknown as N,dirt as unknown as V4),canopy,smoothstep(26,AFAR,eye.div(plantReach)));
   const patch = poppyCover(m.a.add(strand.g.sub(.5).mul(.2)),texture(detail,p.div(61)).g);
   const haze = smoothstep(.22,.76,stone.g.mul(.45).add(strand.g.mul(.25)).add(drift.g.mul(.3)));
   const petals = cover.g.mul(1.18).add(dirt.b.sub(.51).mul(.61)).mul(far);
@@ -202,9 +208,10 @@ export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataText
 }
 
 /** `slopeTex` a: woods, b: metres inside the living soil, which replaces the terrain there. */
-export function terrainMaterial(maskTex: THREE.DataTexture, slopeTex: THREE.DataTexture, detail: THREE.DataTexture, size: number) {
+export function terrainMaterial(maskTex: THREE.DataTexture, slopeTex: THREE.DataTexture, detail: THREE.DataTexture, size: number, less: Less = {}) {
   const mat = new THREE.MeshLambertNodeMaterial();
-  mat.colorNode = terrainTone(maskTex,slopeTex,detail,size).mul(float(1).sub(carShade(vec2(positionWorld.x,positionWorld.z))));
+  mat.name = `terrain${less.far ? ' far' : ''}${less.open ? ' open' : ''}`;
+  mat.colorNode = terrainTone(maskTex,slopeTex,detail,size,undefined,less).mul(float(1).sub(carShade(vec2(positionWorld.x,positionWorld.z))));
   const at = positionWorld.xz.div(size).add(.5).mul(slopeTex.image.width - 1).add(.5).div(slopeTex.image.width);
   mat.maskNode = texture(slopeTex, at).b.lessThan(1.1 / 8);
   keepOutside(mat);

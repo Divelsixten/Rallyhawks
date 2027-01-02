@@ -6,7 +6,7 @@ import { plantReach } from './meadow';
 import type { Soil } from './soil';
 import type { Tile } from './soilMaker';
 import { CELL, HALF, NL, ROWS } from './soilTrack';
-import { farMaterial, shownU, soilMaterial, type Plain, type Shown } from './soilLook';
+import { farMaterial, INNER, shownU, soilMaterial, type Plain, type Shown } from './soilLook';
 import type { Boulders } from './boulders';
 import { hidden } from './sight';
 import { RoadFloor } from './roadFloor';
@@ -29,8 +29,9 @@ export class SoilGround {
   readonly group = new THREE.Group();
   private readonly chunks = new Map<number, Chunk>();
   private readonly floor: RoadFloor;
-  private readonly material: THREE.Material;
-  private readonly index: THREE.BufferAttribute[] = [];
+  private readonly material: THREE.Material[];
+  /** The triangles of a tile by level, those of the inner road first, and how many corners those are. */
+  private readonly index: { list: THREE.BufferAttribute; inner: number }[] = [];
   private readonly shown: Shown = shownU();
   private ranges = RANGES;
   /** The plain ribbon in parts, with places along it, and which part is looked at next. */
@@ -45,7 +46,9 @@ export class SoilGround {
     for (let t = 0; t < track.tiles; t += GROUP) {
       const tiles = Array.from({ length: Math.min(GROUP, track.tiles - t) }, (_, i) => t + i).filter((i) => !track.bare(i)), ribbons = (step: number, wide: number) => tiles.map((i) => ribbon(soil, base, i, step, wide, undefined, track.slabs && (i + 1) * ROWS * track.step > track.slabs.from && i * ROWS * track.step < track.slabs.to ? .06 : 0));
       const [mesh, rough] = [ribbons(25, 20), ribbons(ROWS, 40)].map((parts) => {
-        const m = new THREE.Mesh(mergeGeometries(parts), far);
+        const geo = mergeGeometries(parts), { list, inner } = sorted(geo);
+        geo.setIndex(list);
+        const m = this.dressed(geo, far, inner);
         m.receiveShadow = true;
         this.group.add(m);
         return m;
@@ -93,10 +96,18 @@ export class SoilGround {
     this.group.remove(mesh);
   }
 
+  /** A ribbon of which the first `inner` corners get by with the first, cheaper one of two materials. On the square the middle of a road runs out into the common ground too. */
+  private dressed(geo: THREE.BufferGeometry, [lean, full]: THREE.Material[], inner: number): THREE.Mesh {
+    if (!inner || this.soil.track.fade > 1) return new THREE.Mesh(geo, full);
+    geo.addGroup(0, inner, 0);
+    if (inner < geo.index!.count) geo.addGroup(inner, geo.index!.count - inner, 1);
+    return new THREE.Mesh<THREE.BufferGeometry, THREE.Material[]>(geo, [lean, full]) as unknown as THREE.Mesh;
+  }
+
   private build(tile: number, c: Chunk, level: number): THREE.Mesh {
-    const step = LEVELS[level], geo = ribbon(this.soil, this.base, tile, step, Math.min(step, 10), this.index[level]);
-    this.index[level] ??= geo.index!;
-    const mesh = c.levels[level] = new THREE.Mesh(geo, this.material);
+    const step = LEVELS[level], geo = ribbon(this.soil, this.base, tile, step, Math.min(step, 10), this.index[level]?.list), { list, inner } = this.index[level] ??= sorted(geo, true);
+    geo.setIndex(list);
+    const mesh = c.levels[level] = this.dressed(geo, this.material, dry(geo) ? inner : 0);
     mesh.receiveShadow = true;
     this.group.add(mesh);
     return mesh;
@@ -147,6 +158,24 @@ export class SoilGround {
     this.floor.update(eye, plantReach.value as number, spare);
     this.cull(eye, 3);
   }
+}
+
+/** Whether no river runs over this. */
+function dry(geo: THREE.BufferGeometry): boolean {
+  const spot = geo.attributes.aSpot;
+  for (let i = 0; i < spot.count; i++) if (spot.getW(i) < 0) return false;
+  return true;
+}
+
+/** The triangles of a ribbon with those first where neither the plain ground nor a river bed can show. `any`: the river is somebody else's business. */
+export function sorted(geo: THREE.BufferGeometry, any = false): { list: THREE.BufferAttribute; inner: number } {
+  const { aWay: way, aSpot: spot } = geo.attributes, from = geo.index!.array, inner: number[] = [], rest: number[] = [];
+  for (let t = 0; t < from.length; t += 3) {
+    let inside = true;
+    for (let k = t; k < t + 3; k++) if (Math.abs(way.getY(from[k])) > INNER || (!any && spot.getW(from[k]) < 0)) inside = false;
+    (inside ? inner : rest).push(from[t], from[t + 1], from[t + 2]);
+  }
+  return { list: new THREE.BufferAttribute((from as Uint16Array).slice(), 1).copyArray([...inner, ...rest]), inner: inner.length };
 }
 
 /** One tile of plain road surface; the vertex shader adds the soil. Skirts close the seams between levels. */

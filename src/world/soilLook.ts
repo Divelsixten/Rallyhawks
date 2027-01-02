@@ -30,10 +30,15 @@ export const shownU = () => ({ middle: uniform(0), half: uniform(0), fade: unifo
 export type Plain = (earth: N) => V3;
 export type Shown = ReturnType<typeof shownU>;
 
+/** This near to the middle of the road (m) the soil hides the plain ground, however ragged its rim. */
+export const INNER = 5.4;
+
+/** Each twice: for the `INNER` road on dry land, where neither the plain ground nor a river bed can show (half the texture reads), and for the rest. */
+const both = (soil: Soil, detail: THREE.DataTexture, plain: Plain, shown: Shown, beyond: boolean) => [null, plain].map((p) => ground(soil, detail, p, shown, beyond));
 /** Soil near the camera, drawn from the height map. */
-export const soilMaterial = (soil: Soil, detail: THREE.DataTexture, plain: Plain, shown: Shown) => ground(soil, detail, plain, shown, false);
+export const soilMaterial = (soil: Soil, detail: THREE.DataTexture, plain: Plain, shown: Shown) => both(soil, detail, plain, shown, false);
 /** The road beyond: the same earth in its usual state, without the map. Steps aside where `shown` is. */
-export const farMaterial = (soil: Soil, detail: THREE.DataTexture, plain: Plain, shown: Shown) => ground(soil, detail, plain, shown, true);
+export const farMaterial = (soil: Soil, detail: THREE.DataTexture, plain: Plain, shown: Shown) => both(soil, detail, plain, shown, true);
 
 /** Only damp earth shines. Dry ground has no sheen at all: against the low sun it would lie over everything as a pale veil. */
 class Earth extends THREE.MeshStandardNodeMaterial {
@@ -46,7 +51,7 @@ class Earth extends THREE.MeshStandardNodeMaterial {
   }
 }
 
-function ground(soil: Soil, detail: THREE.DataTexture, plain: Plain, shown: Shown, beyond: boolean): THREE.MeshStandardNodeMaterial {
+function ground(soil: Soil, detail: THREE.DataTexture, plain: Plain | null, shown: Shown, beyond: boolean): THREE.MeshStandardNodeMaterial {
   const mat = new Earth({ metalness: 0 });
   const at = uv() as unknown as V2, map = soil.texture, { track } = soil;
   const step = vec2(1 / NL, 1 / (track.ring * ROWS)); // not read off the texture: a side road's is a single dot until somebody is near
@@ -144,15 +149,17 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: Plain, shown: Show
   tone = mix(dry, tone, earth) as unknown as V3;
   // the river bed: rounded stones in olive, slate and rust with dark sand between them, a skin of algae, and light
   // that the waves above throw onto it
-  const pebble = texture(crumbs, p.div(7.3)).toVar() as unknown as V4, big = texture(crumbs, turned.div(15)).toVar() as unknown as V4;
-  const rounded = max(pebble.r, big.r.mul(1.1)) as unknown as N, kind = fract(pebble.g.mul(3.7).add(big.g.mul(5.3)).add(macro.g.mul(2)));
-  const slate = mix(vec3(.085, .1, .095), vec3(.2, .15, .095), smoothstep(.3, .8, kind));
-  let river = mix(vec3(.05, .052, .034), slate, smoothstep(.13, .34, rounded)) as unknown as V3;
-  river = mix(river, vec3(.045, .075, .026), smoothstep(.45, .75, wide.g.add(macro.b.sub(.5).mul(.5))).mul(.6)) as unknown as V3;
-  const q0 = p.mul(2.1).add(vec2(sin(p.y.mul(1.7).add(time.mul(1.1))), sin(p.x.mul(1.9).sub(time.mul(.9)))).mul(.7));
-  const net = float(1).sub(sin(q0.x.add(sin(q0.y.mul(1.3).add(time)))).add(sin(q0.y.mul(1.1).sub(time.mul(.7)))).abs().mul(.9)).max(0).pow(3);
-  river = river.mul(net.mul(1.3).mul(smoothstep(0, -.12, positionWorld.y)).add(rounded.mul(1.1)).add(.62)) as unknown as V3;
-  tone = mix(tone, river, bed) as unknown as V3;
+  if (plain) {
+    const pebble = texture(crumbs, p.div(7.3)).toVar() as unknown as V4, big = texture(crumbs, turned.div(15)).toVar() as unknown as V4;
+    const rounded = max(pebble.r, big.r.mul(1.1)) as unknown as N, kind = fract(pebble.g.mul(3.7).add(big.g.mul(5.3)).add(macro.g.mul(2)));
+    const slate = mix(vec3(.085, .1, .095), vec3(.2, .15, .095), smoothstep(.3, .8, kind));
+    let river = mix(vec3(.05, .052, .034), slate, smoothstep(.13, .34, rounded)) as unknown as V3;
+    river = mix(river, vec3(.045, .075, .026), smoothstep(.45, .75, wide.g.add(macro.b.sub(.5).mul(.5))).mul(.6)) as unknown as V3;
+    const q0 = p.mul(2.1).add(vec2(sin(p.y.mul(1.7).add(time.mul(1.1))), sin(p.x.mul(1.9).sub(time.mul(.9)))).mul(.7));
+    const net = float(1).sub(sin(q0.x.add(sin(q0.y.mul(1.3).add(time)))).add(sin(q0.y.mul(1.1).sub(time.mul(.7)))).abs().mul(.9)).max(0).pow(3);
+    river = river.mul(net.mul(1.3).mul(smoothstep(0, -.12, positionWorld.y)).add(rounded.mul(1.1)).add(.62)) as unknown as V3;
+    tone = mix(tone, river, bed) as unknown as V3;
+  }
   // the lake keeps the road dark a hand's breadth above its surface
   tone = tone.mul(mix(vec3(.5, .47, .43), vec3(1), smoothstep(.06, .34, positionWorld.y.add(macro.r.sub(.5).mul(.2))))) as unknown as V3;
 
@@ -180,8 +187,8 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: Plain, shown: Show
   if (beyond) mat.maskNode = shows.and(apart.greaterThanEqual(shown.half));
   else if (!track.closed) mat.maskNode = shows;
   const shared = track.fade > 1 ? smoothstep(.2, 2.1, spot.z) as unknown as N : float(1);
-  const ours = own.mul(shared).toVar() as unknown as N;
-  mat.colorNode = mix(wetTone(plain(earth), soaked.mul(.85) as unknown as N), tone, ours).mul(float(1).sub(carShade(p)));
+  const ours = (plain ? own.mul(shared).toVar() : float(1)) as unknown as N;
+  mat.colorNode = (plain ? mix(wetTone(plain(earth), soaked.mul(.85) as unknown as N), tone, ours) : tone).mul(float(1).sub(carShade(p)));
   mat.wet = damp.mul(own).mul(earth) as unknown as N;
   mat.roughnessNode = mix(float(1), float(.66), mat.wet);
   // Still water by Fresnel's law; on wet ground a broken film that shines only towards the horizon, most where it is packed hard.

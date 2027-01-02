@@ -14,7 +14,8 @@ export const WATER_Y = 0;
 
 const CHUNK = 60; // cells
 const STEPS = [1, 2, 4]; // cells per quad in the three levels of detail
-const RANGES = [150, 420]; // m from the camera to the chunk's edge
+/** m from the camera to the chunk's edge. The coarser levels are never as near as AFAR in meadow.ts and are coloured for that. */
+export const RANGES = [150, 420];
 const BLOCK = 3; // chunks per side that are drawn as one where all of them are far
 const SKIRT = 1.6; // m, hides the cracks between levels
 
@@ -98,12 +99,17 @@ export class TerrainMesh {
   private readonly chunks: { x: number; z: number; levels: THREE.Mesh[]; level: number }[] = [];
   private readonly blocks: { mesh: THREE.Mesh; chunks: number[] }[] = [];
 
-  constructor(grid: Float32Array, normals: Float32Array, material: THREE.Material) {
+  /** `wood`: under trees 0..1, by grid vertex. `material`: for a piece that is always `far` away, and one that is `open`: without trees. */
+  constructor(grid: Float32Array, normals: Float32Array, wood: Float32Array, material: (less: { far: boolean; open: boolean }) => THREE.Material) {
     this.group.name = 'steppe-terrain';
-    const indices = STEPS.map((s) => chunkIndex(CHUNK / s));
+    const indices = STEPS.map((s) => chunkIndex(CHUNK / s)), open: boolean[] = [], made = new Map<string, THREE.Material>();
+    const like = (far: boolean, open: boolean) => { const key = `${far} ${open}`, m = made.get(key) ?? material({ far, open }); made.set(key, m); return m; };
     for (let cj = 0; cj < DEM_RES / CHUNK; cj++) for (let ci = 0; ci < DEM_RES / CHUNK; ci++) {
+      let bare = true;
+      for (let j = cj * CHUNK; j <= (cj + 1) * CHUNK; j++) for (let i = ci * CHUNK; i <= (ci + 1) * CHUNK; i++) if (wood[i + j * HEIGHT_RES] > 0) bare = false;
+      open.push(bare);
       const levels = STEPS.map((step, l) => {
-        const mesh = new THREE.Mesh(chunkGeometry(grid, normals, ci, cj, step, indices[l]), material);
+        const mesh = new THREE.Mesh(chunkGeometry(grid, normals, ci, cj, step, indices[l]), like(l > 0, bare));
         mesh.receiveShadow = true;
         mesh.visible = l === STEPS.length - 1;
         mesh.matrixAutoUpdate = false;
@@ -118,7 +124,7 @@ export class TerrainMesh {
       for (let j = bj; j < Math.min(bj + BLOCK, side); j++) for (let i = bi; i < Math.min(bi + BLOCK, side); i++) chunks.push(i + j * side);
       const geo = mergeGeometries(chunks.map((k) => this.chunks[k].levels[STEPS.length - 1].geometry));
       geo.computeBoundingSphere();
-      const mesh = new THREE.Mesh(geo, material);
+      const mesh = new THREE.Mesh(geo, like(true, chunks.every((k) => open[k])));
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       this.group.add(mesh);
