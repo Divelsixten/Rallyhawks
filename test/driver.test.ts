@@ -6,7 +6,8 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { bend, Driver, type Driving } from '../src/car/driver';
 import { gaze } from '../src/car/gaze';
 import type { Road } from '../src/sim/road';
-import { REACH } from '../src/car/grips';
+import { Hands, REACH } from '../src/car/grips';
+import { SteeringWheel, STEERING_RATIO } from '../src/car/steeringWheel';
 import { setShape, SHAPE } from '../src/car/shape';
 
 const load = async (path: string): Promise<Object3D> => {
@@ -175,6 +176,34 @@ it('steers one hand after the other, far round too, and comes back to rest', asy
   expect(left.up).toBeGreaterThan(right.up);
   expect(Math.abs(left.up - left.home)).toBeLessThan(.15);
   expect(Math.abs(right.up - right.home)).toBeLessThan(.15);
+});
+
+it('turns the wheel no faster than arms can, without a jerk and without overshooting, however fast the keys are', () => {
+  const w = new SteeringWheel(), hands = new Hands(dice()), dt = 1 / 60, lock = .66;
+  let was = 0, speed = 0, jerk = 0, fastest = 0, most = 0, grips = 0, none = 0;
+  const way = [1, 1], far: number[] = [];
+  for (let i = 0; i < 360; i++) {
+    const steer = i < 90 ? lock : i < 180 ? -lock : 0; // from one frame to the next
+    const turn = w.step(dt, steer), v = (turn - was) / dt;
+    fastest = Math.max(fastest, Math.abs(v));
+    jerk = Math.max(jerk, Math.abs(v - speed));
+    most = Math.max(most, Math.abs(turn));
+    was = turn;
+    speed = v;
+    hands.step(dt, turn, 1, false);
+    [hands.left, hands.right].forEach((g, k) => { if (g.way < way[k]) grips++; way[k] = g.way; });
+    if (!hands.left.holds && !hands.right.holds) none++;
+    if (i === 50 || i === 359) far.push(turn);
+  }
+  expect(far[0]).toBeCloseTo(lock * STEERING_RATIO, 1); // there in well under a second
+  expect(far[1]).toBeCloseTo(0, 2);
+  expect(most).toBeLessThan(lock * STEERING_RATIO + .01);
+  expect(fastest).toBeLessThan(13.1);
+  expect(jerk).toBeLessThan(1.6);
+  expect(none).toBe(0);
+  expect(grips).toBeLessThan(13);
+  const held = w.turn;
+  expect(w.step(0, 1)).toBe(held); // the game is paused
 });
 
 it('shifts and pulls the handbrake with his right hand on the lever, while the left one steers', async () => {

@@ -9,6 +9,8 @@ const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x
 export const REACH = { down: -1, up: .95 };
 /** Where they lie on a straight: the left higher than the right, and the left higher still when it steers alone. */
 const HOME = { left: .2, right: -.12, alone: .45 };
+/** From this speed on (rad/s) a wheel that runs back to the middle is let run through the hands, which hold on to this share of it. */
+const RUN = { from: 4, hold: .3 };
 /** Seconds a hand stays at a lever at least, and how long it waits at the gear lever for the next gear. */
 const STAY = { gear: .3, handbrake: .2 };
 
@@ -105,11 +107,12 @@ export class Hands {
 
     // --- on the rim
     this.calm = Math.abs(wheel) < .5 && Math.abs(this.speed) < .5 ? this.calm + dt : 0;
+    const loose = wheel * this.speed < 0 && Math.abs(wheel) > .8 ? clamp((Math.abs(this.speed) - RUN.from) / 3, 0, 1) : 0;
     for (const g of [left, right]) {
       if (!g.holds) { g.slip = 0; continue; }
-      const other = g === left ? right : left, want = g.up + g.side * turned;
+      const other = g === left ? right : left, want = g.up + g.side * turned * (1 - loose * (1 - RUN.hold));
       g.up = clamp(want, REACH.down, REACH.up);
-      let slip = Math.min(1, Math.abs(want - g.up) * 40);
+      let slip = Math.max(loose * .8, Math.min(1, Math.abs(want - g.up) * 40));
       // run out of arm: let go and take hold where there is a way to go again, one hand after the other
       const going = g.side * this.speed, left_ = going > 0 ? REACH.up - g.up : g.up - REACH.down;
       if (Math.abs(going) > .6 && left_ < .12 && other.holds && other.there > .03) { g.go('rim', this.landing(g), fast); continue; }

@@ -5,7 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { bend, type Dent } from '../car/dents';
 import { Driver } from '../car/driver';
-import { STEERING_RATIO } from '../car/carModel';
+import { SteeringWheel } from '../car/steeringWheel';
 import { SHAPES } from '../car/shape';
 import { loadGlb, type CarData } from '../data';
 import { cm } from '../ue';
@@ -47,6 +47,7 @@ export class OtherCar {
   private readonly driver: Driver | null;
   private readonly steering: { wheel: THREE.Object3D; rest: THREE.Quaternion } | null;
   /** What he feels, worked out from the news about his car. */
+  private readonly arms = new SteeringWheel();
   private readonly felt = { wheel: 0, ahead: 0, right: 0, speed: 0, look: { yaw: 0, pitch: 0 } };
 
   static async load(car: CarData): Promise<OtherCar> {
@@ -128,11 +129,11 @@ export class OtherCar {
   /** He steers, shifts and looks into the bends as the one in the player's own car does. */
   private drive(state: CarState, turned: THREE.Quaternion, dt: number): void {
     const { felt, driver, steering } = this, ease = 1 - Math.exp(-dt * 12), f = P.set(1, 0, 0).applyQuaternion(turned), speed = state.vx * f.x + state.vz * f.z;
-    felt.wheel += (state.steer * STEERING_RATIO - felt.wheel) * ease;
+    felt.wheel = this.arms.step(dt, state.steer);
     felt.ahead += (Math.min(12, Math.max(-12, (speed - felt.speed) / dt)) - felt.ahead) * ease * .4;
     felt.speed = speed;
     felt.right += (-speed * state.wy - felt.right) * ease;
-    felt.look.yaw = Math.abs(speed) > 3 ? Math.min(.7, Math.max(-.7, felt.wheel * .12 - state.wy * .3)) : 0;
+    felt.look.yaw = Math.abs(speed) > 3 ? Math.min(.7, Math.max(-.7, felt.wheel * .18 - state.wy * .3)) : 0;
     if (steering) steering.wheel.quaternion.copy(steering.rest).multiply(ROLL.setFromAxisAngle(AXLE, felt.wheel));
     driver?.update(dt, { wheel: felt.wheel, ahead: felt.ahead, right: felt.right, throttle: state.throttle, brake: state.brake ? .7 : 0, gear: state.gear, handbrake: state.handbrake, inside: false, look: felt.look });
   }
