@@ -714,7 +714,7 @@ async function runStage(
     tyres.step(dt, vehicle.wheels, sim.renderRot);
     vehicle.damageSteerPull = damage.pull + .03 * wheelDamage.pull;
     vehicle.damageTorqueScale = damage.power - .03 * wheelDamage.drag;
-    model.pose(vehicle.wheelAngleDeg * (Math.PI / 180), vehicle.wheels, vehicle.torqueSteer + vehicle.rutSteer + .25 * wheelDamage.tremble(vehicle.wheels, vehicle.speedKmh), tyres, wheelDamage.bent);
+    model.pose(dt, vehicle.wheelAngleDeg * (Math.PI / 180), vehicle.wheels, vehicle.torqueSteer + vehicle.rutSteer + .25 * wheelDamage.tremble(vehicle.wheels, vehicle.speedKmh), tyres, wheelDamage.bent);
     // sideways the body feels the bend itself, speed times turning
     const held = vehicle.wheelsInContact / 4, sideways = vehicle.forwardSpeed * vehicle.yawRateDeg * (Math.PI / 180) + vehicle.accelLat;
     lean.step(dt, vehicle.accelFwd * held, sideways * held, vehicle.gear);

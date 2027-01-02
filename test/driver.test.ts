@@ -6,7 +6,8 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { bend, Driver, type Driving } from '../src/car/driver';
 import { gaze } from '../src/car/gaze';
 import type { Road } from '../src/sim/road';
-import { REACH } from '../src/car/grips';
+import { Hands, REACH } from '../src/car/grips';
+import { SteeringWheel, STEERING_RATIO } from '../src/car/steeringWheel';
 import { setShape, SHAPE } from '../src/car/shape';
 
 const load = async (path: string): Promise<Object3D> => {
@@ -177,6 +178,34 @@ it('steers one hand after the other, far round too, and comes back to rest', asy
   expect(Math.abs(right.up - right.home)).toBeLessThan(.15);
 });
 
+it('turns the wheel no faster than arms can, without a jerk and without overshooting, however fast the keys are', () => {
+  const w = new SteeringWheel(), hands = new Hands(dice()), dt = 1 / 60, lock = .66;
+  let was = 0, speed = 0, jerk = 0, fastest = 0, most = 0, grips = 0, none = 0;
+  const way = [1, 1], far: number[] = [];
+  for (let i = 0; i < 360; i++) {
+    const steer = i < 90 ? lock : i < 180 ? -lock : 0; // from one frame to the next
+    const turn = w.step(dt, steer), v = (turn - was) / dt;
+    fastest = Math.max(fastest, Math.abs(v));
+    jerk = Math.max(jerk, Math.abs(v - speed));
+    most = Math.max(most, Math.abs(turn));
+    was = turn;
+    speed = v;
+    hands.step(dt, turn, 1, false);
+    [hands.left, hands.right].forEach((g, k) => { if (g.way < way[k]) grips++; way[k] = g.way; });
+    if (!hands.left.holds && !hands.right.holds) none++;
+    if (i === 50 || i === 359) far.push(turn);
+  }
+  expect(far[0]).toBeCloseTo(lock * STEERING_RATIO, 1); // there in well under a second
+  expect(far[1]).toBeCloseTo(0, 2);
+  expect(most).toBeLessThan(lock * STEERING_RATIO + .01);
+  expect(fastest).toBeLessThan(13.1);
+  expect(jerk).toBeLessThan(1.6);
+  expect(none).toBe(0);
+  expect(grips).toBeLessThan(13);
+  const held = w.turn;
+  expect(w.step(0, 1)).toBe(held); // the game is paused
+});
+
 it('shifts and pulls the handbrake with his right hand on the lever, while the left one steers', async () => {
   try {
     for (const id of ['vaz2108', 'fulvia'] as const) {
@@ -256,4 +285,33 @@ it('looks into the bend before he is there, either way round the lap, and where 
   expect(look(45, ahead, new Vector3())).toBe(0);
   expect(look(40, ahead.clone().negate(), fast.clone().negate())).toBeCloseTo(0, 2);
   expect(look(10, ahead, new Vector3(15, 0, 9), 20)).toBeCloseTo(Math.atan2(9, 15), 2);
+});
+
+it('wears rounder sleeves in your own car, closed at the shoulder when his trunk is left out', async () => {
+  const other = new Driver(await load('public/assets/driver.glb'), Math.random, false);
+  const d = new Driver(await load('public/assets/driver.glb')), suit = (o: Driver) => (o as unknown as { suit: SkinnedMesh }).suit.geometry, g = suit(d), drawn = (o: Driver) => suit(o).index!.count / 3;
+  expect(drawn(other)).toBe(20000);
+  expect(drawn(d)).toBeGreaterThan(40000);
+  expect(drawn(d)).toBeLessThan(60000);
+  const at = g.attributes.position, weight = g.attributes.skinWeight;
+  for (let i = 0; i < at.count; i++) {
+    expect(Number.isFinite(at.getX(i) + at.getY(i) + at.getZ(i))).toBe(true);
+    expect(Math.abs(weight.getX(i) + weight.getY(i) + weight.getZ(i) + weight.getW(i) - 1)).toBeLessThan(.02);
+  }
+  // edges with nothing on their other side, by the height they are at
+  const open = (g = suit(d)) => {
+    const at = g.attributes.position, edges = new Map<string, [number, number]>(), index = g.index!, key = (i: number) => [at.getX(i), at.getY(i), at.getZ(i)].map((x) => Math.round(x * 1e5)).join();
+    for (let t = 0; t < g.drawRange.count; t += 3) for (let k = 0; k < 3; k++) {
+      const a = index.getX(t + k), b = index.getX(t + (k + 1) % 3), e = [key(a), key(b)].sort().join('|');
+      edges.set(e, [(edges.get(e)?.[0] ?? 0) + 1, Math.abs(at.getX(a))]);
+    }
+    return [...edges.values()].filter(([n]) => n === 1).length;
+  };
+  // no more of them than in the plain model, each in three pieces at most: nothing came apart at the picture's seams
+  const plain = open(suit(other));
+  expect(open()).toBeLessThanOrEqual(3 * plain);
+  run(d, .1, { inside: true });
+  const inside = open();
+  (d as unknown as { collar: { hide(name: string, on: boolean): void } }).collar.hide('lid', true);
+  expect(inside).toBeLessThan(open());
 });
