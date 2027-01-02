@@ -112,12 +112,13 @@ describe('what can be seen of a closed car', () => {
     expect(shapeOf(at, whole, 1)).not.toBe(shape);
   });
 
-  for (const id of ['vaz2108', 'fulvia']) it(`was made from the present ${id} (tools/convert/carSight.mjs)`, () => {
+  for (const id of ['vaz2108', 'fulvia', 'falcon']) it(`was made from the present ${id} (tools/convert/carSight.mjs)`, () => {
     const file = `public/assets/cars/${id}.sight.json`;
     expect(existsSync(file)).toBe(true);
     const { glb, meshes } = JSON.parse(readFileSync(file, 'utf8')) as { glb: string; meshes: Hidden }, model = readFileSync(`public/assets/cars/${id}.glb`);
     expect(glb).toBe(createHash('sha256').update(model).digest('hex').slice(0, 10));
     for (const [name, list] of Object.entries(meshes)) { const seen = sighted(list, list.n, list.shape)!.reduce((a, b) => a + b, 0); expect(seen, name).toBeLessThan(list.n); }
-    expect(Object.keys(meshes)).toContain('bodyengine');
+    // the engine of the Falcon stands out of its bonnet and is no mesh of its own
+    expect(Object.keys(meshes)).toContain(id === 'falcon' ? 'bodysuspention' : 'bodyengine');
   });
 });

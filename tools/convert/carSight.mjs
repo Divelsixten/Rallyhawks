@@ -3,7 +3,7 @@
 // is taken as the game builds it, so a dev server must be running. Run it again after a change of the car's GLB or of
 // what src/car does to its meshes (until then the game draws such a mesh whole: slower, but right; it knows by the shape).
 //
-//   npx vite --port 3000 & node tools/convert/carSight.mjs vaz2108 fulvia [--url http://localhost:3000/] [--chrome /path/to/chrome] [--looks 1200]
+//   npx vite --port 3000 & node tools/convert/carSight.mjs vaz2108 fulvia falcon [--url http://localhost:3000/] [--chrome /path/to/chrome] [--looks 1200]
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';

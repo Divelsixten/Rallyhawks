@@ -8,7 +8,7 @@ import { OtherCar } from '../src/net/otherCar';
 
 afterAll(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it.each(['vaz2108', 'fulvia'])('bends the %s in place and makes it whole again', async (id) => {
+it.each(['vaz2108', 'fulvia', 'falcon'])('bends the %s in place and makes it whole again', async (id) => {
   vi.stubGlobal('self', globalThis);
   vi.stubGlobal('document', { createElement: () => ({ getContext: () => ({ createRadialGradient: () => ({ addColorStop() {} }), fillRect() {} }) }) });
   vi.spyOn(console, 'error').mockImplementation(() => {}); // no pictures without a browser
