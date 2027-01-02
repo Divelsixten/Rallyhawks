@@ -36,13 +36,13 @@ const turnTo = (from: number, to: number, most: number) => { const d = Math.atan
 /** Looks for pastures along the lap. `open`: could a horse stand there? */
 export function findPastures(way: Way, open: (x: number, z: number) => boolean): { near: Pasture[]; far: Pasture[] } {
   const STEP = 12, n = Math.floor(way.length / STEP), near: Pasture[] = [], far: Pasture[] = [];
-  const free = (s: number, side: number, off: number, wide: number) => {
+  const free = (s: number, side: number, off: number, wide: number, shut = 0) => {
     const p = way.at(s);
-    for (let d = -wide; d <= wide; d += 4) if (!open(p.x - p.tz * side * (off + d), p.z + p.tx * side * (off + d))) return false;
+    for (let d = -wide; d <= wide; d += 4) if (!open(p.x - p.tz * side * (off + d), p.z + p.tx * side * (off + d)) && --shut < 0) return false;
     return true;
   };
   for (const side of [1, -1] as const) {
-    const lane = Array.from({ length: n }, (_, i) => free(i * STEP, side, RUN_AT + 4, 6));
+    const lane = Array.from({ length: n }, (_, i) => free(i * STEP, side, RUN_AT + 6, 8, 2)) /* they run round a pole or a tree */;
     for (let i = 0; i < n; i += 2) {
       let k = 0;
       while (k < 34 && lane[(i + k) % n]) k++;
