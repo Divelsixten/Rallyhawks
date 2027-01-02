@@ -5,6 +5,7 @@ import * as THREE from 'three/webgpu';
 import { abs, attribute, cameraWorldMatrix, cross, dFdx, dFdy, float, int, materialColor, materialMetalness, materialNormal, max, min, mix, normalize, normalLocal, positionView, positionWorld, pow, reflect, saturate, select, smoothstep, step, texture, transformNormalToView, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { lampU } from '../look/lamps';
 import { uniform } from '../look/shared';
+import { plainEdges } from './slim';
 import { imagePixels } from '../data';
 import { skyAt } from '../world/sky';
 import type { N, V2, V3, V4 } from '../world/vegetation';
@@ -161,7 +162,7 @@ function dressed(old: THREE.MeshStandardMaterial, detail: THREE.DataArrayTexture
   const hard = is(0).add(is(5)).add(is(8)).mul(float(1).sub(belt)) as unknown as N;
 
   // round edges: within a few millimetres the surface turns towards the one next to it
-  const near = varying(attribute('aEdge', 'vec3')) as unknown as V3, rim = float(1).sub(smoothstep(0, .0045, min(near.x, min(near.y, near.z)))).toVar() as unknown as N;
+  const near = varying(attribute('aEdge', 'vec3')) as unknown as V3, rim = float(1).sub(smoothstep(0, .0045, min(near.x, min(near.y, near.z)).add(plainEdges as unknown as N))).toVar() as unknown as N;
   const soft = varying((attribute('aSoft', 'vec4') as unknown as V4).xyz) as unknown as V3;
   const u = vec3(top.add(side.mul(float(1).sub(top))).min(1), 0, front.mul(float(1).sub(top))), v = vec3(0, float(1).sub(top), top);
   // (transformNormalToView makes its result one long, so it must never see the difference, which is nothing on a flat sheet)

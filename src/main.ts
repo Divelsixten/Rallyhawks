@@ -61,6 +61,7 @@ import { carAxis, carGoing } from './world/meadow';
 import { Forest } from './world/forest';
 import { RearMirrors } from './car/rearMirrors';
 import { SHAPE } from './car/shape';
+import { loadSight, Slim } from './car/slim';
 import { gaze } from './car/gaze';
 import { HerbField } from './world/herbs';
 import { GrassField } from './world/grass';
@@ -409,6 +410,10 @@ async function runStage(
     fxEvents.on('impact', ({ hit }) => { if (hit) for (const g of behind.hit(hit.at, hit.kmh)) fxEvents.emit('mirror', { at: g.middle, pos: g.mesh.localToWorld(g.middle.clone()) }); });
     fxEvents.on('repair', () => behind.repair());
   }
+
+  // from here on nothing is added to the car, and it has not been drawn yet
+  const slim = new Slim(model.root, { errors: [.002], dressed: /^(salon_\d|things|tubes|carcass_inner)$/, sight: panels ? loadSight(carId) : undefined, closed: () => !dents?.list.length && !panels?.opened });
+  if (dents) dents.changed = (at) => slim.changed(at);
 
   playground.setQuality(look.quality.plants);
   // these were built before the tier was known
@@ -787,6 +792,7 @@ async function runStage(
     for (const p of plants) p.update(chase.camera);
     horses.update(dt, chase.camera, { x: sim.renderPos.x, z: sim.renderPos.z, s: playground.road.project(sim.renderPos).s, speed: vehicle.forwardSpeed });
     look.deep = playground.groveAt(sim.renderPos.x, sim.renderPos.z);
+    slim.update(renderer, chase.camera);
     look.update(dt, sim.renderPos, innerWidth, innerHeight, chase.lens);
     fx.update(dt, vehicle, sim.renderPos, sim.renderRot, { sun: look.sun, sky: look.sky, cond: look.cond, eye: chase.camera.position });
 

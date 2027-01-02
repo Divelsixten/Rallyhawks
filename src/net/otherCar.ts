@@ -7,6 +7,7 @@ import { bend, type Dent } from '../car/dents';
 import { Driver } from '../car/driver';
 import { STEERING_RATIO } from '../car/carModel';
 import { SHAPES } from '../car/shape';
+import { Slim } from '../car/slim';
 import { loadGlb, type CarData } from '../data';
 import { cm } from '../ue';
 import type { CarState, Knock } from './wire';
@@ -44,6 +45,8 @@ export class OtherCar {
   private readonly skins: { mesh: THREE.Mesh; whole: Float32Array; facing: Float32Array; to: THREE.Matrix4; back: THREE.Matrix4; turn: THREE.Matrix3; home: THREE.Matrix3 }[] = [];
   private readonly radius: number;
   private seed = 0;
+  /** Fewer triangles the further away it is, and always in its shadow: that lies in the world's maps, whose texels are four times this error. */
+  private readonly slim: Slim;
   private readonly driver: Driver | null;
   private readonly steering: { wheel: THREE.Object3D; rest: THREE.Quaternion } | null;
   /** What he feels, worked out from the news about his car. */
@@ -101,6 +104,7 @@ export class OtherCar {
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh && BENDS.test((mesh.material as THREE.Material).name) && !this.wheels.some((w) => { let p: THREE.Object3D | null = mesh; while (p && p !== w) p = p.parent; return p === w; })) this.skins.push({ mesh, whole: new Float32Array(0), facing: new Float32Array(0), to: mesh.matrixWorld.clone(), back: mesh.matrixWorld.clone().invert(), turn: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld), home: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld.clone().invert()) });
     });
+    this.slim = new Slim(root, { errors: [.003, .012], shadow: .006 });
   }
 
   /** `ground`: height of the ground, which the wheels stand on. `dark`: 0 by day .. 1 at night. */
@@ -163,7 +167,9 @@ export class OtherCar {
         P.applyMatrix4(s.back);
         pos.setXYZ(i, P.x, P.y, P.z);
       }
-      if (moved) pos.needsUpdate = nor.needsUpdate = true;
+      if (!moved) continue;
+      pos.needsUpdate = nor.needsUpdate = true;
+      this.slim.changed(pos);
     }
   }
 
@@ -182,10 +188,12 @@ export class OtherCar {
       const a = s.mesh.geometry.attributes[name] as THREE.BufferAttribute;
       (a.array as Float32Array).set(from);
       a.needsUpdate = true;
+      this.slim.changed(a);
     }
   }
 
   dispose(): void {
+    this.slim.dispose();
     this.root.removeFromParent();
     this.root.traverse((o) => {
       const mesh = o as THREE.Mesh;

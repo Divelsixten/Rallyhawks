@@ -129,6 +129,9 @@ export class Panels {
     ];
   }
 
+  /** Does any of them not sit shut in the body? */
+  get opened(): boolean { return PANEL_NAMES.some((n) => this.panels[n].open); }
+
   dispose(): void { for (const off of this.offs) off(); }
 
   /** Let open doors catch on what stands there. */

@@ -1,6 +1,7 @@
 // Leaves triangles of a geometry out: broken windows, doors that hang open, the seat in front of the driver's eyes.
 // Several reasons may hide the same triangle, so each has a name of its own. The index buffer keeps its size and only its
 // contents and draw range change, which costs nothing while nothing changes.
+// Behind the whole list there may be shorter ones of the same mesh (slim.ts). The same triangles are left out of those.
 import * as THREE from 'three/webgpu';
 
 export class Cutout {
@@ -18,16 +19,48 @@ export class Cutout {
   private readonly marks: Uint32Array;
   private readonly names: string[] = [];
   private hidden = 0;
+  /** Triangles of the whole list that are not hidden, times 3. */
+  private shown: number;
+  private levels: { from: number; room: number; index: Uint32Array; marks: Uint32Array; count: number }[] = [];
 
   private constructor(private readonly g: THREE.BufferGeometry) {
     const from = g.index ? Uint32Array.from(g.index.array) : Uint32Array.from({ length: g.attributes.position.count }, (_, i) => i);
     this.whole = from;
+    this.shown = from.length;
     this.marks = new Uint32Array(from.length / 3);
     g.setIndex(new THREE.BufferAttribute(from.slice(), 1));
     g.setDrawRange(0, from.length);
   }
 
   get triangles(): number { return this.marks.length; }
+
+  /** Why each triangle may be hidden, one bit per reason. */
+  get reasons(): Uint32Array { return this.marks; }
+
+  /** Make room for shorter lists, of so many corners each. The mesh must not have been drawn yet. */
+  reserve(rooms: readonly number[]): void {
+    let from = this.whole.length;
+    this.levels = rooms.map((room) => { const l = { from, room, index: NONE, marks: NONE, count: -1 }; from += room; return l; });
+    const index = new Uint32Array(from);
+    index.set((this.g.index!.array as Uint32Array).subarray(0, this.whole.length));
+    this.g.setIndex(new THREE.BufferAttribute(index, 1));
+  }
+
+  /** Put a shorter list in its place, or take it away. One that is too long stays out. */
+  offer(level: number, index: Uint32Array | null, marks: Uint32Array = NONE): void {
+    const l = this.levels[level];
+    if (!l) return;
+    l.count = -1;
+    if (!index || index.length > l.room) return;
+    Object.assign(l, { index, marks });
+    l.count = this.fill(l.from, index, marks);
+  }
+
+  /** Draw this shorter list from now on; -1 = the whole one, which also stands in for one that is missing. */
+  draw(level: number): void {
+    const l = this.levels[level];
+    if (l && l.count >= 0) this.g.setDrawRange(l.from, l.count); else this.g.setDrawRange(0, this.shown);
+  }
 
   private bit(name: string): number {
     let i = this.names.indexOf(name);
@@ -59,14 +92,24 @@ export class Cutout {
   }
 
   private write(): void {
-    const index = this.g.index!, to = index.array as Uint32Array, { whole, marks, hidden } = this;
-    let n = 0;
+    this.shown = this.fill(0, this.whole, this.marks);
+    for (const l of this.levels) if (l.count >= 0) l.count = this.fill(l.from, l.index, l.marks);
+    this.g.setDrawRange(0, this.shown);
+  }
+
+  /** Write what is not hidden to this place of the index, and return how much that was. */
+  private fill(from: number, list: Uint32Array, marks: Uint32Array): number {
+    const index = this.g.index!, to = index.array as Uint32Array, { hidden } = this;
+    let n = from;
     for (let t = 0; t < marks.length; t++) if (!(marks[t] & hidden)) {
-      to[n++] = whole[3 * t];
-      to[n++] = whole[3 * t + 1];
-      to[n++] = whole[3 * t + 2];
+      to[n++] = list[3 * t];
+      to[n++] = list[3 * t + 1];
+      to[n++] = list[3 * t + 2];
     }
-    this.g.setDrawRange(0, n);
+    if (n > from) index.addUpdateRange(from, n - from);
     index.needsUpdate = true;
+    return n - from;
   }
 }
+
+const NONE = new Uint32Array(0);

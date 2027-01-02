@@ -174,6 +174,8 @@ export class Dents {
   /** Bent already, but not shown yet: lamps that hang in front of a nose that has gone in would look odd. */
   private bent: { a: THREE.BufferAttribute; from: number; count: number }[] = [];
   private since = 0;
+  /** Told when the corners of a mesh have moved, or the paint on them is scratched: its places. */
+  changed: ((at: THREE.BufferAttribute) => void) | null = null;
   /** The time the last frame's bending took (ms), for checks. */
   lastMs = 0;
 
@@ -243,7 +245,7 @@ export class Dents {
         if (lo < 0) lo = j - 1;
         hi = j + 3;
       }
-      if (lo >= 0) { p.harm.addUpdateRange(lo, hi - lo); p.harm.needsUpdate = true; }
+      if (lo >= 0) { p.harm.addUpdateRange(lo, hi - lo); p.harm.needsUpdate = true; this.changed?.(p.g.attributes.position as THREE.BufferAttribute); }
     }
   }
 
@@ -331,6 +333,7 @@ export class Dents {
     for (const { a, from, count } of this.bent) {
       a.addUpdateRange(from, count);
       a.needsUpdate = true;
+      this.changed?.(a);
     }
     this.bent.length = 0;
   }
