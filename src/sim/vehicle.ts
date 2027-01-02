@@ -760,6 +760,8 @@ export class Vehicle {
   }
   /** What gave way to the car in this step and is no longer there to touch (world/felling.ts). */
   struck: { points: Vector3[]; by: Struck } | null = null;
+  /** The speed (m/s) that things which gave way, like a fence, have taken off since the last step: that is no crash. */
+  readonly lost = new Vector3();
 
   /** Colliders of the other cars on the track. */
   readonly others = new Set<number>();

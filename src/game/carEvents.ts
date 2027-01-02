@@ -36,6 +36,9 @@ export const DEFAULT_CAR_EVENTS: CarEventsConfig = {
 
 const GRAVITY = -9.81;
 
+/** Blows this close together (s) are one crash. */
+const SAME = .35;
+
 export class CarEvents {
   landings = 0;
   impacts = 0;
@@ -58,6 +61,11 @@ export class CarEvents {
   /** Every blow as it lands. Tells whether it left a mark. */
   onHit: ((hit: Hit) => boolean) | null = null;
   private marked = false;
+  /** A crash that somebody else has told (km/h), and how long ago (s). */
+  private toldKmh = 0;
+  private toldFor = Infinity;
+  /** What gave way in the last step took this off the speed. */
+  private readonly gone = new Vector3();
   private pendingBy: Hit['by'] = 'wall';
   private inWater = false;
   private splashGap = 0;
@@ -71,6 +79,12 @@ export class CarEvents {
   /** The car is put somewhere else (reset, recover, restart), however near: the speed it loses is no crash. */
   snap(): void {
     this.prevP.set(1e9, 0, 0);
+  }
+
+  /** The physics or a guard rail has told a crash of `kmh` itself: what is felt of it here is the same one. */
+  tell(kmh: number): void {
+    this.toldKmh = this.toldFor < SAME ? Math.max(this.toldKmh, kmh) : kmh;
+    this.toldFor = 0;
   }
 
   /** Once per physics step (before it), with the state the last step left. */
@@ -90,8 +104,12 @@ export class CarEvents {
       this.pending = this.marked = false;
       this.inWater = false;
     }
+    this.toldFor += dt;
     this.prevV.copy(v);
     this.prevP.copy(p);
+    // what is lost during this step shows in the next one
+    this.gone.copy(veh.lost);
+    veh.lost.set(0, 0, 0);
   }
 
   private landing(veh: Vehicle, dt: number): void {
@@ -112,15 +130,15 @@ export class CarEvents {
   }
 
   private impact(veh: Vehicle, dt: number): void {
-    const d = this.dv.copy(veh.velocity).sub(this.prevV);
+    const d = this.dv.copy(veh.velocity).sub(this.prevV).sub(this.gone);
     d.y -= GRAVITY * dt;
     const size = d.length();
     const ground = size > 0 && d.y / size > this.cfg.groundUp && veh.up.y > 0.5;
     if (!ground) this.maxDv = Math.max(this.maxDv, size);
     if (!ground && size > this.cfg.hitDvMs) {
-      const kmh = size * 3.6;
+      const kmh = size * 3.6, known = this.toldFor < SAME ? this.toldKmh : 0;
       if (!this.pending || kmh > this.pendingKmh) {
-        const more = !this.pending || kmh > this.pendingKmh * 1.25;
+        const more = kmh > Math.max(this.pending ? this.pendingKmh : 0, known) * 1.25;
         this.pendingKmh = kmh;
         // where: the side of the car the push came from (the original had the contact point)
         const n = this.pendingNormal.copy(d).normalize();
@@ -145,8 +163,9 @@ export class CarEvents {
         this.pending = false;
         if (this.pendingKmh >= this.cfg.minKmh) {
           this.impacts++;
+          const again = this.toldFor < SAME && this.pendingKmh <= this.toldKmh * 1.25;
           events.emit('impact', {
-            speed: this.pendingKmh, hard: this.pendingKmh >= this.cfg.hardKmh, pos: this.pendingPos.clone(), normal: this.pendingNormal.clone(), marked: this.marked, by: this.pendingBy,
+            speed: this.pendingKmh, hard: this.pendingKmh >= this.cfg.hardKmh, pos: this.pendingPos.clone(), normal: this.pendingNormal.clone(), marked: this.marked || again, again, by: this.pendingBy,
           });
         }
         this.marked = false;

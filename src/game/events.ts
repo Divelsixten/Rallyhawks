@@ -33,7 +33,7 @@ export interface GameEvents {
   landing: { speed: number; airTime: number; fallSpeed: number; strength: number; surface: Surface; pos: Vector3 };
   /** A crash: `speed` = the body's velocity change (km/h), `hard` = speed >= 30 km/h (the original's hard-impact sound). */
   impact: { speed: number; hard: boolean; pos: Vector3; normal: Vector3; /** The same crash seen from the car (damage.ts). */ hit?: Hit;
-    /** It has been reported as `damage` already, when it began. */ marked?: boolean; /** What was hit. */ by?: Hit['by'] };
+    /** It has been reported as `damage` already, when it began. */ marked?: boolean; /** More of a crash that has been told a moment ago, and hardly harder: nobody is thrown about twice. */ again?: boolean; /** What was hit. */ by?: Hit['by'] };
   /** Spectators react; `pos` = the crowd group's centre (or the car for a finish with nobody near). */
   crowdReaction: { kind: CrowdReactionKind; pos: Vector3; intensity: number; count: number };
   /** One exhaust pop: `intensity` 0.5..1.2, `antilag` = a turbo car's crackle off throttle (quieter). */

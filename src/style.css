@@ -1087,7 +1087,7 @@ html, body {
 }
 
 
-#frame-hud, #fatal {
+#frame-hud {
   position: fixed;
   top: 60px;
   left: 24px;
@@ -1100,11 +1100,33 @@ html, body {
   pointer-events: none;
 }
 
+/* The game cannot go on: src/hud/notice.ts */
 #fatal {
-  top: auto;
-  bottom: 24px;
-  color: #b91c1c;
-  white-space: pre-wrap;
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: clamp(20px, 4vw, 32px);
+  border: 0;
+  overflow: auto;
+  background: #111315;
+  color: #f5f2eb;
+
+  &::backdrop { background: rgba(10, 11, 10, 0.72); }
+  h1 { margin: 0 0 10px; font: 600 22px/1.25 Inter, system-ui, sans-serif; text-wrap: balance; }
+  p { margin: 0 0 22px; font-size: 15px; line-height: 1.5; color: rgba(245, 242, 235, 0.78); }
+  button {
+    border: 0;
+    border-bottom: 2px solid #e04533;
+    padding: 4px 0;
+    background: none;
+    color: inherit;
+    font: 600 17px/1.3 Inter, system-ui, sans-serif;
+    cursor: pointer;
+  }
+  button:focus-visible, summary:focus-visible { outline: 2px solid #f5f2eb; outline-offset: 4px; }
+  details { margin-top: 22px; font-size: 13px; color: rgba(245, 242, 235, 0.64); }
+  summary { cursor: pointer; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.45 ui-monospace, monospace; }
 }
 
 body.no-debug #frame-hud { display: none; }

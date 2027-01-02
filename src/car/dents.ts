@@ -42,6 +42,8 @@ const MOST = 20;
 const BEHIND = .62;
 /** Milliseconds of each frame spent on bending. */
 const BUDGET = 5;
+/** Longest time (ms) a bent part waits for the others, when one blow follows the other. */
+const PATIENCE = 600;
 const sat = (v: number) => Math.min(Math.max(v, 0), 1);
 const smooth = (a: number, b: number, v: number) => { const t = sat((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 /** Faces of a hollow, and how sharp the creases between them are. */
@@ -169,6 +171,9 @@ export class Dents {
   readonly list: Dent[] = [];
   private readonly parts: Part[] = [];
   private jobs: Job[] = [];
+  /** Bent already, but not shown yet: lamps that hang in front of a nose that has gone in would look odd. */
+  private bent: { a: THREE.BufferAttribute; from: number; count: number }[] = [];
+  private since = 0;
   /** The time the last frame's bending took (ms), for checks. */
   lastMs = 0;
 
@@ -312,11 +317,32 @@ export class Dents {
       if (i < count) break;
       this.jobs.shift();
       if (job.hi >= 0) for (const a of [part.g.attributes.position, part.g.attributes.normal, part.harm]) if (a) {
-        (a as THREE.BufferAttribute).addUpdateRange(job.lo * a.itemSize, (job.hi - job.lo + 1) * a.itemSize);
-        a.needsUpdate = true;
+        if (!this.bent.length) this.since = start;
+        this.bent.push({ a: a as THREE.BufferAttribute, from: job.lo * a.itemSize, count: (job.hi - job.lo + 1) * a.itemSize });
       }
       if (performance.now() - start > budget) break;
     }
+    if (!this.jobs.length || start - this.since > PATIENCE) this.show();
     this.lastMs = performance.now() - start;
+  }
+
+  /** Hand what has been bent to the graphics card, all parts in the same frame. */
+  private show(): void {
+    for (const { a, from, count } of this.bent) {
+      a.addUpdateRange(from, count);
+      a.needsUpdate = true;
+    }
+    this.bent.length = 0;
+  }
+
+  /** Dent and mend it once behind the boot screen: code that has never run is slow, and the first crash would stutter. */
+  rehearse(): void {
+    for (const [x, z] of [[1, 0], [0, 1]]) {
+      const dir = new THREE.Vector3(-x, 0, -z), at = this.skin(new THREE.Vector3(1.9 * x, .6, .9 * z), dir);
+      this.hit(at, dir, .05, .3, 1);
+      this.scrape(at, dir, .5, .4, .5);
+      this.step(Infinity);
+    }
+    this.repair();
   }
 }

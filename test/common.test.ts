@@ -38,7 +38,7 @@ function stage() {
 /** A car that goes from `x` along the road, and what it drives into. */
 function drive(s: ReturnType<typeof stage>, x: number, kmh: number, seconds: number, z = .4) {
   const v = new Vector3(kmh / 3.6, 0, 0), car = { position: new Vector3(x, 0, z), velocity: v, forward: new Vector3(1, 0, 0), right: new Vector3(0, 0, 1), speedKmh: kmh, t: { length: 4, width: 1.65, massKg: 900 },
-    body: { linvel: () => v, angvel: () => ({ x: 0, y: 0, z: 0 }), setLinvel: () => {}, setAngvel: () => {}, applyImpulse: () => {}, applyTorqueImpulse: () => {} } };
+    lost: new Vector3(), body: { linvel: () => v, angvel: () => ({ x: 0, y: 0, z: 0 }), setLinvel: () => {}, setAngvel: () => {}, applyImpulse: () => {}, applyTorqueImpulse: () => {} } };
   for (let t = 0; t < seconds; t += DT) {
     car.position.addScaledVector(v, DT);
     s.boulders.update(car as never, DT);

@@ -10,7 +10,7 @@ const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', LONG = 5, PREFIX = 'rallyhaw
 /** Longest wait for an answer (ms). */
 const WAIT = 15000;
 
-export type Trouble = 'broker' | 'nobody' | 'blocked';
+export type Trouble = 'broker' | 'nobody' | 'blocked' | 'stale';
 export class NetError extends Error {
   constructor(readonly why: Trouble) { super(why); }
 }
@@ -29,12 +29,20 @@ function options(): PeerOptions {
 }
 
 async function open(id?: string): Promise<PeerType> {
-  const { Peer } = await import('peerjs');
+  // after a deploy the file that an open page asks for is gone
+  const { Peer } = await import('peerjs').catch(() => { throw new NetError('stale'); });
   const peer = id ? new Peer(id, options()) : new Peer(options());
   return new Promise((done, fail) => {
     const late = setTimeout(() => { peer.destroy(); fail(new NetError('broker')); }, WAIT);
-    peer.once('open', () => { clearTimeout(late); done(peer); });
-    peer.once('error', (e) => { clearTimeout(late); peer.destroy(); fail(e.type === 'unavailable-id' ? e : new NetError(e.type === 'browser-incompatible' ? 'blocked' : 'broker')); });
+    const failed = (e: { type: string }) => { clearTimeout(late); peer.destroy(); fail(e.type === 'unavailable-id' ? e : new NetError(e.type === 'browser-incompatible' ? 'blocked' : 'broker')); };
+    peer.on('error', failed);
+    peer.once('open', () => {
+      clearTimeout(late);
+      // from here on the cars talk directly: that the broker is lost must not end the room
+      peer.off('error', failed);
+      peer.on('error', (e) => console.warn('broker', e.type));
+      done(peer);
+    });
   });
 }
 

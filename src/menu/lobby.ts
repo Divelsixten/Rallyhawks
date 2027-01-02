@@ -6,6 +6,7 @@ import { WEATHER_NAMES, WEATHERS, type WeatherKind } from '../world/weather';
 const NAME_KEY = 'rallyhawks.name';
 const TROUBLE: Record<string, string> = {
   broker: 'Der Vermittlungsdienst antwortet nicht. Prüfe deine Internetverbindung und versuche es noch einmal.',
+  stale: 'Es fehlt ein Teil des Spiels, vermutlich gibt es eine neue Version. Lade die Seite neu und versuche es noch einmal.',
   nobody: 'Unter diesem Code gibt es keinen Raum. Prüfe den Code oder lass dir einen neuen geben.',
   blocked: 'Keine direkte Verbindung möglich. Ein Netzwerk oder Browser blockiert sie.',
   full: `Der Raum ist voll (höchstens ${MOST_PLAYERS} Spieler).`,

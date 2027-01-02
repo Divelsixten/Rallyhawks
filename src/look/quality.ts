@@ -26,13 +26,14 @@ export interface Quality extends PostQuality {
   least: number;
 }
 
+// no tier blurs by depth: with the game's cameras only what hangs right at the lens would show it, and it costs every pixel
 export const QUALITY: Record<string, Quality> = {
   high: {
-    ao: 0.5, aoSamples: 12, dofTaps: 12, shaftTaps: 20, mirrorSteps: 14, bloom: true, msaa: 4, cascades: 2, nightCascades: 1, headlightShadows: false,
+    ao: 0.5, aoSamples: 12, dofTaps: 0, shaftTaps: 20, mirrorSteps: 14, bloom: true, msaa: 4, cascades: 2, nightCascades: 1, headlightShadows: false,
     shadowMap: 2048, shadowFar: 170, scale: 1, postFog: false, mirror: .5, behind: { wide: 512, every: 2 }, plants: { spacing: 1, reach: 1 }, pixels: 2, least: 1,
   },
   medium: {
-    ao: 0.5, aoSamples: 8, dofTaps: 8, shaftTaps: 14, mirrorSteps: 10, bloom: true, msaa: 0, cascades: 2, nightCascades: 1, headlightShadows: false,
+    ao: 0.5, aoSamples: 8, dofTaps: 0, shaftTaps: 14, mirrorSteps: 10, bloom: true, msaa: 0, cascades: 2, nightCascades: 1, headlightShadows: false,
     shadowMap: 2048, shadowFar: 150, scale: 1, postFog: false, mirror: .42, behind: { wide: 448, every: 2 }, plants: { spacing: 1.2, reach: 0.82 }, pixels: 1.5, least: .7,
   },
   low: {

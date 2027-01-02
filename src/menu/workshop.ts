@@ -178,6 +178,25 @@ function makeContactShadowTexture(): THREE.CanvasTexture {
 }
 
 /** The garage at night, rendered directly on the shared WebGPURenderer. */
+/** Free what a model holds on the graphics card. Pictures shared with the race's car are simply sent anew. */
+function release(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.geometry) return;
+    mesh.geometry.dispose();
+    for (const m of [mesh.material].flat()) {
+      for (const v of Object.values(m)) {
+        if ((v as THREE.Texture | null)?.isTexture && !(v as THREE.Texture).isRenderTargetTexture) (v as THREE.Texture).dispose();
+        else if ((v as THREE.Node | null)?.isNode) (v as THREE.Node).traverse((n) => {
+          const t = (n as THREE.TextureNode).isTextureNode ? (n as THREE.TextureNode).value : null;
+          if (t && !t.isRenderTargetTexture && !(t as THREE.DepthTexture).isDepthTexture) t.dispose();
+        });
+      }
+      m.dispose();
+    }
+  });
+}
+
 export class WorkshopScene {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
@@ -394,6 +413,7 @@ export class WorkshopScene {
     if (!pending) {
       pending = loadCarModel(car);
       this.carCache.set(car.id, pending);
+      pending.catch(() => this.carCache.delete(car.id)); // chosen again, it is loaded again
     }
     const model = await pending;
     if (this.disposed || token !== this.loadToken) return;
@@ -526,6 +546,11 @@ export class WorkshopScene {
     lampU.beam.value.set(0, 0, 0);
 
     for (const d of this.disposables) d.dispose();
+    // the race loads its own car; those shown here would fill hundreds of megabytes
+    for (const car of this.carCache.values()) car.then((m) => release(m.root), () => {});
+    this.carCache.clear();
+    this.currentModel = null;
+    this.carHolder.clear();
     this.scene.clear();
   }
 }

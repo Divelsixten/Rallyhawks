@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pixelRatio, QUALITY } from '../src/look/quality';
-import { AUTO_DEFAULTS, AutoQuality, LADDER, initialRung, type Rung } from '../src/look/autoQuality';
+import { AUTO_DEFAULTS, AutoQuality, LADDER, initialRung, remember, remembered, type Rung } from '../src/look/autoQuality';
 
 /** Feed `seconds` of frames of `dt` ms (GPU `gpu` ms); returns every switch made. */
 function run(a: AutoQuality, seconds: number, dt: number | ((a: AutoQuality) => number), gpu = 0): Rung[] {
@@ -13,6 +13,8 @@ function run(a: AutoQuality, seconds: number, dt: number | ((a: AutoQuality) => 
   }
   return out;
 }
+/** Frames that get shorter with fewer pixels: `ms` at full scale. */
+const pixels = (ms: number) => (a: AutoQuality) => ms * (.3 + .7 * a.current.scale ** 2);
 const names = (rs: Rung[]) => rs.map((r) => `${r.tier}@${r.scale}`);
 
 describe('auto quality', () => {
@@ -124,9 +126,9 @@ describe('auto quality', () => {
     expect(names(sw)).toEqual(['medium@0.85']);
     expect(a.current).toEqual({ tier: 'medium', scale: 0.85 });
     // and on down to the smallest scale, never another tier
-    const more = run(a, 60, 25);
+    const more = run(a, 60, pixels(60));
     expect(names(more)).toEqual(['medium@0.7', 'medium@0.55']);
-    expect(run(a, 30, 25)).toEqual([]);
+    expect(run(a, 30, pixels(60))).toEqual([]);
   });
 
   it('steps the scale back up only with GPU headroom and never into a scale that failed', () => {
@@ -143,18 +145,61 @@ describe('auto quality', () => {
     run(b, 10, 30); // 100% fails in play
     expect(b.current.scale).toBe(0.85);
     expect(run(b, 120, 16.67, 4)).toEqual([]); // never retries 100%
-    // no GPU timer: never steps up
-    const c = new AutoQuality(4);
-    run(c, 2, 16.67);
-    c.play();
-    expect(run(c, 120, 16.67, 0)).toEqual([]);
+  });
+
+  it('gives the picture its pixels back where fewer of them are no help (no GPU timer)', () => {
+    const a = new AutoQuality(5, AUTO_DEFAULTS, 'minimal', QUALITY.minimal.least);
+    expect(names(run(a, 120, 70))).toEqual(['minimal@0.85', 'minimal@0.7', 'minimal@1']);
+    // and it does not try again
+    expect(run(a, 300, 70)).toEqual([]);
+    expect(a.found.vain).toBe(true);
+    // the same while settling: on to the next tier, with all its pixels
+    const b = new AutoQuality(2);
+    run(b, 20, 70);
+    expect(b.settled).toBe(true);
+    expect(b.current).toEqual({ tier: 'minimal', scale: 1 });
+    // where the pixels do cost, the smaller scale stays
+    const c = new AutoQuality(5, AUTO_DEFAULTS, 'low', QUALITY.low.least);
+    expect(names(run(c, 60, pixels(50)))).toEqual(['low@0.85', 'low@0.7', 'low@0.55']);
+  });
+
+  it('tries a better scale after a long clean run (no GPU timer), but not for ever', () => {
+    const a = new AutoQuality(4);
+    run(a, 2, 16.67);
+    a.play();
+    expect(run(a, 50, 16.67)).toEqual([]);
+    expect(names(run(a, 20, 16.67))).toEqual(['low@0.85']);
+    const b = new AutoQuality(4);
+    run(b, 2, 16.67);
+    b.play();
+    const sw = run(b, 1200, (q) => (q.current.scale > .7 ? 24 : 16.67));
+    expect(names(sw)).toEqual(['low@0.85', 'low@0.7', 'low@0.85', 'low@0.7']);
+  });
+
+  it('starts where the last visit ended, and not with a broken or old note', () => {
+    const kept = new Map<string, string>(), had = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) } });
+    try {
+      expect(remembered('me')).toBeNull();
+      remember('me', { rung: 6, scale: 1, vain: true });
+      const a = new AutoQuality(0).resume(remembered('me')!);
+      expect([a.settled, a.playing, a.current]).toEqual([true, true, { tier: 'minimal', scale: 1 }]);
+      expect(run(a, 60, 70)).toEqual([]);
+      const [key, value] = [...kept][0];
+      kept.set(key, value.replace(/"at":\d+/, '"at":1'));
+      expect(remembered('me')).toBeNull();
+      for (const bad of ['', 'null', '[]', '{"me":{"rung":99,"scale":1,"at":9e15}}', '{"me":{"rung":1,"scale":7,"at":9e15}}']) {
+        kept.set(key, bad);
+        expect(remembered('me')).toBeNull();
+      }
+    } finally { Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: had }); }
   });
 
   it('a tier chosen by hand stays, and only gets coarser where the computer is too slow', () => {
     const a = new AutoQuality(0, AUTO_DEFAULTS, 'low', QUALITY.low.least);
     expect(a.settled).toBe(true);
     expect(a.current).toEqual({ tier: 'low', scale: 1 });
-    expect(names(run(a, 60, 40))).toEqual(['low@0.85', 'low@0.7', 'low@0.55']);
+    expect(names(run(a, 60, pixels(70)))).toEqual(['low@0.85', 'low@0.7', 'low@0.55']);
     const b = new AutoQuality(5, AUTO_DEFAULTS, 'high', QUALITY.high.least);
     expect(run(b, 60, 60)).toEqual([]);
     expect(b.current).toEqual({ tier: 'high', scale: 1 });

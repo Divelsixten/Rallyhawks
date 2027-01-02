@@ -7,6 +7,8 @@
 //   60 fps; the curtain waits for `settled`. The player never sees a step.
 // - **play**, once the curtain lifts: only the render scale moves (a canvas resize, no shader to build), down on
 //   sustained misses and up with clear GPU headroom; the tier stays.
+// Not every browser tells the GPU's time (Safari). There the frames themselves show whether fewer pixels help: if they
+// come no faster for it, the picture gets its pixels back.
 // Pure logic: the caller feeds it frames and applies what it returns.
 
 /** One rung: a quality tier and a render scale (1 = native pixels). Index 0 is the best. */
@@ -62,11 +64,16 @@ export interface AutoOptions {
    */
   upGpuMs: number;
   upFor: number;
+  /** If two steps down in scale running shorten the frames by less than this share each, the pixels are not what takes the time. */
+  worth: number;
+  /** Without a GPU timer a smaller scale is tried one step up after this long without misses (s), this many times. */
+  cleanFor: number;
+  tries: number;
 }
 
 export const AUTO_DEFAULTS: AutoOptions = {
   missMs: 20, settleWindow: 0.75, settleQuiet: 0.5, settleGood: 2, settleClean: 0.1, settleMarginal: 2, settleGpuShare: 0.75, playWindow: 3, badWindows: 2,
-  missShare: 0.33, cooldown: 2.5, upGpuMs: 8.5, upFor: 20,
+  missShare: 0.33, cooldown: 2.5, upGpuMs: 8.5, upFor: 20, worth: .05, cleanFor: 60, tries: 2,
 };
 
 /**
@@ -117,6 +124,12 @@ export class AutoQuality {
   private lastGpu = 0;
   private held = false; // too slow, but not because of the pixels: nothing left to settle
   private stalled = false; // the last frame took over 250 ms
+  /** Before the scale was lowered: the scale; the frames' mean before the last step (ms); steps so far, and whether none has helped. */
+  private from: { scale: number; mean: number; steps: number; vain: boolean } | null = null;
+  /** Fewer pixels were tried and did not help. */
+  private vain = false;
+  private cleanSince = 0;
+  private tried = 0;
 
   /** `pinned`: this tier was chosen by hand. It stays, and only the scale moves, no lower than `least`. */
   constructor(start: number, private o: AutoOptions = AUTO_DEFAULTS, private readonly pinned: string | null = null, private readonly least = SCALES[SCALES.length - 1]) {
@@ -125,6 +138,18 @@ export class AutoQuality {
     this.quietUntil = o.settleQuiet;
     if (pinned) this.play();
   }
+
+  /** Start where the last visit ended, without looking again. */
+  resume(was: Found): this {
+    this.rung = Math.min(Math.max(was.rung, 0), LADDER.length - 1);
+    this.scale = Math.max(was.scale, this.least);
+    this.vain = was.vain;
+    this.play();
+    return this;
+  }
+
+  /** For the next visit. */
+  get found(): Found { return { rung: this.rung, scale: this.scale, vain: this.vain }; }
 
   get current(): Rung {
     return { tier: this.pinned ?? LADDER[this.rung].tier, scale: this.scale };
@@ -185,28 +210,33 @@ export class AutoQuality {
       const gpuTight = gpuP90 > (this.o.missMs / 1.2) * this.o.settleGpuShare;
       const clean = missed < this.o.settleClean && !gpuTight;
       // the GPU is done long before the frame is: fewer pixels would only blur the picture (a lower tier still helps the CPU)
-      const notPixels = gpuP90 > 0 && gpuP90 < mean * 0.7;
+      const notPixels = this.vain || (gpuP90 > 0 && gpuP90 < mean * 0.7);
+      if (missed >= this.o.settleClean) this.cleanSince = this.t;
       this.bad = isBad ? this.bad + 1 : 0;
       this.good = clean ? this.good + 1 : 0;
       this.marginal = !clean && !isBad ? this.marginal + 1 : 0;
       const why = `mean ${mean.toFixed(1)} ms, ${(missed * 100).toFixed(0)}% of the time in missed frames${gpuP90 ? `, GPU p90 ${gpuP90.toFixed(1)} ms` : ''}`;
-      if (!this.playing) {
+      const k = SCALES.indexOf(this.scale), lower = k >= 0 && k < SCALES.length - 1 && SCALES[k + 1] >= this.least ? SCALES[k + 1] : null;
+      const { from } = this, steps = from?.steps ?? 0;
+      if (from && isBad && (!this.playing || this.bad >= this.o.badWindows) && (steps > 1 || lower === null) && from.vain && mean > from.mean * (1 - this.o.worth)) {
+        this.vain = true;
+        next = this.change(this.rung, from.scale, `${why}, no faster with fewer pixels`, this.playing ? this.o.cooldown : this.o.settleQuiet);
+      } else if (!this.playing) {
         const down = (isBad || this.marginal >= this.o.settleMarginal) && this.rung < LADDER.length - 1;
         // where the pixels are not to blame, only another tier helps
         const cpu = isBad && notPixels, to = cpu ? LADDER.findIndex((r, i) => i > this.rung && r.tier !== LADDER[this.rung].tier) : this.rung + 1;
         this.held = down && to < 0;
         if (down && !this.held) {
           this.failed.add(this.rung);
-          next = this.change(to, cpu ? this.scale : LADDER[to].scale, why, this.o.settleQuiet);
+          next = this.change(to, cpu ? this.scale : LADDER[to].scale, why, this.o.settleQuiet, mean);
         } else if (this.good >= this.o.settleGood && this.rung > 0 && !this.failed.has(this.rung - 1) && gpuP90 > 0 && gpuP90 < this.o.upGpuMs) {
           // power to spare: try the next better rung, and come back if it fails
           next = this.change(this.rung - 1, LADDER[this.rung - 1].scale, why, this.o.settleQuiet);
         }
       } else if (isBad && !notPixels && this.bad >= this.o.badWindows) {
-        const k = SCALES.indexOf(this.scale);
-        if (k >= 0 && k < SCALES.length - 1 && SCALES[k + 1] >= this.least) {
+        if (lower !== null) {
           this.failedScale.add(this.scale);
-          next = this.change(this.rung, SCALES[k + 1], why, this.o.cooldown);
+          next = this.change(this.rung, lower, why, this.o.cooldown, mean);
         }
       }
     }
@@ -219,6 +249,15 @@ export class AutoQuality {
       const k = SCALES.indexOf(this.scale);
       if (g.length > 100 && p90 < this.o.upGpuMs && k > 0 && !this.failedScale.has(SCALES[k - 1]) && this.bad === 0) {
         next = this.change(this.rung, SCALES[k - 1], `GPU p90 ${p90.toFixed(1)} ms`, this.o.cooldown);
+      }
+    }
+    // nobody tells how much the GPU has to spare: now and then the step up is simply tried
+    if (next === null && this.playing && !this.lastGpu && this.tried < this.o.tries && this.t - this.cleanSince >= this.o.cleanFor) {
+      const k = SCALES.indexOf(this.scale);
+      this.cleanSince = this.t;
+      if (k > 0) {
+        this.tried++;
+        next = this.change(this.rung, SCALES[k - 1], `${this.o.cleanFor} s without misses`, this.o.cooldown);
       }
     }
     return next;
@@ -237,8 +276,13 @@ export class AutoQuality {
     this.gpuStart = this.t;
   }
 
-  private change(rung: number, scale: number, why: string, quiet: number): Rung {
+  /** `mean`: how long the frames took that made it necessary (ms). */
+  private change(rung: number, scale: number, why: string, quiet: number, mean = 0): Rung {
     const a = this.current;
+    if (mean && scale < a.scale && LADDER[rung].tier === LADDER[this.rung].tier) {
+      const { from } = this;
+      this.from = { scale: from?.scale ?? a.scale, mean, steps: (from?.steps ?? 0) + 1, vain: !from || (from.vain && mean > from.mean * (1 - this.o.worth)) };
+    } else this.from = null;
     this.rung = rung;
     this.scale = scale;
     this.bad = 0;
@@ -250,32 +294,38 @@ export class AutoQuality {
   }
 }
 
-/**
- * What the last visit settled on, per GPU, window size and scene (the menus' diorama or a stage), in localStorage:
- * the next load starts there, so the curtain lifts without a step. Kept for a day: after that a load starts from
- * the guess again, so a GPU that was slow for a while (on battery, say) gets its higher tier back.
- */
-const MEMORY_KEY = 'backroad-rally.autoquality';
-const MEMORY_DAYS = 1;
+/** What a visit found: the rung, its scale, and whether fewer pixels were no help. */
+export interface Found { rung: number; scale: number; vain: boolean }
 
-export function rememberedRung(gpu: string, screen: string, scene: string): number | null {
+/**
+ * What the last visit settled on, per GPU, window size and pixel ratio, in localStorage: the next load starts there, so
+ * the curtain lifts without a step. Kept for a day: after that a load starts from the guess again, so a GPU that was slow
+ * for a while (on battery, say) gets its higher tier back.
+ */
+const MEMORY_KEY = 'rallyhawks.autoquality';
+const MEMORY_DAYS = 1;
+type Memory = Record<string, Found & { at: number }>;
+const memory = (): Memory => {
+  const m: unknown = JSON.parse(localStorage.getItem(MEMORY_KEY) ?? '{}');
+  return m && typeof m === 'object' ? m as Memory : {};
+};
+
+export function remembered(key: string): Found | null {
   try {
-    const m = JSON.parse(localStorage.getItem(MEMORY_KEY) ?? '{}') as Record<string, { rung: number; at: number }>;
-    const e = m[`${gpu}|${screen}|${scene}`];
-    if (!e || !Number.isInteger(e.rung) || Date.now() - e.at > MEMORY_DAYS * 864e5) return null;
-    return Math.min(Math.max(e.rung, 0), LADDER.length - 1);
+    const e = memory()[key];
+    if (!e || !(Date.now() - e.at < MEMORY_DAYS * 864e5) || !LADDER[e.rung] || !SCALES.includes(e.scale)) return null;
+    return { rung: e.rung, scale: e.scale, vain: e.vain === true };
   } catch {
     return null;
   }
 }
 
-export function rememberRung(gpu: string, screen: string, scene: string, rung: number): void {
+export function remember(key: string, found: Found): void {
   try {
-    const m = JSON.parse(localStorage.getItem(MEMORY_KEY) ?? '{}') as Record<string, { rung: number; at: number }>;
-    m[`${gpu}|${screen}|${scene}`] = { rung, at: Date.now() };
+    const m = memory();
+    m[key] = { ...found, at: Date.now() };
     // a few screens and GPUs at most; drop the oldest beyond 24 entries
-    const keys = Object.keys(m).sort((a, b) => m[b].at - m[a].at);
-    for (const k of keys.slice(24)) delete m[k];
+    for (const k of Object.keys(m).sort((a, b) => m[b].at - m[a].at).slice(24)) delete m[k];
     localStorage.setItem(MEMORY_KEY, JSON.stringify(m));
   } catch {
     // storage full or blocked: the next visit settles again

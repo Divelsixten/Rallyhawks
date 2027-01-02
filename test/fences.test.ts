@@ -48,7 +48,7 @@ function crash(kind: FenceKind, kmh: number, seconds = 10, slope = 0, shift = .4
   const ground = (x: number, z: number) => slope * x + slope * .4 * z, fences = new Fences(new DataTexture(new Uint8Array(4), 1, 1)), inside = fences as unknown as Inside;
   for (let z = -6; z < 6; z += 2) fences.add(kind, [0, z], [0, z + 2], ground, [.5, .5, .5], () => .5);
   fences.meshes();
-  const v = new Vector3(kmh / 3.6, 0, 0), car = { position: new Vector3(-6, 0, shift), velocity: v, forward: new Vector3(1, 0, 0), right: new Vector3(0, 0, 1), speedKmh: kmh, body: { linvel: () => v, setLinvel: () => {} } };
+  const v = new Vector3(kmh / 3.6, 0, 0), car = { position: new Vector3(-6, 0, shift), velocity: v, forward: new Vector3(1, 0, 0), right: new Vector3(0, 0, 1), speedKmh: kmh, lost: new Vector3(), body: { linvel: () => v, setLinvel: () => {} } };
   let top = 0;
   for (let t = 0; t < seconds; t += DT) {
     car.position.addScaledVector(v, DT);
@@ -128,7 +128,7 @@ describe('a fence that breaks', () => {
     const fences = new Fences(new DataTexture(new Uint8Array(4), 1, 1)), inside = fences as unknown as Inside, v = new Vector3(20, 0, 0);
     for (let x = 0; x < 120; x += 2) fences.add('picket', [x, .5], [x + 2, .5], () => 0, [1, 1, 1], () => .5);
     const meshes = fences.meshes();
-    const car = { position: new Vector3(-6, 0, 0), velocity: v, forward: new Vector3(1, 0, 0), right: new Vector3(0, 0, 1), speedKmh: 72, body: { linvel: () => v, setLinvel: () => {} } };
+    const car = { position: new Vector3(-6, 0, 0), velocity: v, forward: new Vector3(1, 0, 0), right: new Vector3(0, 0, 1), speedKmh: 72, lost: new Vector3(), body: { linvel: () => v, setLinvel: () => {} } };
     let most = 0;
     for (let t = 0; t < 6.5; t += DT) { car.position.addScaledVector(v, DT); fences.update(car as never, DT); most = Math.max(most, inside.pieces.length); }
     expect(fences.broken).toBe(60);
@@ -144,7 +144,7 @@ describe('signs and posts by the road', () => {
     const fences = new Fences(new DataTexture(new Uint8Array(4), 1, 1), undefined, true), half = MARK_HALF[kind as Mark], inside = fences as unknown as Inside;
     fences.add(kind, [0, aside - half], [0, aside + half], () => 0, [1, .5, .5], () => .5);
     fences.meshes();
-    const v = new Vector3(kmh / 3.6, 0, 0), car = { position: new Vector3(-6, 0, 0), velocity: v, forward: new Vector3(1, 0, 0), right: new Vector3(0, 0, 1), speedKmh: kmh, body: { linvel: () => v, setLinvel: (q: Vector3) => { v.x = q.x; } } };
+    const v = new Vector3(kmh / 3.6, 0, 0), car = { position: new Vector3(-6, 0, 0), velocity: v, forward: new Vector3(1, 0, 0), right: new Vector3(0, 0, 1), speedKmh: kmh, lost: new Vector3(), body: { linvel: () => v, setLinvel: (q: Vector3) => { v.x = q.x; } } };
     let down = 0;
     // it stands again once the car is far away, so the car stops before that
     for (let t = 0; t < 11; t += DT) { if (car.position.x < 100) car.position.addScaledVector(v, DT); fences.update(car as never, DT); down = Math.max(down, fences.broken); }

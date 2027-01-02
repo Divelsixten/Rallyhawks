@@ -6,7 +6,9 @@ import { PHYSICS_DT } from './physics';
 import type { DriverInput, Vehicle } from './vehicle';
 import { computeWallDeflection } from './arcadeHero';
 
-const MAX_STEPS_PER_FRAME = 8; // past this the game slows down instead of spiralling
+/** The longest frame the game keeps up with (s): down to 10 fps the car drives as fast as the clock says. */
+export const LONGEST_FRAME = .1;
+const MAX_STEPS_PER_FRAME = Math.round(LONGEST_FRAME / PHYSICS_DT); // past this the game slows down instead of spiralling
 
 /** A touch of another car that changes the speed by less than this leaves no trace (m/s). */
 const BUMP = .55;

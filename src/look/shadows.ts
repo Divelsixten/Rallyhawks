@@ -21,7 +21,7 @@ const FLAT = .5;
 /** How far towards the sun something can stand and still throw its shadow into the map (m). */
 const CASTERS = 90;
 /** The world's two maps are drawn in turns, one per frame, unless a map's middle has moved by more than this share of its half width. */
-const LAG = .04;
+const LAG = .1;
 
 interface Box {
   /** Half its width and height across the light (m). */
@@ -117,8 +117,9 @@ export class SunShadows extends THREE.ShadowBaseNode {
   /** Frames so far. */
   private placed = 0;
   private readonly look = new THREE.Vector3();
-  /** No sun, no shadow: the maps are not drawn. */
+  /** No sun, no shadow: the maps are neither drawn nor read. */
   off = false;
+  private readonly shines = uniform(1).setGroup(renderGroup);
 
   /** `maps`: 1 or 2 for the world, the finer one around the car. */
   constructor(sun: THREE.DirectionalLight, maps: number, texels: number, far: number) {
@@ -128,6 +129,7 @@ export class SunShadows extends THREE.ShadowBaseNode {
   }
 
   place(eye: THREE.PerspectiveCamera, car: THREE.Vector3, dir: THREE.Vector3): void {
+    this.shines.value = this.off ? 0 : 1;
     if (this.off && this.placed > 2) {
       for (const m of [this.car, ...this.world]) m.light.shadow.autoUpdate = m.due = false;
       return;
@@ -165,12 +167,15 @@ export class SunShadows extends THREE.ShadowBaseNode {
     return Fn(() => {
       (this as unknown as { setupShadowPosition(b: unknown): void }).setupShadowPosition(builder);
       const lit = float(1).toVar();
-      // from the far map to the near one, each fading in from its edge
-      for (const m of [...this.world].reverse()) {
-        const inside = float(1).sub(smoothstep(m === this.world[this.world.length - 1] ? .6 : .8, .97, this.reach(m))).toVar(); // the last one fades into no shadow at all: slowly
-        If(inside.greaterThan(0), () => { lit.assign(mix(lit, m.node, inside)); });
-      }
-      If(this.reach(this.car).lessThan(.98), () => { lit.assign(min(lit, this.car.node)); });
+      If(this.shines.greaterThan(0), () => {
+        const inside = this.world.map((m, i) => float(1).sub(smoothstep(i === this.world.length - 1 ? .6 : .8, .97, this.reach(m))).toVar()); // the last one fades into no shadow at all: slowly
+        // from the far map to the near one, each fading in from its edge; where the finer one covers it all, the coarser is not read
+        for (let i = this.world.length - 1; i >= 0; i--) {
+          const seen = inside[i].greaterThan(0);
+          If(i ? seen.and(inside[i - 1].lessThan(1)) : seen, () => { lit.assign(mix(lit, this.world[i].node, inside[i])); });
+        }
+        If(this.reach(this.car).lessThan(.98), () => { lit.assign(min(lit, this.car.node)); });
+      });
       return vec4(lit);
     })() as unknown as THREE.Node;
   }

@@ -170,6 +170,8 @@ A herd of eight horses and a foal lives beside the lap. `src/world/herd.ts` deci
 
 `src/look/ahead.ts` has shaders compiled side by side where the browser can, and the sound files load while the world is built, not after it.
 
+A frame counts for at most 0.1 s (`LONGEST_FRAME`), so down to 10 fps the game runs at full speed. A file that fails to load is asked for once more. If the game cannot go on (a file is missing, the browser takes the graphics card away, five bad frames in a row), `src/hud/notice.ts` says so and offers to load the page again. A single bad frame is skipped.
+
 ## Multiplayer
 
 Up to four players drive the lap together. The page has no server: one player opens a room in the menu and is its host, the others join with its five-character code or with a link (`?room=<code>`). PeerJS' public broker only introduces the browsers under the code; after that they are linked directly (WebRTC), each guest to the host, who passes on what the others say. Players in a room can see each other's network address, and the page says so. `?broker=host:port` uses another broker, such as `npx peerjs --port 9123 --path /` for a test on one computer. Some company and mobile networks block direct links; there is no relay.
@@ -185,7 +187,7 @@ The world is shared (`src/net/common.ts`, `src/world/broken.ts`): fences, signs,
 
 ## Clock and recovery
 
-The local clock starts above 5 km/h in the horizontal plane. It uses the 120 Hz simulation clock. A slow client can run behind wall time. Do not use these times as an online race authority.
+The local clock starts above 5 km/h in the horizontal plane. It uses the 120 Hz simulation clock. Below 10 fps a client runs behind wall time. Do not use these times as an online race authority.
 
 Drive forwards through three broad timing lines in order at 25%, 50% and 75% of the route. Each line extends 100 m to either side. Finish between the posts in the forward direction. The clock interpolates the crossing within a physics step. There is no penalty for grass. If you miss a timing line, the clock continues until you complete the sequence. The best time applies to this session.
 
@@ -768,7 +770,7 @@ lighting and the colour grade change with the time of day, from
 The post chain uses the three.js TSL pipeline, on WebGPU and on WebGL2. It has these
 steps:
 
-- tilt-shift depth of field, with the focus on the car;
+- tilt-shift depth of field, with the focus on the car (no tier has it: with the game's cameras it does not show; `?dof=12` switches it on);
 - ambient occlusion;
 - bloom;
 - colour grade and a filmic tone curve;
@@ -886,9 +888,9 @@ The quality tiers are in `src/look/quality.ts`:
 
 | Quality | Shadows | AO | DOF | Bloom | Anti-aliasing | Fog | Vegetation |
 |---|---|---|---|---|---|---|---|
-| high | 2 maps and the car's own, 2048 | half resolution, 16 samples | 16 taps | on | MSAA 4× (WebGPU: FXAA) | for each vertex | full detail to 110 m |
-| medium | 2 maps and the car's own, 2048 | half resolution, 8 samples | 12 taps | on | FXAA | for each vertex | full detail to 70 m |
-| low | 1 map and the car's own, 1024 | off | 8 taps | off | FXAA | for each pixel, in the post chain | full detail to 50 m, diffuse-only foliage, ground cover to 0.75× the draw distance |
+| high | 2 maps and the car's own, 2048 | half resolution, 16 samples | off | on | MSAA 4× (WebGPU: FXAA) | for each vertex | full detail to 110 m |
+| medium | 2 maps and the car's own, 2048 | half resolution, 8 samples | off | on | FXAA | for each vertex | full detail to 70 m |
+| low | 1 map and the car's own, 1024 | off | off | off | FXAA | for each pixel, in the post chain | full detail to 50 m, diffuse-only foliage, ground cover to 0.75× the draw distance |
 
 ### Vegetation detail
 
@@ -909,6 +911,7 @@ The quality tiers are in `src/look/quality.ts`:
 - Tall grass casts no shadow below the high tier.
 - The widest world map is drawn every other frame, unless the view has moved far (`LAG` in
   `src/look/shadows.ts`). Its matrix and middle wait with it, so shadows stay in place.
+- The ground reads a map only where it counts: no map without sun (rain, fog), the far one only past the near one.
 
 ### Fewer uploads, draws and triangles
 
@@ -953,9 +956,9 @@ shaders and the shadow maps again. On an integrated GPU, this stops the game for
 the canvas. Thus auto quality has two phases.
 
 1. **Settling, behind the loading curtain.** The player does not see this phase.
-   - The start is the tier that the last visit to the same stage (or the same menu
-     diorama) found, on the same GPU and window size. The game keeps it for one day in
-     `localStorage` (`backroad-rally.autoquality`). Without it, the start is a guess by GPU
+   - Where the last visit on the same GPU, window size and pixel density has settled, the game starts with
+     what it found, and does not search again. It is kept for one day in `localStorage`
+     (`rallyhawks.autoquality`). Without it, the start is a guess by GPU
      and screen size: a discrete GPU starts high (medium above about 2560 × 1440), an
      integrated GPU starts low (at 70% render scale on a big screen), an Apple M chip medium.
    - It measures 1 s windows. It steps down the ladder (high, medium, low, then low at
@@ -973,8 +976,11 @@ the canvas. Thus auto quality has two phases.
    - The curtain waits for this, for a maximum of 14 s.
 2. **Play, after the curtain starts to lift.** The tier stays the same. Only the render
    scale changes: it steps down (100%, 85%, 70%, 55%) after two bad 3 s windows in
-   sequence, and it steps up only when the GPU timer shows sufficient headroom for 20 s.
-   It never goes back to a scale that failed.
+   sequence, and it steps up when the GPU timer shows sufficient headroom for 20 s.
+   It never goes back to a scale that failed. Without a GPU timer it tries one step up after 60 s
+   without misses, twice at most.
+   If two steps down in a row make the frames less than 5% shorter each, pixels are not what takes
+   the time: the picture gets them back and the scale stays.
 
 The game applies a new render scale before it draws the frame. The resize clears the
 canvas, and the frame is drawn into it at once, so the browser never shows an empty
@@ -987,7 +993,8 @@ The HUD shows the tier, the scale and `(auto)`. `?quality=<tier>` pins the tier.
 ### Render scale and the GPU
 
 - **Upscaling.** On the low tier the picture is enlarged by FSR 1. A new render scale only resizes
-  its targets, nothing is compiled. `?upscale=browser` leaves the enlarging to the browser.
+  its targets, nothing is compiled. At full scale the enlarging step only hands the picture on
+  (`src/look/upscale.ts`). `?upscale=browser` leaves the enlarging to the browser.
 
 - **Only when pixels are the problem.** Where the GPU timer stays below 70% of the frame
   time, the CPU holds the frame up, and auto quality leaves the render scale alone.

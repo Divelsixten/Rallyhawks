@@ -44,6 +44,8 @@ export interface CarModel {
   pose(steer: number, wheels: { angle: number; compression: number }[], tug?: number, tyres?: Tyres, bent?: Bent[]): void;
   /** Lean the body on its wheels (rad): roll + = to the right, pitch + = nose up. */
   lean(roll: number, pitch: number): void;
+  /** Writes the way from the world into the body as it is seen, lifted and leaning, in the car's metres. */
+  toBody(to: THREE.Matrix4): THREE.Matrix4;
   /** The driver's eyes, if the car has a cabin (`eye_cm`: ahead, right, up). */
   seat: THREE.Object3D | null;
   wipers: WiperArms | null;
@@ -146,7 +148,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
 
   // everything but the wheels leans, about a point low in the middle of the car
   let sag = 0;
-  const squeezed = [0, 0, 0, 0], shell = new THREE.Group(), frame = hubs.fl.parent!, LOW = .3;
+  const squeezed = [0, 0, 0, 0], shell = new THREE.Group(), frame = hubs.fl.parent!, LOW = .3, SINK = new THREE.Matrix4().makeTranslation(0, -LOW, 0);
   shell.position.y = LOW;
   for (const o of [...frame.children]) if (!Object.values(hubs).includes(o)) {
     shell.add(o);
@@ -296,6 +298,10 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       for (const m of cabin) m.color.setScalar(on ? SHADE : 1);
       if (scratched) scratched.visible = on;
       for (const s of seats) s.hide('seat', on);
+    },
+    toBody(to) {
+      shell.updateWorldMatrix(true, false);
+      return to.copy(shell.matrixWorld).multiply(SINK).invert();
     },
     lean(roll, pitch) {
       shell.rotation.set(roll, 0, pitch);

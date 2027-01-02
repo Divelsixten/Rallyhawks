@@ -94,7 +94,7 @@ export class Field {
   }
 
   private async add(player: Player): Promise<void> {
-    const { o } = this, id = o.cars[player.car] ? player.car : Object.keys(o.cars)[0], car = o.cars[id], t = loadCarTuning(o.tuning, car as unknown as Record<string, unknown>, id);
+    const { o } = this, id = Object.hasOwn(o.cars, player.car) ? player.car : Object.keys(o.cars)[0], car = o.cars[id], t = loadCarTuning(o.tuning, car as unknown as Record<string, unknown>, id);
     const tag = document.createElement('div');
     tag.className = 'mp-tag';
     tag.textContent = player.name;

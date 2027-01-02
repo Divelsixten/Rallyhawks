@@ -52,7 +52,7 @@ describe('village', () => {
     const at = new THREE.Vector3().setFromMatrixPosition(m), across = new THREE.Vector3(m.elements[8], 0, m.elements[10]);
     let vel = across.clone().multiplyScalar(15), heard = 0;
     const off = events.on('breakable', () => { heard++; });
-    const car = { position: at.clone().addScaledVector(across, -1.5), velocity: vel, forward: across, right: new THREE.Vector3(-across.z, 0, across.x), speedKmh: 54, body: { linvel: () => vel, setLinvel: (q: THREE.Vector3) => { vel = q; } } };
+    const car = { position: at.clone().addScaledVector(across, -1.5), velocity: vel, forward: across, right: new THREE.Vector3(-across.z, 0, across.x), speedKmh: 54, lost: new THREE.Vector3(), body: { linvel: () => vel, setLinvel: (q: THREE.Vector3) => { vel = q; } } };
     const drive = () => village.collide(car as unknown as Vehicle, 1 / 120);
     car.position = at.clone().addScaledVector(across, -3);
     drive();

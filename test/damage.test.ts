@@ -206,6 +206,32 @@ describe('dents', () => {
     expect(Math.max(...g.attributes.aHarm.array)).toBe(0);
   });
 
+  it('shows all parts bent in the same frame, and dents and mends itself at the start without a trace', () => {
+    const root = new THREE.Group(), dents = new Dents(), meshes = [-.6, 0, .6].map((z) => {
+      const g = new THREE.BoxGeometry(3.9, .8, .6);
+      g.translate(0, .75, z);
+      refine(g, 1, .08);
+      return new THREE.Mesh(g);
+    });
+    root.add(...meshes);
+    root.updateMatrixWorld(true);
+    for (const m of meshes) dents.add(m, root, true, 0);
+    const was = meshes.map((m) => [...m.geometry.attributes.position.array]), versions = () => meshes.map((m) => (m.geometry.attributes.position as THREE.BufferAttribute).version);
+    const start = versions(), changes: number[] = [];
+    dents.hit(V(1.95, .7, 0), V(-1, 0, 0), .25, 1.6, 2);
+    for (let frames = 0, old = start; dents.busy && frames < 500; frames++) {
+      dents.step(.2);
+      const now = versions();
+      changes.push(now.filter((v, i) => v !== old[i]).length);
+      old = now;
+    }
+    expect(changes.filter((n) => n)).toEqual([3]);
+    dents.repair();
+    dents.rehearse();
+    expect(dents.list.length).toBe(0);
+    meshes.forEach((m, k) => { const p = m.geometry.attributes.position.array; for (let i = 0; i < p.length; i++) if (Math.abs(p[i] - was[k][i]) > 1e-5) throw new Error(`corner ${i} of ${k} has moved`); });
+  });
+
   it('works in small portions', () => {
     const { dents } = shell();
     dents.hit(V(1.95, .7, 0), V(-1, 0, 0), .25, .6, 2);

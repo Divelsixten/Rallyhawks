@@ -307,14 +307,29 @@ export class PlaygroundHud {
     this.joltTarget = Math.min(5, Math.max(this.joltTarget, strength * 4.2));
   }
 
+  /** What each element shows. Writing to the page costs layout and paint even if nothing changes, so only news are written. */
+  private readonly shown = new Map<Element, Record<string, string | boolean>>();
+
+  /** `what`: 'text', an attribute, a style (`opacity`, `--...`), or with true / false a class. */
+  private put(el: HTMLElement | SVGElement, what: string, value: string | boolean): void {
+    let had = this.shown.get(el);
+    if (!had) this.shown.set(el, (had = {}));
+    if (had[what] === value) return;
+    had[what] = value;
+    if (typeof value === 'boolean') el.classList.toggle(what, value);
+    else if (what === 'text') el.textContent = value;
+    else if (what === 'opacity' || what.startsWith('--')) el.style.setProperty(what, value);
+    else el.setAttribute(what, value);
+  }
+
   update(s: HudTelemetry): void {
-    const dt = Math.min(Math.max(s.dt, 0), 0.05);
+    const dt = Math.min(Math.max(s.dt, 0), 0.1);
     this.time += dt;
 
     // 1. Night Mode Stufe 2: smooth warm-ivory glow & anti-glare dim driven by lampU.dark & lampU.dash
     const { glow, unlit } = nightLevels(s.dark, s.dash);
-    this.root.style.setProperty('--hud-night', glow.toFixed(3));
-    this.root.style.setProperty('--hud-unlit', unlit.toFixed(3));
+    this.put(this.root, '--hud-night', glow.toFixed(3));
+    this.put(this.root, '--hud-unlit', unlit.toFixed(3));
 
     // 2. Spring-damper RPM + rev-limiter micro-flutter near redline
     const rawRpmK = Math.max(0, s.rpm / 1000);
@@ -328,34 +343,34 @@ export class PlaygroundHud {
     const rpmDeg = rpmToDeg(smoothRpmK);
     const redStart = rpmToDeg(7);
 
-    this.rpmFillEl.setAttribute('d', ringSectorPath(CX, CY, R_IN, R_OUT, RPM_START, Math.min(rpmDeg, redStart)));
-    this.rpmRedFillEl.setAttribute('d', smoothRpmK > 7 ? ringSectorPath(CX, CY, R_IN, R_OUT, redStart, rpmDeg) : '');
+    this.put(this.rpmFillEl, 'd', ringSectorPath(CX, CY, R_IN, R_OUT, RPM_START, Math.min(rpmDeg, redStart)));
+    this.put(this.rpmRedFillEl, 'd', smoothRpmK > 7 ? ringSectorPath(CX, CY, R_IN, R_OUT, redStart, rpmDeg) : '');
     const [tx1, ty1] = polar(CX, CY, R_IN - 7, rpmDeg);
     const [tx2, ty2] = polar(CX, CY, R_OUT + 2, rpmDeg);
-    this.rpmTipEl.setAttribute('x1', tx1.toFixed(1));
-    this.rpmTipEl.setAttribute('y1', ty1.toFixed(1));
-    this.rpmTipEl.setAttribute('x2', tx2.toFixed(1));
-    this.rpmTipEl.setAttribute('y2', ty2.toFixed(1));
-    this.rpmTipEl.style.opacity = smoothRpmK > 0.08 ? '1' : '0';
-    this.clusterEl.classList.toggle('is-redline', smoothRpmK >= 7);
+    this.put(this.rpmTipEl, 'x1', tx1.toFixed(1));
+    this.put(this.rpmTipEl, 'y1', ty1.toFixed(1));
+    this.put(this.rpmTipEl, 'x2', tx2.toFixed(1));
+    this.put(this.rpmTipEl, 'y2', ty2.toFixed(1));
+    this.put(this.rpmTipEl, 'opacity', smoothRpmK > 0.08 ? '1' : '0');
+    this.put(this.clusterEl, 'is-redline', smoothRpmK >= 7);
 
     for (const tk of this.ticks) {
-      tk.el.classList.toggle('is-covered', tk.rpm > 0 && tk.rpm <= smoothRpmK + 0.02);
+      this.put(tk.el, 'is-covered', tk.rpm > 0 && tk.rpm <= smoothRpmK + 0.02);
     }
     for (const nm of this.nums) {
-      nm.el.classList.toggle('is-lit', nm.rpm <= smoothRpmK + 0.15);
+      this.put(nm.el, 'is-lit', nm.rpm <= smoothRpmK + 0.15);
     }
 
     // 3. Analog coolant temperature (60..120 °C, red hot warning >= 105 °C)
     const waterC = this.waterNeedle.step(dt, s.waterC);
     const coolDeg = coolToDeg(waterC);
-    this.coolFillEl.setAttribute('d', arcStrokePath(CX, CY, R_COOL, COOL_START, coolDeg));
+    this.put(this.coolFillEl, 'd', arcStrokePath(CX, CY, R_COOL, COOL_START, coolDeg));
     const [cx, cy] = polar(CX, CY, R_COOL, coolDeg);
-    this.coolDotEl.setAttribute('cx', cx.toFixed(1));
-    this.coolDotEl.setAttribute('cy', cy.toFixed(1));
+    this.put(this.coolDotEl, 'cx', cx.toFixed(1));
+    this.put(this.coolDotEl, 'cy', cy.toFixed(1));
     const hot = waterC >= 105;
-    this.coolFillEl.classList.toggle('is-hot', hot);
-    this.coolDotEl.classList.toggle('is-hot', hot);
+    this.put(this.coolFillEl, 'is-hot', hot);
+    this.put(this.coolDotEl, 'is-hot', hot);
 
     // 4. Gear with crisp shift-kick pulse
     const gearStr = s.gear < 0 ? 'R' : s.gear === 0 ? 'N' : String(s.gear);
@@ -377,12 +392,12 @@ export class PlaygroundHud {
     const vals = [d0, d1, d2];
     for (let i = 0; i < 3; i++) {
       if (this.speedDigits[i].textContent !== vals[i]) this.speedDigits[i].textContent = vals[i];
-      this.speedDigits[i].classList.toggle('is-lead', i < lead);
+      this.put(this.speedDigits[i], 'is-lead', i < lead);
     }
 
     // 6. Real telltale lamps (no Check Engine)
     for (const k of Object.keys(this.lamps) as (keyof HudTelltales)[]) {
-      this.lamps[k].classList.toggle('is-on', s.telltales[k]);
+      this.put(this.lamps[k], 'is-on', s.telltales[k]);
     }
 
     // 7. 5-digit odometer (real distance accumulated, persisted per whole km)
@@ -397,18 +412,18 @@ export class PlaygroundHud {
     }
 
     // 8. Top-right open timing + stage km (no BEST) + cleanly separated sector delta
-    this.timeEl.textContent = fmtTime(s.lapTimeS);
+    this.put(this.timeEl, 'text', fmtTime(s.lapTimeS));
     const stageKm = Math.max(0.1, s.stageLenM / 1000);
     const curKm = Math.min(stageKm, Math.max(0, s.stageDistM / 1000));
-    this.distCurEl.textContent = curKm.toFixed(1);
-    this.distTotEl.textContent = ` / ${stageKm.toFixed(1)} km`;
+    this.put(this.distCurEl, 'text', curKm.toFixed(1));
+    this.put(this.distTotEl, 'text', ` / ${stageKm.toFixed(1)} km`);
 
     const showDelta = s.sectorDelta !== null && s.sectorDeltaAge < 5.5;
-    this.deltaEl.classList.toggle('is-visible', showDelta);
+    this.put(this.deltaEl, 'is-visible', showDelta);
     if (s.sectorDelta !== null) {
-      this.deltaEl.textContent = fmtDelta(s.sectorDelta);
-      this.deltaEl.classList.toggle('is-fast', s.sectorDelta <= 0);
-      this.deltaEl.classList.toggle('is-slow', s.sectorDelta > 0);
+      this.put(this.deltaEl, 'text', fmtDelta(s.sectorDelta));
+      this.put(this.deltaEl, 'is-fast', s.sectorDelta <= 0);
+      this.put(this.deltaEl, 'is-slow', s.sectorDelta > 0);
     }
 
     // 9. Landing inertia damped bounce on cluster

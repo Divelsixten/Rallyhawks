@@ -1,6 +1,6 @@
 // Post-processing (handoff §8) with three's TSL render pipeline, so it runs on WebGPU and WebGL2:
 //
-//   scene (HDR, MSAA) -> tilt-shift DOF (depth CoC, half-res gather) -> AO (GTAO, half res)
+//   scene (HDR, MSAA) -> tilt-shift DOF (depth CoC, half-res gather; no tier has it, `?dof=`) -> AO (GTAO, half res)
 //   -> exposure + bloom -> grade (white balance, tint, saturation, contrast, shadow gain/offset)
 //   -> ACES (blended by the tone-curve amount) -> vignette + grain -> FXAA (without MSAA)
 //   -> FSR 1 upscale (render scale below 1) -> sRGB
@@ -10,13 +10,14 @@
 // canvas with ACES at the same exposure, for comparison (?post=0, key P).
 import * as THREE from 'three/webgpu';
 import {
-  Fn, abs, clamp, dot, exp, float, frameId, length, log2, max, min, mix, pass, perspectiveDepthToViewZ, pow, rand, rtt, step,
+  Fn, If, abs, clamp, dot, exp, float, frameId, length, log2, max, min, mix, pass, perspectiveDepthToViewZ, pow, rand, rtt, step,
   saturate, select, smoothstep, texture, uv, vec2, vec3, vec4,} from 'three/tsl';
 import { uniform } from './shared';
 import { ao } from 'three/examples/jsm/tsl/display/GTAONode.js';
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
 import { fxaa } from 'three/examples/jsm/tsl/display/FXAANode.js';
 import { fsr1 } from 'three/examples/jsm/tsl/display/FSR1Node.js';
+import { passOver } from './upscale';
 import { getViewPosition } from 'three/tsl';
 import { fogPixel } from './fog';
 import { createLensDirtTexture } from './lensDirt';
@@ -168,6 +169,10 @@ export class Post {
   private bloomNode: ReturnType<typeof bloom> | null = null;
   /** Nodes that own render targets, for dispose(). */
   private owned: { dispose(): void }[] = [];
+  /** The light shafts' picture: not drawn while they have no strength. */
+  private beams: { autoUpdate: boolean } | null = null;
+  /** 1 while the picture has all its pixels and there is nothing to enlarge. */
+  private readonly whole = uniform(0);
   /** What is drawn at the render scale, if the picture is scaled up by FSR. */
   private readonly scaled: { setResolutionScale(k: number): unknown }[] = [];
 
@@ -203,25 +208,30 @@ export class Post {
       const toEdge = cUv.sub(postU.carScreenPos);
       // streaks run outwards from the car; the car itself stays sharp and never smears into them
       const distAspect = length(vec2(toEdge.x.mul(postU.aspect), toEdge.y));
-      const free = float(1).sub(isCar(cUv)).toVar();
-      const blurDir = toEdge.mul(postU.motionBlur.mul(smoothstep(0.16, 0.46, distAspect)).mul(0.022).mul(free)).toVar();
-      const sum = colour.sample(cUv).rgb.mul(0.28).toVar(), weight = float(0.28).toVar();
-      for (const [along, share] of [[.18, .18], [.42, .16], [.68, .12], [-.22, .14], [-.48, .12]]) {
-        const at = clamp(cUv.add(blurDir.mul(along)), 0, 1) as unknown as V2, w = float(share).mul(float(1).sub(isCar(at).mul(free)));
-        sum.addAssign(colour.sample(at).rgb.mul(w));
-        weight.addAssign(w);
-      }
-      let col = sum.div(weight) as unknown as V3;
+      const seen = colour.sample(cUv).rgb.toVar();
+      // slowly, and always in the cabin, there is neither: one look at the picture is enough
+      If(postU.motionBlur.add(postU.chroma).greaterThan(.002), () => {
+        const free = float(1).sub(isCar(cUv)).toVar();
+        const blurDir = toEdge.mul(postU.motionBlur.mul(smoothstep(0.16, 0.46, distAspect)).mul(0.022).mul(free)).toVar();
+        const sum = seen.mul(0.28).toVar(), weight = float(0.28).toVar();
+        for (const [along, share] of [[.18, .18], [.42, .16], [.68, .12], [-.22, .14], [-.48, .12]]) {
+          const at = clamp(cUv.add(blurDir.mul(along)), 0, 1) as unknown as V2, w = float(share).mul(float(1).sub(isCar(at).mul(free)));
+          sum.addAssign(colour.sample(at).rgb.mul(w));
+          weight.addAssign(w);
+        }
+        let col = sum.div(weight) as unknown as V3;
 
-      // Subtle optical chromatic aberration radiating from frame center at top speed
-      const centerVec = cUv.sub(0.5);
-      const caDist = length(centerVec);
-      const caShift = centerVec.mul(postU.chroma.mul(caDist).mul(0.0085));
-      const rCh = colour.sample(clamp(cUv.add(caShift), 0, 1)).r;
-      const bCh = colour.sample(clamp(cUv.sub(caShift), 0, 1)).b;
-      const caMix = saturate(postU.chroma.mul(1.2)).mul(free);
-      col = vec3(mix(col.r, rCh, caMix.mul(0.65)), col.g, mix(col.b, bCh, caMix.mul(0.65))) as V3;
-      return col;
+        // Subtle optical chromatic aberration radiating from frame center at top speed
+        const centerVec = cUv.sub(0.5);
+        const caDist = length(centerVec);
+        const caShift = centerVec.mul(postU.chroma.mul(caDist).mul(0.0085));
+        const rCh = colour.sample(clamp(cUv.add(caShift), 0, 1)).r;
+        const bCh = colour.sample(clamp(cUv.sub(caShift), 0, 1)).b;
+        const caMix = saturate(postU.chroma.mul(1.2)).mul(free);
+        col = vec3(mix(col.r, rCh, caMix.mul(0.65)), col.g, mix(col.b, bCh, caMix.mul(0.65))) as V3;
+        seen.assign(col);
+      });
+      return seen;
     });
 
     // ---- tilt-shift / replay DOF: gather at half resolution; a tap counts if its own CoC reaches the centre
@@ -295,6 +305,7 @@ export class Post {
       });
       const beams = rtt(march(), null, null, { resolutionScale: .25 * scale, type: THREE.HalfFloatType });
       this.owned.push(beams);
+      this.beams = beams;
       const px = postU.invSize.mul(3), c0 = uv() as unknown as V2; // the coarse picture is smoothed once more
       const soft = [[-1, -1], [1, -1], [-1, 1], [1, 1]].reduce((s, [x, y]) => s.add(beams.sample(c0.add(px.mul(vec2(x, y)))).r), float(0) as unknown as N).mul(.25);
       // the glow hangs in the air between here and there: what stands close keeps its own colours
@@ -334,7 +345,8 @@ export class Post {
       const low = rtt(out as THREE.Node<'vec4'>, null, null, { resolutionScale: scale, type: THREE.HalfFloatType });
       const aa = fxaa(low);
       const aaLow = rtt(aa as unknown as THREE.Node<'vec4'>, null, null, { resolutionScale: scale, type: THREE.HalfFloatType });
-      const up = fsr1(aaLow, 0.25);
+      const up = passOver(fsr1(aaLow, 0.25), this.whole);
+      this.whole.value = scale < 1 ? 0 : 1;
       this.owned.push(low, aa, aaLow, up);
       this.scaled.push(scenePass, low, aaLow);
       out = up as unknown as THREE.Node;
@@ -353,7 +365,7 @@ export class Post {
   /** Whether `setScale` works here. */
   get upscales(): boolean { return this.scaled.length > 0; }
 
-  setScale(scale: number): void { for (const n of this.scaled) n.setResolutionScale(scale); }
+  setScale(scale: number): void { this.whole.value = scale < 1 ? 0 : 1; for (const n of this.scaled) n.setResolutionScale(scale); }
 
   /** Strength and threshold for the condition (the original: 0.55 / 1, sunset 0.8). */
   setBloom(strength: number, threshold: number): void {
@@ -398,6 +410,7 @@ export class Post {
 
   render(): void {
     if (this.enabled) {
+      if (this.beams) this.beams.autoUpdate = postU.shafts.value > 0;
       this.pipeline.render();
     } else {
       this.renderer.toneMappingExposure = postU.exposure.value;

@@ -2,7 +2,7 @@
 // a lake, a village, and lenient crest-jumping physics.
 import './style.css';
 import * as THREE from 'three/webgpu';
-import { load, loadCar, prefetch, publicUrl, type CameraData, type CarData } from './data';
+import { get, load, loadCar, prefetch, publicUrl, type CameraData, type CarData } from './data';
 import { BodyLean } from './car/bodyLean';
 import { loadCarModel } from './car/carModel';
 import { Instruments } from './car/instruments';
@@ -19,14 +19,15 @@ import { Recorder } from './hud/recorder';
 import { createWorld, initPhysics } from './sim/physics';
 import { loadCarTuning } from './sim/tuning';
 import { noInput, Vehicle } from './sim/vehicle';
-import { Simulation } from './sim/simulation';
+import { stop, stopped } from './hud/notice';
+import { LONGEST_FRAME, Simulation } from './sim/simulation';
 import { createArcade } from './sim/arcade';
 import { Look } from './look/look';
 import type { ConditionsJson } from './look/conditions';
 import { lampU } from './look/lamps';
 import { postU } from './look/post';
 import { modest, pixelRatio, QUALITY } from './look/quality';
-import { AUTO_DEFAULTS, AutoQuality, discrete, initialRung } from './look/autoQuality';
+import { AUTO_DEFAULTS, AutoQuality, discrete, initialRung, remember, remembered } from './look/autoQuality';
 import { Fx } from './fx/fx';
 import type { FxJson } from './fx/config';
 import { Rain } from './fx/rain';
@@ -86,7 +87,7 @@ const params = new URLSearchParams(location.search);
 const CURTAIN_MS = 14000;
 
 async function loadUint16(path: string): Promise<Uint16Array> {
-  const r = await fetch(publicUrl(path));
+  const r = await get(publicUrl(path));
   if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
   return new Uint16Array(await r.arrayBuffer());
 }
@@ -108,6 +109,11 @@ async function main() {
   const qParam = params.get('quality');
   boot.setProgress(0.15, 'Zündung · Grafik-Engine wird gestartet…', 0.38);
   const { renderer, backend } = await createRenderer(params, !(qParam && QUALITY[qParam]));
+  const lost = renderer.onDeviceLost;
+  renderer.onDeviceLost = (info) => {
+    lost.call(renderer, info);
+    stop('graphics', `${info.api}: ${info.message}`);
+  };
   boot.setProgress(0.42, 'Zündung · Fahrzeugdaten werden geladen…', 0.62);
   const [tuningJson, altaiCourse, ...carList] = await Promise.all([
     load<Record<string, unknown>>('cars_tuning.json'),
@@ -148,7 +154,7 @@ async function main() {
     const menu = new MainMenu(document.body, summaries, prefs, initialWeather, readOdoMeters(), routeSvg, {
       onViewChange: (v) => workshop.setMode(v),
       onSelectCar: async (id, liv) => {
-        await workshop.setCar(carMap[id], liv);
+        await workshop.setCar(carMap[id], liv).catch((e) => console.warn('car', e));
         menu.refresh();
       },
       onSelectLivery: (id, liv) => workshop.setLivery(carMap[id], liv),
@@ -278,7 +284,7 @@ async function runStage(
     if (mark.by === 'earth' && mark.depth > 0) dirt.body.mud = Math.min(1, dirt.body.mud + mark.depth);
     return true;
   };
-  fxEvents.on('impact', (e) => { if (e.hit) beat(e.hit); });
+  fxEvents.on('impact', (e) => { if (e.hit) { carEvents.tell(e.speed); beat(e.hit); } });
   // fences and stones scratch without denting
   const from = new THREE.Vector3();
   fxEvents.on('breakable', (e) => {
@@ -316,7 +322,7 @@ async function runStage(
   }
   weather.onFlash = (far) => fxEvents.emit('lightning', { far });
   fxEvents.on('landing', (e) => { chase.triggerLanding(e.strength); passenger?.jolt(e.strength); driver?.jolt(e.strength); model.cables?.jolt(e.strength); });
-  fxEvents.on('impact', (e) => { chase.triggerImpact(Math.min(e.speed / 60, 1.5)); passenger?.jolt(Math.min(e.speed / 60, 1)); driver?.jolt(Math.min(e.speed / 60, 1)); model.cables?.jolt(Math.min(e.speed / 60, 1.2)); });
+  fxEvents.on('impact', (e) => { if (e.again) return; chase.triggerImpact(Math.min(e.speed / 60, 1.5)); passenger?.jolt(Math.min(e.speed / 60, 1)); driver?.jolt(Math.min(e.speed / 60, 1)); model.cables?.jolt(Math.min(e.speed / 60, 1.2)); });
 
   fxEvents.on('thump', (e) => { if (!e.from) chase.triggerImpact(.15 + .3 * e.strength); });
   fxEvents.on('breakable', (e) => { if (e.sound === 'stone' && !e.other) chase.triggerImpact(.2); });
@@ -346,7 +352,11 @@ async function runStage(
   const ratio = () => pixelRatio(chosenTier(), discrete(gpu));
   renderer.setPixelRatio(ratio());
   /** Chosen by hand the tier stays, but on a slow computer its picture gets coarser here too. */
-  const judge = () => new AutoQuality(initialRung(gpu, innerWidth * innerHeight * ratio() ** 2), AUTO_DEFAULTS, chosenTier(), QUALITY[chosenTier() ?? '']?.least);
+  const screen = () => `${gpu}|${innerWidth}x${innerHeight}@${ratio()}`;
+  const judge = () => {
+    const a = new AutoQuality(initialRung(gpu, innerWidth * innerHeight * ratio() ** 2), AUTO_DEFAULTS, chosenTier(), QUALITY[chosenTier() ?? '']?.least), was = chosenTier() ? null : remembered(screen());
+    return was ? a.resume(was) : a;
+  };
   let auto = pinnedQuality ? null : judge();
   /** The tier is still being looked for, behind the boot screen. */
   const searching = !!auto && !auto.playing;
@@ -433,6 +443,7 @@ async function runStage(
   fx.warmup();
   clouds.warm();
   glazing?.rehearse();
+  dents?.rehearse();
   spareMirrors(scene);
   stirredBy(playground.ripples);
   const hideAgain = searching ? null : showEverything(scene); // auto quality has not chosen yet: see `lift`
@@ -463,7 +474,7 @@ async function runStage(
   camState.free = mouse;
   const pgHud = new PlaygroundHud(document.body);
   fxEvents.on('landing', (e) => pgHud.jolt(e.strength));
-  fxEvents.on('impact', (e) => pgHud.jolt(Math.min(e.speed / 70, 1.1)));
+  fxEvents.on('impact', (e) => { if (!e.again) pgHud.jolt(Math.min(e.speed / 70, 1.1)); });
   const debugHud = new FrameHud(document.body, backend);
   const recorder = new Recorder(document.body, () => ({ backend, gpu, tier: look.qualityName, scale: look.scale, width: innerWidth, height: innerHeight, pixelRatio: renderer.getPixelRatio(), car: carId }));
   let curtain = true;
@@ -625,11 +636,11 @@ async function runStage(
 
   let last = performance.now();
   const curtainEnd = last + CURTAIN_MS;
-  const tick = (now: number) => {
+  const frame = (now: number) => {
     // the first frame may carry a time from before the loading ended: counted backwards, the car would stand still that long
-    const frameMs = Math.max(0, now - last), dt = Math.min(frameMs / 1000, 0.05);
+    const frameMs = Math.max(0, now - last), dt = Math.min(frameMs / 1000, LONGEST_FRAME);
     last = now;
-    if (building) { requestAnimationFrame(tick); return; }
+    if (building) return;
 
     recorder.begin(now);
     const workStart = performance.now();
@@ -651,14 +662,15 @@ async function runStage(
           fx.warmup();
           const hideAgain = showEverything(scene);
           mirror.render(chase.camera, 0, look.freezeShadows, true);
+          behind?.render(renderer, scene, chase.camera, chase.inside, look.freezeShadows, true);
           look.render();
+          glance.draw(look.post.scenePicture, true, true);
           hideAgain();
           rebuilt = false;
         }
         look.render();
       }
       stale = false;
-      requestAnimationFrame(tick);
       return;
     }
     if (actions.has('camera')) {
@@ -729,13 +741,14 @@ async function runStage(
       hands?.update(dt, chase.camera, model.root, chase.inside && mouse.on);
     }
     if (dents?.busy) {
-      dents.step();
+      dents.step(Math.max(5, dt * 200)); // where frames are long, a fixed time would take a second
       // broken lamps are cut again from the bent metal
       if (!dents.busy) glazing?.settle();
     }
     glazing?.step();
     model.root.updateMatrixWorld(true);
-    postU.toCar.value.copy(model.root.matrixWorld).invert();
+    // with the body, which is lifted and leans: a box that stays down would cut a hole into the road
+    model.toBody(postU.toCar.value);
     recorder.done('car');
 
     let maxSlip = 0;
@@ -791,7 +804,6 @@ async function runStage(
       const back = final ? (fx.warmup(), showEverything(scene)) : null;
       void buildAhead(renderer, paint).finally(() => { building = false; });
       back?.();
-      requestAnimationFrame(tick);
       return;
     }
     asked = false;
@@ -818,6 +830,8 @@ async function runStage(
       }
       if (final) {
         final = false;
+        // what the time limit cut short is no finding
+        if (auto.settled) remember(screen(), auto.found);
         lift();
       } else final = curtain && !rebuilt && (auto.settled || now > curtainEnd);
     }
@@ -866,6 +880,18 @@ async function runStage(
       recorder.facts({ x, y, z, kmh: vehicle.speedKmh, gpu: gpuMs, calls: render.drawCalls, ktris: render.triangles / 1000, programs: memory.programs, textures: memory.textures, scale: look.scale });
     }
     recorder.done('rest');
+  };
+  let failed = 0;
+  const tick = (now: number) => {
+    // one bad frame is skipped; when they all are, the game says so instead of standing still
+    try {
+      frame(now);
+      failed = 0;
+    } catch (e) {
+      console.error(e);
+      if (++failed >= 5) stop('broken', e);
+    }
+    if (stopped()) { audioHandle?.sys.setPaused(true); return; }
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -873,10 +899,6 @@ async function runStage(
 
 main().catch((err) => {
   console.error(err);
-  const boot = document.getElementById('boot');
-  if (boot) boot.remove();
-  const pre = document.createElement('pre');
-  pre.id = 'fatal';
-  pre.textContent = String(err?.stack ?? err);
-  document.body.appendChild(pre);
+  document.getElementById('boot')?.remove();
+  stop('gpu' in navigator || document.createElement('canvas').getContext('webgl2') ? 'load' : 'unable', err);
 });

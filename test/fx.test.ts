@@ -24,6 +24,7 @@ function fakeVehicle(): Vehicle {
     up: new THREE.Vector3(0, 1, 0), wheels: [wheel(1.2, -0.7), wheel(1.2, 0.7), wheel(-1.2, -0.7), wheel(-1.2, 0.7)],
     wheelsInContact: 4, rpm: 1000, gear: 1, input: { throttle: 0, brake: 0, steer: 0, digitalSteer: false, handbrake: false },
     t: { maxRpm: 7000 },
+    lost: new THREE.Vector3(),
     get speedKmh() {
       return v.velocity.length() * 3.6;
     },

@@ -416,6 +416,8 @@ export class Fences implements Breaks {
       this.show(p, false);
       const across = Math.abs(v.x * -p.uz + v.z * p.ux) / Math.max(speed, .1), kept = 1 - (isMark(p.kind) ? MARK_COST : COST) * (.33 + .67 * across), slow = car.body.linvel();
       car.body.setLinvel({ x: slow.x * kept, y: slow.y, z: slow.z * kept }, true);
+      car.lost.x += slow.x * (kept - 1);
+      car.lost.z += slow.z * (kept - 1);
       this.burst(p, was, car);
       this.tell(p, speed, false);
       this.onBroken?.({ what: 'fence', x: p.x, z: p.z, at: [c.x, c.y, c.z], v: [v.x, v.y, v.z] });

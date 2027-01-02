@@ -351,7 +351,9 @@ export class Arcade implements ArcadeLayer {
     const A = v.a;
     const In = v.input;
     this.upsideDownTime = v.up.y < 0.3 ? this.upsideDownTime + dt : 0;
-    const trying = (In.throttle > 0.5 || In.brake > 0.5) && !In.handbrake;
+    // shifting by hand, one pedal drives and the other only holds the car; the automatic reverses with the brake
+    const drives = v.transmission === 'manual' ? (v.gear < 0 ? In.brake : In.throttle) : Math.max(In.throttle, In.brake);
+    const trying = drives > 0.5 && !In.handbrake;
     this.stuckTime = trying && v.speedKmh < A.stuck_speed_kmh ? this.stuckTime + dt : 0;
     if (this.upsideDownTime > A.auto_recover_s || this.stuckTime > A.auto_recover_s) this.recover(v, false);
   }

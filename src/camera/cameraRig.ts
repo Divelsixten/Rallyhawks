@@ -377,15 +377,17 @@ export class CameraRig {
     if (dt > 0) {
       const kY = 105;
       const dY = 14.5;
-      const aY = -kY * this.joltY - dY * this.joltVelY;
-      this.joltVelY += aY * dt;
-      this.joltY = clamp(this.joltY + this.joltVelY * dt, -0.75, 0.35);
 
       const kP = 92;
       const dP = 13.0;
-      const aP = -kP * this.joltPitch - dP * this.joltPitchVel;
-      this.joltPitchVel += aP * dt;
-      this.joltPitch = clamp(this.joltPitch + this.joltPitchVel * dt, -0.09, 0.06);
+      // a long frame in parts: in one go the springs would swing up instead of calming down
+      const parts = Math.ceil(dt / 0.034), h = dt / parts;
+      for (let i = 0; i < parts; i++) {
+        this.joltVelY += (-kY * this.joltY - dY * this.joltVelY) * h;
+        this.joltY = clamp(this.joltY + this.joltVelY * h, -0.75, 0.35);
+        this.joltPitchVel += (-kP * this.joltPitch - dP * this.joltPitchVel) * h;
+        this.joltPitch = clamp(this.joltPitch + this.joltPitchVel * h, -0.09, 0.06);
+      }
     }
 
     // 5. Perlin noise shake (wheel slip, surface roughness, engine RPM)

@@ -67,10 +67,23 @@ const HASHES: Record<string, string> = typeof __PUBLIC_HASHES__ === 'object' && 
  * redeploy that changes the file changes the URL, so the browser's cached copy (GitHub Pages: 10 minutes) can't be
  * served in its place, and an unchanged file keeps its cache.
  */
+/** Fetch a file of the game. A line that drops for a moment gets a second chance. */
+export async function get(url: string): Promise<Response> {
+  for (let tries = 0; ; tries++) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return r;
+      if (tries || r.status < 500) throw Object.assign(new Error(`${url}: HTTP ${r.status}`), { final: true });
+    } catch (e) {
+      if (tries || (e as { final?: boolean }).final) throw e;
+    }
+    await new Promise((f) => setTimeout(f, 700));
+  }
+}
+
 /** The pixels of a picture that holds data, not colours to look at. */
 export async function imagePixels(path: string): Promise<{ data: Uint8Array; width: number; height: number }> {
-  const answer = await fetch(publicUrl(path));
-  if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
+  const answer = await get(publicUrl(path));
   const image = await createImageBitmap(await answer.blob(), { colorSpaceConversion: 'none' }), { width, height } = image;
   const pen = new OffscreenCanvas(width, height).getContext('2d')!;
   pen.drawImage(image, 0, 0);
@@ -95,8 +108,7 @@ export const glbUrl = (path: string) => (GLB_GZ ? `${publicUrl(path)}`.replace(/
 /** Load a GLB from public/ (e.g. `assets/cars/swift.glb`) with this loader: unpacked from gzip in a build. */
 export async function loadGlb<T>(loader: { loadAsync(url: string): Promise<T>; parseAsync(data: ArrayBuffer, path: string): Promise<T> }, path: string): Promise<T> {
   if (!GLB_GZ) return loader.loadAsync(publicUrl(path));
-  const r = await fetch(glbUrl(path));
-  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+  const r = await get(glbUrl(path));
   let data = await r.arrayBuffer();
   // still gzip (the usual case: served as application/gzip), unless a server sent it with Content-Encoding: gzip
   const b = new Uint8Array(data, 0, 2);
@@ -121,11 +133,9 @@ export function prefetch(path: string): void {
 export function load<T>(file: string): Promise<T> {
   let p = cache.get(file);
   if (!p) {
-    p = fetch(publicUrl(`data/${file}`)).then((r) => {
-      if (!r.ok) throw new Error(`data/${file}: HTTP ${r.status}`);
-      return r.json();
-    });
+    p = get(publicUrl(`data/${file}`)).then((r) => r.json());
     cache.set(file, p);
+    p.catch(() => cache.delete(file));
   }
   return p as Promise<T>;
 }
