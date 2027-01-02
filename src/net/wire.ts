@@ -23,6 +23,8 @@ export interface CarState {
   rpm: number;
   throttle: number;
   brake: boolean; lights: boolean; reverse: boolean;
+  /** For what its driver does with his hands; older pages do not send it. */
+  handbrake: boolean; gear: number;
   /** It was put somewhere else: nothing may slide there. Counts up. */
   jump: number;
   lap: number;
@@ -36,7 +38,7 @@ const i16 = (v: number, scale: number) => Math.max(-32767, Math.min(32767, Math.
 export function packState(c: CarState): ArrayBuffer {
   const out = new ArrayBuffer(STATE_BYTES), d = new DataView(out);
   d.setUint8(0, c.id);
-  d.setUint8(1, (c.brake ? 1 : 0) | (c.lights ? 2 : 0) | (c.reverse ? 4 : 0));
+  d.setUint8(1, (c.brake ? 1 : 0) | (c.lights ? 2 : 0) | (c.reverse ? 4 : 0) | (c.handbrake ? 8 : 0) | Math.min(7, Math.max(0, c.gear + 1)) << 4);
   d.setUint8(2, c.jump & 255);
   d.setUint8(3, Math.min(255, c.lap));
   d.setFloat64(4, c.time, true);
@@ -66,7 +68,7 @@ export function unpackState(b: ArrayBuffer): CarState | null {
     steer: d.getInt16(44, true) / 10000,
     omega: [0, 1, 2, 3].map((i) => d.getInt16(46 + 2 * i, true) / 50) as CarState['omega'],
     throttle: d.getUint8(54) / 255, rpm: d.getUint8(55) / 255 * 12000,
-    brake: !!(flags & 1), lights: !!(flags & 2), reverse: !!(flags & 4),
+    brake: !!(flags & 1), lights: !!(flags & 2), reverse: !!(flags & 4), handbrake: !!(flags & 8), gear: (flags >> 4 & 7) - 1,
     s: d.getFloat32(56, true), best: d.getFloat32(60, true),
   };
   const fine = l > .5 && [c.time, c.x, c.y, c.z, c.s, c.best].every(Number.isFinite) && Math.abs(c.x) < 1e4 && Math.abs(c.y) < 1e4 && Math.abs(c.z) < 1e4;

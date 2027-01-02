@@ -3,7 +3,10 @@ import { expect, it, vi } from 'vitest';
 import { Matrix4, Quaternion, Vector3, type Mesh, type Object3D, type SkinnedMesh } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { bend, Driver } from '../src/car/driver';
+import { bend, Driver, type Driving } from '../src/car/driver';
+import { gaze } from '../src/car/gaze';
+import type { Road } from '../src/sim/road';
+import { REACH } from '../src/car/grips';
 import { setShape, SHAPE } from '../src/car/shape';
 
 const load = async (path: string): Promise<Object3D> => {
@@ -22,14 +25,23 @@ it('bends a limb in the middle, and lengthens one that is too short', () => {
   expect(bend(from, to.set(0, 0, .66), .3, .3, new Vector3(0, -1, 0), joint)).toBeCloseTo(1.1, 2);
 });
 
+const calm: Driving = { wheel: 0, ahead: 0, right: 0, throttle: 0, brake: 0, gear: 1, handbrake: false, inside: false, look: { yaw: 0, pitch: 0 } };
+/** The same accidents every time. */
+const dice = () => { let seed = 7; return () => (seed = seed * 16807 % 2147483647) / 2147483647; };
+const run = (d: Driver, seconds: number, o: Partial<Driving> | ((t: number) => Partial<Driving>) = {}, each?: (t: number) => void) => {
+  for (let i = 0; i < Math.round(seconds * 60); i++) { d.update(1 / 60, { ...calm, ...(typeof o === 'function' ? o(i / 60) : o) }); each?.(i / 60); }
+};
+const place = (o: Object3D) => new Vector3().setFromMatrixPosition(o.matrixWorld);
+
 it('keeps both hands on the wheel wherever it is turned, and without the helmet before the eyes', async () => {
   const d = new Driver(await load('public/assets/driver.glb'));
   for (const wheel of [-4.5, -1.4, -.5, 0, .7, 1.4, 4.5]) {
-    d.update(.016, wheel, -8, 6, 1, 0, true);
+    run(d, 1.2, { wheel, ahead: -8, right: 6, throttle: 1, inside: true });
+    expect(d.slip).toHaveLength(2);
     for (const far of d.slip) expect(far).toBeLessThan(.002);
   }
   expect(d.root.getObjectByName('helmet')!.visible).toBe(false);
-  d.update(.016, 0, 0, 0, 0, 0, false);
+  run(d, .02);
   expect(d.root.getObjectByName('helmet')!.visible).toBe(true);
 });
 
@@ -39,7 +51,8 @@ it('closes his hands round the rim of either car, the thumbs lying on it', async
     for (const id of ['vaz2108', 'fulvia'] as const) {
       setShape(id);
       const d = new Driver(await load('public/assets/driver.glb')), { at, tilt, rim, thick } = SHAPE.wheel, suit = d.root.children[0].getObjectByName('driver') as SkinnedMesh;
-      d.update(.016, 0, 0, 0, 0, 0, true);
+      d.hands.left.angle = d.hands.right.angle = 0;
+      d.update(0, calm);
       d.root.updateMatrixWorld(true);
       flat.makeRotationZ(tilt).setPosition(...at).invert().multiply(suit.matrixWorld);
       const { position, skinIndex, skinWeight } = suit.geometry.attributes;
@@ -75,8 +88,10 @@ it('keeps his wrists nearly straight, also with a hand up on the wheel', async (
       figure.updateMatrixWorld(true);
       // which way the back of each hand runs, as its bone sees it
       const hands = ['L', 'R'].map((s) => new Vector3(0, -.98, .2).normalize().applyQuaternion(figure.getObjectByName('Hand' + s)!.getWorldQuaternion(q).invert())), d = new Driver(figure);
-      for (let wheel = -4.5; wheel <= 4.5; wheel += .05) {
-        d.update(.016, wheel, 0, 0, 0, 0, true);
+      // both hands all the way they are willing to go on the rim
+      for (let up = REACH.down; up <= REACH.up; up += .05) {
+        d.hands.left.up = d.hands.right.up = up;
+        d.update(0, calm);
         d.root.updateMatrixWorld(true);
         ['L', 'R'].forEach((s, i) => {
           const [elbow, wrist] = ['ForeArm', 'Hand'].map((n) => d.root.getObjectByName(n + s)!), bent = at(wrist).sub(at(elbow)).angleTo(hands[i].clone().applyQuaternion(wrist.getWorldQuaternion(q)));
@@ -84,7 +99,7 @@ it('keeps his wrists nearly straight, also with a hand up on the wheel', async (
           // the left elbow does not go through the door
           if (s === 'L') expect(at(elbow).z, id).toBeGreaterThan(SHAPE.hips[2] - SHAPE.build.room - .005);
           // and no hand jumps
-          if (wheel > -4.5) expect(Math.abs(bent - last[i])).toBeLessThan(.12);
+          if (up > REACH.down) expect(Math.abs(bent - last[i])).toBeLessThan(.12);
           last[i] = bent;
         });
       }
@@ -119,7 +134,7 @@ it('sits with his helmet below the roof of either car, however he is thrown abou
         }
       });
       for (const [ahead, right] of [[0, 0], [-9, 0], [5, 0], [0, 8], [0, -8]]) {
-        for (let i = 0; i < 60; i++) d.update(.016, 0, ahead, right, 0, 0, false);
+        run(d, 1, { ahead, right });
         for (const far of d.slip) expect(far, id).toBeLessThan(.002);
         d.root.updateMatrixWorld(true);
         let room = 9, over = 0;
@@ -136,4 +151,109 @@ it('sits with his helmet below the roof of either car, however he is thrown abou
       }
     }
   } finally { setShape('vaz2108'); }
+});
+
+it('steers one hand after the other, far round too, and comes back to rest', async () => {
+  const d = new Driver(await load('public/assets/driver.glb'), dice()), { left, right } = d.hands;
+  let none = 0, grips = 0, was = [1, 1];
+  const hand = ['HandL', 'HandR'].map((n) => d.root.getObjectByName(n)!), last = hand.map(() => new Vector3());
+  let fastest = 0;
+  run(d, 1);
+  d.root.updateMatrixWorld(true);
+  hand.forEach((h, i) => last[i].copy(place(h)));
+  // to the lock in a second, held, and back
+  run(d, 6, (t) => ({ wheel: 4.5 * Math.min(1, t) * (t > 3 ? Math.max(0, 1 - (t - 3)) : 1) }), () => {
+    if (!left.holds && !right.holds) none++;
+    [left.way, right.way].forEach((w, i) => { if (w < was[i]) grips++; was[i] = w; });
+    d.root.updateMatrixWorld(true);
+    hand.forEach((h, i) => { fastest = Math.max(fastest, place(h).distanceTo(last[i]) * 60); last[i].copy(place(h)); });
+  });
+  expect(none).toBe(0);
+  expect(grips).toBeGreaterThan(3);
+  expect(fastest).toBeLessThan(5); // m/s: nobody's hand jumps
+  run(d, 4);
+  expect(left.up).toBeGreaterThan(right.up);
+  expect(Math.abs(left.up - left.home)).toBeLessThan(.15);
+  expect(Math.abs(right.up - right.home)).toBeLessThan(.15);
+});
+
+it('shifts and pulls the handbrake with his right hand on the lever, while the left one steers', async () => {
+  try {
+    for (const id of ['vaz2108', 'fulvia'] as const) {
+      setShape(id);
+      const d = new Driver(await load('public/assets/driver.glb'), dice()), { controls } = SHAPE, grip = d.root.getObjectByName('GripR')!;
+      const near = (p: readonly [number, number, number]) => { d.root.updateMatrixWorld(true); return place(grip).distanceTo(new Vector3(...p)); };
+      run(d, 1);
+      let nearest = 9, pulled = 0;
+      run(d, .6, { gear: 2 }, () => { nearest = Math.min(nearest, near(controls.gear.grip)); pulled = Math.max(pulled, d.moves.gear); });
+      expect(nearest, id).toBeLessThan(.03);
+      expect(pulled).toBeGreaterThan(.1);
+      run(d, 1, { gear: 2 });
+      expect(d.hands.right.holds).toBe(true);
+      run(d, 1, { gear: 2, handbrake: true }, () => expect(d.hands.left.holds).toBe(true));
+      expect(d.moves.handbrake).toBeCloseTo(controls.handbrake.throw, 5);
+      // it goes with the lever, which comes up by a few centimetres
+      expect(near(controls.handbrake.grip), id).toBeLessThan(.07);
+      run(d, 1, { gear: 2 });
+      expect(d.hands.right.holds).toBe(true);
+      expect(d.moves.handbrake).toBe(0);
+    }
+  } finally { setShape('vaz2108'); }
+});
+
+it('has his feet on the pedals, with the heels on the floor', async () => {
+  try {
+    for (const id of ['vaz2108', 'fulvia'] as const) {
+      setShape(id);
+      const d = new Driver(await load('public/assets/driver.glb'), dice()), { controls } = SHAPE, suit = d.root.children[0].getObjectByName('driver') as SkinnedMesh, { skinIndex, skinWeight } = suit.geometry.attributes, p = new Vector3();
+      const sole = (side: 'L' | 'R', pad: readonly [number, number, number]) => {
+        const foot = suit.skeleton.bones.findIndex((b) => b.name === 'Foot' + side);
+        d.root.updateMatrixWorld(true);
+        let low = 9, near = 9;
+        for (let i = 0; i < skinIndex.count; i++) {
+          if (skinIndex.getX(i) !== foot || skinWeight.getX(i) < .9) continue;
+          suit.getVertexPosition(i, p).applyMatrix4(suit.matrixWorld);
+          low = Math.min(low, p.y);
+          near = Math.min(near, p.distanceTo(new Vector3(...pad)));
+        }
+        return { low: low - controls.floor, near };
+      };
+      for (const [o, side, pad] of [[{ throttle: .5 }, 'R', controls.gas.pad], [{ brake: 1 }, 'R', controls.brake.pad], [{}, 'L', controls.rest]] as const) {
+        run(d, 1, o);
+        const s = sole(side, pad);
+        expect(s.near, `${id} ${side}`).toBeLessThan(.05);
+        expect(Math.abs(s.low), `${id} ${side}`).toBeLessThan(.05);
+      }
+    }
+  } finally { setShape('vaz2108'); }
+});
+
+it('is thrown outwards, braces himself, and turns his head before the wheel turns', async () => {
+  const d = new Driver(await load('public/assets/driver.glb'), dice());
+  run(d, 1);
+  let most = 0;
+  run(d, .5, { right: 8 }, () => { most = Math.min(most, d.eyes.z); });
+  expect(most).toBeLessThan(-.015);
+  run(d, 1.5, { right: 8 });
+  expect(d.eyes.z).toBeGreaterThan(most * .7);
+  for (const k of ['x', 'y', 'z'] as const) expect(Math.abs(d.eyes[k])).toBeLessThan(.12);
+  // braking, he goes forward, and his head goes along
+  let ahead = 0;
+  run(d, 1);
+  run(d, .5, { ahead: -8 }, () => { ahead = Math.max(ahead, d.eyes.x); });
+  expect(ahead).toBeGreaterThan(.015);
+  run(d, 1);
+  run(d, .5, { look: { yaw: .5, pitch: 0 } });
+  expect(d.eyes.yaw).toBeGreaterThan(.3);
+});
+
+it('looks into the bend before he is there, either way round the lap, and where he slides off the road', () => {
+  // straight on for 50 m, then a bend to the right (+z) of 40 m radius
+  const road = { pose: (s: number) => ({ position: s < 50 ? new Vector3(s, 0, 0) : new Vector3(50 + 40 * Math.sin((s - 50) / 40), 0, 40 - 40 * Math.cos((s - 50) / 40)), yawDeg: 0 }) } as unknown as Road;
+  const look = (s: number, forward: Vector3, velocity: Vector3, off = 0) => gaze(road, road.pose(s, 1).position, forward, velocity, s, off, { yaw: 0, pitch: 0 }).yaw, ahead = new Vector3(1, 0, 0), fast = new Vector3(25, 0, 0);
+  expect(look(10, ahead, fast)).toBeCloseTo(0, 2);
+  expect(look(45, ahead, fast)).toBeGreaterThan(.1);
+  expect(look(45, ahead, new Vector3())).toBe(0);
+  expect(look(40, ahead.clone().negate(), fast.clone().negate())).toBeCloseTo(0, 2);
+  expect(look(10, ahead, new Vector3(15, 0, 9), 20)).toBeCloseTo(Math.atan2(9, 15), 2);
 });

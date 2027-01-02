@@ -168,7 +168,7 @@ export class Field {
       const { rival: r } = f;
       if (!r.state) continue;
       r.show(dt);
-      f.look?.update(r.state, r.position, r.quaternion, r.wheels, camera.position, this.o.ground, dark);
+      f.look?.update(r.state, r.position, r.quaternion, r.wheels, camera.position, this.o.ground, dark, dt);
       this.name(f, camera);
       this.hum(f, dt);
     }

@@ -6,7 +6,7 @@ import * as THREE from 'three/webgpu';
 import type { CameraData } from '../data';
 import type { Surface } from '../sim/tuning';
 import { kmh } from '../ue';
-import { Cockpit } from './cockpit';
+import { Cockpit, type Neck } from './cockpit';
 import { CameraRig, computeDynamicFov, smoothDamp, type SpringState1D } from './cameraRig';
 
 /** UE FMath::FInterpTo. */
@@ -50,6 +50,8 @@ export interface CarState {
   free?: { yaw: number; pitch: number };
   /** Acceleration (m/s²) ahead and to the right, as felt in the car. */
   accel?: { ahead: number; right: number };
+  /** How the driver holds his head (car/driver.ts). */
+  neck?: Neck;
 }
 
 export interface LensTelemetry {
@@ -261,7 +263,7 @@ export class ChaseCamera {
     if (this.inside && this.seat) {
       const f = car.forward, v = car.velocity, along = f.x * v.x + f.z * v.z;
       this.cockpit.place(dt, this.camera, this.seat, {
-        ahead: car.accel?.ahead ?? 0, right: car.accel?.right ?? 0, speedKmh, yawRateDeg: car.yawRateDeg ?? 0, rig: rigOut, free: car.free,
+        ahead: car.accel?.ahead ?? 0, right: car.accel?.right ?? 0, speedKmh, yawRateDeg: car.yawRateDeg ?? 0, rig: rigOut, free: car.free, neck: car.neck,
         drift: along > 1 ? Math.atan2(f.x * v.z - f.z * v.x, along) * 180 / Math.PI : 0,
       });
     }
