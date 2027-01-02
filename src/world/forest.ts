@@ -17,6 +17,7 @@ import { U } from '../look/uniforms';
 import type { PathIndex, Station } from './course';
 import { barkPhoto, foliageAtlas, mipChain, pictureTexture } from './foliage';
 import { WAYS, type Felling, type Solid } from './felling';
+import { groveAt } from './grove';
 import { mulberry32, noise, sat } from './relief';
 import { HALF_WORLD } from './terrain';
 import { BIRCH, LARCH, SNAG, TREES, VIEWS, frame, portraits, treeGeometry, type Detail } from './trees';
@@ -48,6 +49,12 @@ export interface Tree {
   fall?: number;
 }
 
+/** Some birches are young, and some hang down to the ground where there is room for it. */
+function birchAt(x: number, z: number, gap: number, or: number): number {
+  const k = ((Math.imul(Math.round(x * 8), 73856093) ^ Math.imul(Math.round(z * 8), 19349663)) >>> 8 & 1023) / 1024;
+  return k < .14 ? 11 : k < .42 && gap > 5 ? 10 : or;
+}
+
 /** The same trees for every player, with a collider wherever a car can get to. */
 export function plantForest(height: Height, roads: PathIndex[], rng: () => number, rapier: typeof RAPIER, world: RAPIER.World,
   avenue: { loop: Station[]; rows: [number, number, number][] }): Tree[] {
@@ -63,9 +70,11 @@ export function plantForest(height: Height, roads: PathIndex[], rng: () => numbe
     const open = sat(1.25 - wood) * .55 + sat(1 - gap / 14) * .3, group = noise(x / 38 + 9, z / 38), pick = own(), which = own();
     let variant = which < .5 ? 0 : 1;
     if (pick < .035) variant = 7;
-    else if (pick < .05 + open * .42) variant = which < .5 ? 5 : 6;
+    else if (pick < .05 + open * .42) variant = birchAt(x, z, gap, which < .5 ? 5 : 6);
     else if (pick < .2 + open * .55) variant = 2;
     else if (group > .56) variant = which < .55 ? 3 : 4;
+    // the deep wood is dark: no birches, and old ragged trees between the full ones
+    if (groveAt(roads[0].nearest(x, z)) > .5) variant = TREES[variant].kind === BIRCH ? 9 : variant === 1 || variant > 2 && variant < 5 ? 8 : variant;
     const o = TREES[variant];
     let scale = .68 + size * .58;
     if (o.foot < 2 && o.kind !== SNAG) scale = Math.min(scale, (gap + .5) / o.reach); // no boughs in the driver's face
@@ -74,10 +83,23 @@ export function plantForest(height: Height, roads: PathIndex[], rng: () => numbe
     trees.push(tree);
     if (gap < 40) tree.solid = world.createCollider(rapier.ColliderDesc.cylinder(2, Math.max(.1, o.trunk * scale)).setTranslation(x, h + 1.8, z));
   }
+  // its young trees, which fill the space between floor and crowns
+  const young = mulberry32(2203), deep = avenue.loop.filter((s) => groveAt({ dist: 0, s: s.s }) > .2), old = trees.filter((t) => groveAt(roads[0].nearest(t.x, t.z)) > 0);
+  for (let i = 0; i < 2400; i++) {
+    const s = deep[Math.floor(young() * deep.length)], out = (young() < .5 ? -1 : 1) * (s.half + 2.2 + young() ** .9 * 44), x = s.x - s.tz * out, z = s.z + s.tx * out, size = young(), lanky = young() < .4, yaw = young() * 6.283, tone = .8 + young() * .3;
+    const gap = Math.min(...roads.map((r) => { const q = r.nearest(x, z); return q.dist - q.half; })), variant = lanky ? 9 : 2, o = TREES[variant];
+    // low beside the road, so that the next bend stays in sight
+    const scale = Math.min(lanky ? .5 + size * .9 : .16 + size ** 2 * .5, (gap + .3) / o.reach, gap * .5 / o.tall + .12), tall = o.tall * scale;
+    if (gap < 1.8 || lanky && gap < 5 || old.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < (.5 + tall * .22) ** 2)) continue;
+    const y = height(x, z), tree: Tree = { x, y: y - .05, z, yaw, scale, stretch: .9 + size * .3, tone, lean: (young() - .5) * .12, variant };
+    trees.push(tree);
+    old.push(tree);
+    if (tall > 2.5) tree.solid = world.createCollider(rapier.ColliderDesc.cylinder(Math.min(2, tall / 2), Math.max(.05, o.trunk * scale)).setTranslation(x, y + Math.min(2, tall / 2) - .1, z));
+  }
   // windbreaks: rows of birches planted along the open road
   for (const [from, to, side] of avenue.rows) avenue.loop.forEach((s, i) => {
     if (s.s < from || s.s > to || i % 2 || own() < .14) return;
-    const out = side * (s.half + 5.6 + own() * .9), x = s.x - s.tz * out, z = s.z + s.tx * out, variant = own() < .65 ? 5 : 6, scale = .82 + own() * .4;
+    const out = side * (s.half + 5.6 + own() * .9), x = s.x - s.tz * out, z = s.z + s.tx * out, variant = birchAt(x, z, 6, own() < .65 ? 5 : 6), scale = .82 + own() * .4;
     if (roads.some((r) => { const q = r.nearest(x, z); return q.dist - q.half < 4.6; })) return;
     const y = height(x, z);
     const tree: Tree = { x, y: y - .12, z, yaw: own() * 6.283, scale, stretch: .95 + own() * .3, tone: .85 + own() * .3, lean: (own() - .5) * .08, variant };
@@ -90,7 +112,7 @@ export function plantForest(height: Height, roads: PathIndex[], rng: () => numbe
     if (y < 1.1 || noise(x / 52 + 3, z / 52 + 8) < .56 + pick * .14) continue;
     const gap = Math.min(...roads.map((r) => { const q = r.nearest(x, z); return q.dist - q.half; }));
     if (gap < 4.4 || trees.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < 9)) continue;
-    const variant = pick < .1 ? 3 : pick < .6 ? 5 : 6, scale = .62 + size * .55;
+    const variant = pick < .1 ? 3 : birchAt(x, z, 9, pick < .6 ? 5 : 6), scale = .62 + size * .55;
     const tree: Tree = { x, y: y - .12, z, yaw, scale, stretch: .9 + own() * .3, tone: .85 + own() * .3, lean: (own() - .5) * .1, variant };
     trees.push(tree);
     if (gap < 40) tree.solid = world.createCollider(rapier.ColliderDesc.cylinder(2, Math.max(.1, TREES[variant].trunk * scale)).setTranslation(x, y + 1.8, z));
@@ -371,7 +393,7 @@ export class Forest {
       this.around = near;
       this.far.fill(this.trees.filter((t) => from(t) > reach.mid * .8 - SLACK), moved);
       this.back.fill(near.filter((t) => from(t) < reach.mid + SLACK), moved);
-      this.shade.forEach((c, v) => c.fill(near.filter((t) => t.variant === v && shadow(t) < reach.shade + SLACK), moved));
+      this.shade.forEach((c, v) => c.fill(near.filter((t) => t.variant === v && shadow(t) < (TREES[v].tall * t.scale < 3 ? Math.min(45, reach.shade) : reach.shade) + SLACK), moved));
     }
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);

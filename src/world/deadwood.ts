@@ -8,6 +8,7 @@ import type { PathIndex } from './course';
 import { LOOSE, type Boulder, type Boulders } from './boulders';
 import { bedded, type Stone, type Stones } from './stones';
 import { forestAt } from './forest';
+import { groveAt } from './grove';
 import { mulberry32, noise } from './relief';
 import { HALF_WORLD } from './terrain';
 
@@ -99,6 +100,7 @@ export class Deadwood {
       const h = height(x, z), free = gap(x, z);
       if (forestAt(x, z, h) < .25 + c * .4 || free < 2.6) continue;
       o.scale.setScalar(1);
+      if (pick < .6 && groveAt(roads[0].nearest(x, z)) > .3) continue; // understorey.ts
       if (pick < .3) {
         const s = .7 + a * .75, dx = Math.cos(yaw) * 3 * s, dz = -Math.sin(yaw) * 3 * s;
         if (Math.min(gap(x + dx, z + dz), gap(x - dx, z - dz)) < 2.2) continue;

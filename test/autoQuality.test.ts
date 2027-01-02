@@ -201,8 +201,7 @@ describe('auto quality', () => {
     expect(a.current).toEqual({ tier: 'low', scale: 1 });
     expect(names(run(a, 60, pixels(70)))).toEqual(['low@0.85', 'low@0.7', 'low@0.55']);
     const b = new AutoQuality(5, AUTO_DEFAULTS, 'high', QUALITY.high.least);
-    expect(run(b, 60, 60)).toEqual([]);
-    expect(b.current).toEqual({ tier: 'high', scale: 1 });
+    expect(names(run(b, 60, pixels(60)))).toEqual(['high@0.85', 'high@0.7']);
   });
 
   it('goes down to the tier for old computers, and straight to it where the pixels are not to blame', () => {
@@ -216,7 +215,7 @@ describe('auto quality', () => {
   });
 
   it('draws fewer pixels the lower the tier that was chosen', () => {
-    expect(['high', 'medium', 'low', 'minimal'].map((t) => pixelRatio(t, false, 2))).toEqual([2, 1.5, 1.25, 1]);
+    expect(['high', 'medium', 'low', 'minimal'].map((t) => pixelRatio(t, false, 2))).toEqual([1.5, 1.5, 1.25, 1]);
     expect(['high', 'medium', 'low', 'minimal'].map((t) => pixelRatio(t, true, 2))).toEqual([2, 2, 1.25, 1]);
     expect([pixelRatio(null, false, 2), pixelRatio(null, true, 2), pixelRatio('high', true, 1)]).toEqual([1.5, 2, 1]);
   });

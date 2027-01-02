@@ -7,7 +7,7 @@ import {
 import { airU } from '../look/airLight';
 import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
-import { TILE, foliageAtlas, pictureTexture, tileUV } from './foliage';
+import { fronds } from './woodsArt';
 import { mulberry32 } from './relief';
 import {
   Field, GroundIndex, TileLayer, belowLens, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean, rangeFade,
@@ -70,13 +70,13 @@ class Sprout {
     }
   }
 
-  /** A fern frond out of the foliage atlas, in `steps` pieces along an arch. */
-  frond(yaw: number, long: number, wide: number, rise: number, tile: number, c: Colour, y = 0) {
-    const u = Math.cos(yaw), v = Math.sin(yaw), steps = this.close ? 2 : 1;
+  /** A fern frond, one of two pictures (woodsArt.ts), in `steps` pieces along an arch. */
+  frond(yaw: number, long: number, wide: number, rise: number, which: number, c: Colour, y = 0) {
+    const u = Math.cos(yaw), v = Math.sin(yaw), steps = this.close ? 3 : 1;
     let last = -1;
     for (let i = 0; i <= steps; i++) {
       const f = i / steps, x = long * f * (1 - f * .15), h = y + rise * (this.close ? Math.sin(f * 2.4) * 1.1 : f * .75), shade = .45 + .7 * f, tint = c.map((q) => q * shade) as Colour;
-      const row = [-1, 0, 1].map((q) => this.point(u * x - v * wide * q, h - Math.abs(q) * wide * .3, v * x + u * wide * q, tint, tileUV(tile, .015 + .965 * f, .5 + q * .47)));
+      const row = [-1, 0, 1].map((q) => this.point(u * x - v * wide * q, h - Math.abs(q) * wide * .3, v * x + u * wide * q, tint, [.01 + .98 * f, (which + .5 + q * .47) / 2]));
       if (last >= 0) for (const k of [0, 1]) this.index.push(last + k, row[k], last + k + 1, last + k + 1, row[k], row[k + 1]);
       last = row[0];
     }
@@ -114,40 +114,72 @@ const umbels = (petal: Colour, height: number, size: number, leaf: Colour) => (s
   });
 };
 
-interface Herb { wood: boolean; weight: number; grow: (s: Sprout) => void }
+/** On the steppe, singly under the trees, or the low carpet that leaves hardly any forest floor to be seen. */
+type Where = 'steppe' | 'wood' | 'floor';
+interface Herb { where: Where; weight: number; grow: (s: Sprout) => void }
 const HERBS: Herb[] = [
-  { wood: false, weight: 3, grow: umbels([.56, .53, .45], .5, .05, GREEN) }, // yarrow
-  { wood: false, weight: 7, grow: umbels([.56, .39, .035], .55, .055, [.13, .16, .05]) }, // yellow bedstraw
-  { wood: false, weight: 3, grow: spike([.13, .085, .27], [.2, .14, .33], .6) }, // meadow sage
-  { wood: false, weight: 1.5, grow: (s) => { // globe thistle
+  { where: 'steppe', weight: 3, grow: umbels([.56, .53, .45], .5, .05, GREEN) }, // yarrow
+  { where: 'steppe', weight: 7, grow: umbels([.56, .39, .035], .55, .055, [.13, .16, .05]) }, // yellow bedstraw
+  { where: 'steppe', weight: 3, grow: spike([.13, .085, .27], [.2, .14, .33], .6) }, // meadow sage
+  { where: 'steppe', weight: 1.5, grow: (s) => { // globe thistle
     for (let i = 0; i < (s.close ? 7 : 2); i++) s.thorny(i * 2.4 + s.r(), .2 + s.r() * .16, .1 + s.r() * .16, [.14, .17, .1]);
     tuft(s, 3, .18, (x, z) => { const h = .6 + s.r() * .4; s.stalk(x, z, h, .008, SILVER); s.head(x, h, z, .038, .034, [.17, .2, .36]); if (s.close) s.head(x, h, z, .038, -.034, [.1, .13, .24]); });
   } },
-  { wood: false, weight: 5, grow: (s) => { // wormwood: a low silver cushion
+  { where: 'steppe', weight: 5, grow: (s) => { // wormwood: a low silver cushion
     for (let i = 0; i < (s.close ? 26 : 5); i++) s.blade(0, .02, 0, i * 2.4, .1 + s.r() * .22, .011 * (s.close ? 1 : 4), .14 + s.r() * .32, [.15, .17, .115]);
   } },
-  { wood: true, weight: 5, grow: (s) => { // fern
-    const n = s.close ? 8 : 4, size = .7 + s.r() * .45, c: Colour = s.r() < .05 ? [.27, .19, .06] : [.105, .16, .05];
-    for (let i = 0; i < n; i++) s.frond(i / n * 6.283 + s.r() * .4, size * (.8 + s.r() * .35), size * (s.close ? .2 : .23), size * (.4 + s.r() * .25), TILE.larch, c);
+  { where: 'wood', weight: 5, grow: (s) => { // fern
+    const n = s.close ? 9 : 5, size = .6 + s.r() * .4, c: Colour = s.r() < .05 ? [2.2, 1.1, .8] : [1.5, 1.45, 1.3];
+    for (let i = 0; i < n; i++) s.frond(i / n * 6.283 + s.r() * .4, size * (.8 + s.r() * .35), size * (s.close ? .13 : .18), size * (.35 + s.r() * .4), i % 2, c);
   } },
-  { wood: true, weight: .35, grow: spike([.33, .1, .18], [.36, .17, .2], .95) }, // fireweed
-  { wood: true, weight: .9, grow: umbels([.42, .42, .35], .8, .06, [.1, .15, .045]) }, // cow parsley
+  { where: 'wood', weight: .35, grow: spike([.33, .1, .18], [.36, .17, .2], .95) }, // fireweed
+  { where: 'wood', weight: .9, grow: umbels([.42, .42, .35], .8, .06, [.1, .15, .045]) }, // cow parsley
+  { where: 'floor', weight: 4, grow: (s) => { // cushions of moss
+    // domes of short shoots, leaning outwards
+    for (let i = 0; i < 3; i++) {
+      const a = s.r() * 6.283, d = .2 * Math.sqrt(s.r()), w = .08 + s.r() * .1, c: Colour = s.r() < .4 ? [.14, .16, .034] : [.068, .1, .026], n = s.close ? 20 : 5;
+      for (let k = 0; k < n; k++) {
+        const q = Math.sqrt((k + .5) / n), yaw = k * 2.4 + a;
+        s.blade(Math.cos(a) * d + Math.cos(yaw) * w * q, w * .4 * (1 - q * q), Math.sin(a) * d + Math.sin(yaw) * w * q, yaw, (.03 + .03 * q) * (s.close ? 1 : 1.7), s.close ? .011 : .035, .05 - .03 * q, c);
+      }
+    }
+  } },
+  { where: 'floor', weight: 5, grow: (s) => { // bilberry: a low shrub of small leaves
+    const c: Colour = s.r() < .2 ? [.15, .11, .04] : [.062, .105, .033];
+    tuft(s, 5, .22, (x, z) => {
+      const h = .12 + s.r() * .16;
+      s.stalk(x * 1.3, z * 1.3, h, .004, [.09, .08, .035], [x, z]);
+      for (let i = 0; i < (s.close ? 5 : 3); i++) s.blade(x * (1 + i * .06), h * (.45 + i * .13), z * (1 + i * .06), i * 2.4 + x * 30, s.close ? .07 : .12, s.close ? .02 : .045, .015 + s.r() * .03, c);
+    });
+  } },
+  { where: 'floor', weight: 3.5, grow: (s) => { // wood sorrel, three leaves to a stem
+    tuft(s, 11, .27, (x, z) => { const h = .05 + s.r() * .05, turn = s.r() * 6; for (let i = 0; i < 3; i++) s.blade(x, h, z, turn + i * 2.094, s.close ? .048 : .085, s.close ? .022 : .05, .004, [.1, .17, .04]); });
+  } },
+  { where: 'floor', weight: 3, grow: (s) => { // dropped twigs and last year's leaves
+    for (let i = 0; i < (s.close ? 3 : 1); i++) { const a = s.r() * 6.283, d = s.r() * .15, l = .2 + s.r() * .3; s.stalk(Math.cos(a) * d + Math.cos(a + 1.3) * l, .03 + s.r() * .05, Math.sin(a) * d + Math.sin(a + 1.3) * l, .008, [.085, .066, .048], [Math.cos(a) * d, Math.sin(a) * d], .02); }
+    tuft(s, 9, .3, (x, z) => s.blade(x, .022, z, s.r() * 6.283, .05 + s.r() * .03, .02, .01 + s.r() * .02, s.r() < .5 ? [.2, .115, .045] : [.14, .085, .04]));
+  } },
+  { where: 'floor', weight: 2.5, grow: (s) => { // young fern
+    for (let i = 0; i < (s.close ? 4 : 3); i++) s.frond(i * 1.7 + s.r(), .2 + s.r() * .16, .05, .08 + s.r() * .1, i % 2, [1.35, 1.35, 1.1]);
+  } },
+  { where: 'floor', weight: 2.5, grow: (s) => { // wood grass, thin and soft
+    tuft(s, 9, .16, (x, z) => s.blade(x, 0, z, s.r() * 6.283, .13 + s.r() * .14, s.close ? .004 : .01, .13 + s.r() * .14, [.11, .15, .045]));
+  } },
 ];
 
 const CELLS = 11;
 
 /** Which herb a cell can grow is fixed in the patch; the shader decides whether it stands. */
-function patchGeometry(close: boolean, wood: boolean): THREE.BufferGeometry {
-  const position: number[] = [], colour: number[] = [], uvs: number[] = [], cell: number[] = [], index: number[] = [], pickFrom = mulberry32(908);
+function patchGeometry(close: boolean, where: Where): THREE.BufferGeometry {
+  const position: number[] = [], colour: number[] = [], uvs: number[] = [], cell: number[] = [], index: number[] = [], pickFrom = mulberry32(908), wood = where !== 'steppe', list = HERBS.filter((h) => h.where === where);
   for (let z = 0; z < CELLS; z++) for (let x = 0; x < CELLS; x++) {
-    const list = HERBS.filter((h) => h.wood === wood);
     let left = pickFrom() * list.reduce((a, h) => a + h.weight, 0);
-    const herb = list.find((h) => (left -= h.weight) < 0) ?? list[0], s = new Sprout(mulberry32(1000 + x * 57 + z * 131 + (wood ? 7 : 0)), close), base = position.length / 3;
+    const herb = list.find((h) => (left -= h.weight) < 0) ?? list[0], s = new Sprout(mulberry32(1000 + x * 57 + z * 131 + (wood ? 7 : 0) + (where === 'floor' ? 90 : 0)), close), base = position.length / 3;
     herb.grow(s);
     position.push(...s.position);
     colour.push(...s.colour);
     uvs.push(...s.uv);
-    for (let i = 0; i < s.position.length / 3; i++) cell.push(x, z, wood ? 1 : 0, wood ? 0 : HERBS.indexOf(herb) * .37);
+    for (let i = 0; i < s.position.length / 3; i++) cell.push(x, z, wood ? 1 : 0, where === 'wood' ? 0 : HERBS.indexOf(herb) * .37);
     index.push(...s.index.map((i) => i + base));
   }
   const geo = new THREE.BufferGeometry();
@@ -159,7 +191,7 @@ function patchGeometry(close: boolean, wood: boolean): THREE.BufferGeometry {
   return geo;
 }
 
-function herbMaterial(g: Ground, atlas: THREE.DataTexture, spacing: number, from: [number, number] | null, to: [number, number]): THREE.MeshLambertNodeMaterial {
+function herbMaterial(g: Ground, atlas: THREE.DataTexture, spacing: number, carpet: boolean, from: [number, number] | null, to: [number, number]): THREE.MeshLambertNodeMaterial {
   const mat = new THREE.MeshLambertNodeMaterial({ side: THREE.DoubleSide }); // no sheen: against the low sun it lies over the blades as one flat veil
   const own = attribute('aCell', 'vec4') as unknown as V4, tint = attribute('aColour', 'vec3') as unknown as V3, local = positionGeometry as unknown as V3;
   const cell = worldCell(own.xy as unknown as V2), rnd = cellRandom(cell.add(own.z.mul(77)).add(1290) as unknown as V2).toVar();
@@ -169,8 +201,8 @@ function herbMaterial(g: Ground, atlas: THREE.DataTexture, spacing: number, from
 
   // every kind has drifts of its own with clearings between them; the woods grow theirs in groups too
   const patch = texture(g.detail, centre.div(own.z.mul(-24).add(53)).add(own.z.mul(.37)).add(own.w)).level(float(0)) as unknown as V4;
-  const dense = mix(smoothstep(.5, .6, patch.g).mul(.94).add(.03).mul(step(wood, .3)), smoothstep(.4, .6, patch.g).mul(.72).add(.06).mul(smoothstep(.15, .6, wood)), own.z);
-  let size = step(fract(rnd.z.mul(5.7).add(rnd.x)), dense).mul(growth(centre, mask, 5.8, 7.4, rnd.x.sub(.5) as unknown as N)).mul(rangeFade(distance, to[0], to[1], rnd.y as unknown as N));
+  const dense = mix(smoothstep(.5, .6, patch.g).mul(.94).add(.03).mul(step(wood, .3)), smoothstep(carpet ? .22 : .4, carpet ? .46 : .6, patch.g).mul(carpet ? .5 : .72).add(carpet ? .5 : .06).mul(smoothstep(.15, .6, wood)), own.z);
+  let size = step(fract(rnd.z.mul(5.7).add(rnd.x)), dense).mul(growth(centre, mask, carpet ? 4.7 : 5.8, carpet ? 6.2 : 7.4, rnd.x.sub(.5) as unknown as N)).mul(rangeFade(distance, to[0], to[1], rnd.y as unknown as N));
   if (from) size = size.mul(float(1).sub(rangeFade(distance, from[0], from[1], rnd.y as unknown as N)));
   const ground = groundHeight(g, centre).toVar() as unknown as N;
   size = size.mul(rnd.y.mul(.6).add(.75)).min(belowLens(distance, ground).mul(1.2));
@@ -187,16 +219,16 @@ function herbMaterial(g: Ground, atlas: THREE.DataTexture, spacing: number, from
   mat.normalNode = litLikeGround(groundNormal(g, centre), turned.mul(.3).add(lean.mul(.2)) as unknown as V2);
   const into = pow(saturate(dot(normalize(vec3(centre.x, ground, centre.y).sub(cameraPosition)), fogU.toSun)), 3).mul(t).mul(airU.sun);
   const shade = smoothstep(-.1, .3, local.y).mul(.6).add(.4);
+  // a photograph brings its own colours
   const lit = tint.mul(rnd.x.mul(.4).add(.8)).mul(shade).mul(into.mul(.7).add(1)).mul(gust.mul(.2).add(.9));
-  mat.colorNode = varying(lit).mul(mix(float(1), picture.r.mul(1.5).add(.45), drawn));
+  mat.colorNode = varying(lit).mul(mix(vec3(1), picture.rgb, drawn));
   keepOutside(mat);
   return mat;
 }
 
 export class HerbField extends Field {
   private readonly index: GroundIndex;
-  private readonly atlas = pictureTexture(foliageAtlas());
-  private readonly shapes = [false, true].map((wood) => [patchGeometry(true, wood), patchGeometry(false, wood)]);
+  private readonly shapes = (['steppe', 'wood', 'floor'] as const).map((where) => ({ where, near: patchGeometry(true, where), far: patchGeometry(false, where) }));
 
   constructor(private readonly g: Ground, quality: PlantQuality) {
     super();
@@ -206,14 +238,14 @@ export class HerbField extends Field {
   }
 
   protected build(q: PlantQuality): TileLayer[] {
-    const spacing = .78 * Math.sqrt(q.spacing), near: [number, number] = [16 * q.reach, 26 * q.reach], away: [number, number] = [50 * q.reach, 85 * q.reach];
-    const layer = (name: string, wood: boolean, shape: THREE.BufferGeometry, from: [number, number] | null, to: [number, number]) => new TileLayer({
-      name, cells: CELLS, spacing, inner: from?.[0] ?? 0, outer: to[1], ground: this.index, geometry: shape,
-      grows: (x, z) => this.index.mask(x, z, 0) < .97 && (wood ? this.index.wood(x, z) > .15 : this.index.wood(x, z) < .3), material: herbMaterial(this.g, this.atlas, spacing, from, to),
+    return this.shapes.flatMap(({ where, ...shape }) => {
+      const carpet = where === 'floor', spacing = (carpet ? .46 : .78) * Math.sqrt(q.spacing);
+      const near: [number, number] = carpet ? [8 * q.reach, 14 * q.reach] : [16 * q.reach, 26 * q.reach], away: [number, number] = carpet ? [26 * q.reach, 42 * q.reach] : [50 * q.reach, 85 * q.reach];
+      const layer = (name: string, geometry: THREE.BufferGeometry, from: [number, number] | null, to: [number, number]) => new TileLayer({
+        name, cells: CELLS, spacing, inner: from?.[0] ?? 0, outer: to[1], ground: this.index, geometry,
+        grows: (x, z) => this.index.mask(x, z, 0) < .97 && (where === 'steppe' ? this.index.wood(x, z) < .3 : this.index.wood(x, z) > .15), material: herbMaterial(this.g, fronds, spacing, carpet, from, to),
+      });
+      return [layer(`${where}-near`, shape.near, null, near), layer(`${where}-far`, shape.far, near, away)];
     });
-    return [false, true].flatMap((wood, k) => [
-      layer(wood ? 'ferns-near' : 'herbs-near', wood, this.shapes[k][0], null, near),
-      layer(wood ? 'ferns-far' : 'herbs-far', wood, this.shapes[k][1], near, away),
-    ]);
   }
 }
