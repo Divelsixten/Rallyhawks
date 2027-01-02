@@ -341,7 +341,7 @@ const FALCON: CarShape = {
     { name: 'water', at: [.42, 1.03, -.56], r: .025, from: 40, to: 120, step: 20, minor: 2, red: [105, 120], unit: '°C' },
     { name: 'oil', at: [.42, 1.03, -.23], r: .025, from: 0, to: 8, step: 2, minor: 2, red: [0, 1], unit: 'bar' },
   ],
-  dialLean: .22, signals: [.42, 1.08, -.16], display: [.41, 1.01, .08], displayLean: .2, dashLean: .22,
+  dialLean: .22, signals: [.42, 1.08, -.16], signalStep: .0165, display: [.41, 1.01, .08], displayLean: .2, dashLean: .22,
   switches: {
     lights: { at: [.42, .98, -.18], size: [.014, .009] }, spots: { at: [.42, .98, -.14], size: [.014, .009] },
     wipers: { at: [.42, .98, -.09], size: [.014, .012] }, washer: { at: [.42, .98, -.05], size: [.014, .012] },
