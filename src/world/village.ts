@@ -34,7 +34,7 @@ export class Village {
   private readonly lots: { near: THREE.Mesh; far: THREE.Mesh; x: number; z: number; wide: number; top: number }[] = [];
   private readonly settled = new THREE.Vector3(Infinity, 0, 0);
   private reach = 80;
-  private readonly fences: Fences;
+  readonly fences: Fences;
 
   constructor(course: Course, private readonly height: (x: number, z: number) => number, roads: PathIndex[], private readonly detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
     this.group.name = 'village';
