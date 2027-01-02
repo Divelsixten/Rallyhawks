@@ -61,7 +61,7 @@ import { chooseWeather, firstWeather, WEATHER_NAMES, weather } from './world/wea
 import { startPlaygroundAudio, type AudioHandle } from './audio';
 import { BootScreen } from './menu/bootScreen';
 import { MainMenu } from './menu/mainMenu';
-import { AVAILABLE_CARS, buildCarSummary, loadPrefs, readOdoMeters, STAGES, type CarId, type LaunchConfig } from './menu/prefs';
+import { AVAILABLE_CARS, buildCarSummary, buildRouteSvg, loadPrefs, readOdoMeters, STAGES, type CarId, type LaunchConfig, type RouteSvgData } from './menu/prefs';
 import { WorkshopScene } from './menu/workshop';
 
 const params = new URLSearchParams(location.search);
@@ -88,15 +88,17 @@ async function main() {
   boot.setProgress(0.15, 'Grafik-Engine wird gestartet…');
   const { renderer, backend } = await createRenderer(params, !(qParam && QUALITY[qParam]));
   boot.setProgress(0.42, 'Fahrzeugdaten werden geladen…');
-  const [tuningJson, ...carList] = await Promise.all([
+  const [tuningJson, altaiCourse, ...carList] = await Promise.all([
     load<Record<string, unknown>>('cars_tuning.json'),
+    load<CourseData>('altai-course.json'),
     ...AVAILABLE_CARS.map((id) => loadCar(id)),
   ]);
   const carMap = Object.fromEntries(AVAILABLE_CARS.map((id, i) => [id, carList[i]])) as Record<CarId, CarData>;
+  const routeSvg = buildRouteSvg(altaiCourse.points);
 
   const directPlay = params.has('play') || params.has('debug') || params.has('damage') || params.get('hud') === '0';
   if (directPlay) {
-    await runStage(renderer, backend, { stageId: 'altai', weather: initialWeather, prefs }, tuningJson, carMap[prefs.carId], boot);
+    await runStage(renderer, backend, { stageId: 'altai', weather: initialWeather, prefs }, tuningJson, carMap[prefs.carId], boot, routeSvg);
     return;
   }
 
@@ -120,7 +122,7 @@ async function main() {
   menuRaf = requestAnimationFrame(menuTick);
 
   const launch = await new Promise<LaunchConfig>((resolve) => {
-    const menu = new MainMenu(document.body, summaries, prefs, initialWeather, readOdoMeters(), {
+    const menu = new MainMenu(document.body, summaries, prefs, initialWeather, readOdoMeters(), routeSvg, {
       onViewChange: (v) => workshop.setMode(v),
       onSelectCar: async (id, liv) => {
         await workshop.setCar(carMap[id], liv);
@@ -151,7 +153,7 @@ async function main() {
 
   workshop.dispose();
   document.body.classList.remove('in-menu');
-  await runStage(renderer, backend, launch, tuningJson, carMap[launch.prefs.carId], boot);
+  await runStage(renderer, backend, launch, tuningJson, carMap[launch.prefs.carId], boot, routeSvg);
 }
 
 async function runStage(
@@ -161,6 +163,7 @@ async function runStage(
   tuningJson: Record<string, unknown>,
   car: CarData,
   boot: BootScreen,
+  routeSvg: RouteSvgData,
 ) {
   const carId = cfg.prefs.carId;
   const stage = STAGES.find((s) => s.id === cfg.stageId) ?? STAGES[0];
@@ -168,6 +171,7 @@ async function runStage(
     stage,
     carName: car.name,
     weatherName: WEATHER_NAMES[cfg.weather],
+    route: routeSvg,
   });
   weather.set(cfg.weather, true);
   let showDebug = params.has('debug');

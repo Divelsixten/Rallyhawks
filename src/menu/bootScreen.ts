@@ -1,12 +1,13 @@
 // Controls #boot in two modes:
 // - 'kino' (initial site open -> workshop): seamless dark fade matching Entwurf 2's top brand & bottom hairline.
 // - 'dossier' (loading a stage): editorial stage card with self-drawing route silhouette & real weather/car info.
-import type { StageEntry } from './prefs';
+import type { RouteSvgData, StageEntry } from './prefs';
 
 export interface DossierInfo {
   stage: StageEntry;
   carName: string;
   weatherName: string;
+  route?: RouteSvgData | null;
 }
 
 export function clampProgress(p: number): number {
@@ -28,7 +29,8 @@ export class BootScreen {
   private readonly dossierTitle: HTMLElement | null;
   private readonly dossierNote: HTMLElement | null;
   private readonly dossierFacts: HTMLElement | null;
-  private readonly dossierRoute: SVGPathElement | null;
+  private readonly dossierMap: HTMLElement | null;
+  private dossierRoute: SVGPathElement | null;
   private readonly dossierStep: HTMLElement | null;
   private readonly dossierPct: HTMLElement | null;
   private routeLen = 0;
@@ -43,14 +45,20 @@ export class BootScreen {
     this.dossierTitle = root?.querySelector('.boot-d-title') ?? null;
     this.dossierNote = root?.querySelector('.boot-d-note') ?? null;
     this.dossierFacts = root?.querySelector('.boot-d-facts') ?? null;
+    this.dossierMap = root?.querySelector('.boot-d-map') ?? null;
     this.dossierRoute = root?.querySelector<SVGPathElement>('.boot-d-route-fill') ?? null;
     this.dossierStep = root?.querySelector('.boot-d-step') ?? null;
     this.dossierPct = root?.querySelector('.boot-d-pct') ?? null;
+    this.measureRoute();
+  }
 
+  private measureRoute(): void {
     if (this.dossierRoute && typeof this.dossierRoute.getTotalLength === 'function') {
       this.routeLen = this.dossierRoute.getTotalLength();
       this.dossierRoute.style.strokeDasharray = String(this.routeLen);
       this.dossierRoute.style.strokeDashoffset = String(this.routeLen);
+    } else {
+      this.routeLen = 0;
     }
   }
 
@@ -68,6 +76,19 @@ export class BootScreen {
         <div><dt>Höhenmeter</dt><dd>+${info.stage.elevationM} m</dd></div>
         <div><dt>Belag</dt><dd>${info.stage.surface.split('·')[0].trim()}</dd></div>
       `;
+    }
+    if (this.dossierMap && info.route?.path) {
+      const r = info.route;
+      this.dossierMap.innerHTML = `
+        <svg viewBox="${r.viewBox}" class="boot-d-svg">
+          <path d="${r.path}" fill="none" stroke="rgba(246,244,238,0.16)" stroke-width="2" stroke-linejoin="round" />
+          <path class="boot-d-route-fill" d="${r.path}" fill="none" stroke="#f6f4ee" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" />
+          ${r.sectors.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.6" fill="#f6f4ee" opacity="0.65" />`).join('')}
+          <circle cx="${r.start[0]}" cy="${r.start[1]}" r="4.2" fill="#e04533" />
+        </svg>
+      `;
+      this.dossierRoute = this.dossierMap.querySelector<SVGPathElement>('.boot-d-route-fill');
+      this.measureRoute();
     }
     this.setProgress(0.06, 'Gelände & Physik werden geladen…');
     this.el.classList.remove('gone');

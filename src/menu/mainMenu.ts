@@ -10,6 +10,7 @@ import {
   type LaunchConfig,
   type MenuPrefs,
   type QualityPref,
+  type RouteSvgData,
 } from './prefs';
 import type { MenuView, WorkshopLightsState } from './workshop';
 
@@ -43,18 +44,17 @@ const QUALITY_ORDER: readonly QualityPref[] = ['auto', 'low', 'medium', 'high'];
 
 const CAMERA_NAMES = ['Chase', 'Cockpit'] as const;
 
-/** Minimalist unboxed vector silhouette of the Altai loop. */
-const ALTAI_ROUTE_SVG = `
-  <svg class="rh-route-svg" viewBox="0 0 240 84" width="240" height="84" aria-hidden="true">
-    <path d="M22 58 C42 22, 78 14, 114 26 C144 36, 166 14, 202 22 C226 28, 224 58, 194 64 C156 72, 128 50, 92 62 C62 72, 34 74, 22 58 Z"
-      fill="none" stroke="rgba(246,244,238,0.22)" stroke-width="1.5" />
-    <path d="M22 58 C42 22, 78 14, 114 26 C144 36, 166 14, 202 22"
-      fill="none" stroke="#f6f4ee" stroke-width="2" stroke-linecap="round" />
-    <circle cx="22" cy="58" r="3.5" fill="#e04533" />
-    <circle cx="114" cy="26" r="2.2" fill="#f6f4ee" opacity="0.7" />
-    <circle cx="202" cy="22" r="2.2" fill="#f6f4ee" opacity="0.7" />
-  </svg>
-`;
+function renderRouteSvg(route: RouteSvgData | null): string {
+  if (!route?.path) return '';
+  return `
+    <svg class="rh-route-svg" viewBox="${route.viewBox}" width="220" height="170" aria-hidden="true">
+      <path d="${route.path}" fill="none" stroke="rgba(10,12,14,0.65)" stroke-width="5" stroke-linejoin="round" />
+      <path d="${route.path}" fill="none" stroke="rgba(246,244,238,0.88)" stroke-width="2.1" stroke-linejoin="round" />
+      ${route.sectors.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.6" fill="#f6f4ee" opacity="0.8" />`).join('')}
+      <circle cx="${route.start[0]}" cy="${route.start[1]}" r="4.2" fill="#e04533" stroke="#0d0f11" stroke-width="1.4" />
+    </svg>
+  `;
+}
 
 export class MainMenu {
   readonly root: HTMLDivElement;
@@ -77,6 +77,7 @@ export class MainMenu {
     initialPrefs: MenuPrefs,
     initialWeather: WeatherKind,
     private readonly odoMeters: number,
+    private readonly route: RouteSvgData | null,
     private readonly cb: MainMenuCallbacks,
   ) {
     this.prefs = { ...initialPrefs };
@@ -223,7 +224,7 @@ export class MainMenu {
         <h1 class="rh-heading">${stage.name}</h1>
         <p class="rh-lead">${stage.region} &nbsp;·&nbsp; ${stage.lengthKm.toFixed(1)} km &nbsp;·&nbsp; +${stage.elevationM} m</p>
         <p class="rh-copy">${stage.note}</p>
-        ${ALTAI_ROUTE_SVG}
+        ${renderRouteSvg(this.route)}
         <dl class="rh-specs-inline">
           <div><dt>Untergrund</dt><dd>${stage.surface}</dd></div>
           <div><dt>Fahrzeug</dt><dd>${this.activeCar().name}</dd></div>

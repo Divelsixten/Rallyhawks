@@ -8,6 +8,7 @@ import {
 } from '../src/menu/bootScreen';
 import {
   buildCarSummary,
+  buildRouteSvg,
   CREDITS,
   DEFAULT_PREFS,
   sanitizePrefs,
@@ -119,5 +120,17 @@ describe('Menu prefs and car summaries', () => {
     expect(routeDashOffset(400, 0)).toBe(400);
     expect(routeDashOffset(400, 0.5)).toBe(200);
     expect(routeDashOffset(400, 1)).toBe(0);
+  });
+
+  it('projects real altai-course.json points into a closed SVG loop within bounds', () => {
+    const course = JSON.parse(readFileSync(resolve(process.cwd(), 'public/data/altai-course.json'), 'utf8'));
+    const svg = buildRouteSvg(course.points, 260, 200, 14);
+    expect(svg.path.startsWith('M')).toBe(true);
+    expect(svg.path.endsWith('Z')).toBe(true);
+    expect(svg.sectors).toHaveLength(2);
+    expect(svg.start[0]).toBeGreaterThanOrEqual(14);
+    expect(svg.start[0]).toBeLessThanOrEqual(246);
+    expect(svg.start[1]).toBeGreaterThanOrEqual(14);
+    expect(svg.start[1]).toBeLessThanOrEqual(186);
   });
 });
