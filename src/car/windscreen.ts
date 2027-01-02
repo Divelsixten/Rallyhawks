@@ -128,10 +128,10 @@ export function dirtyGlass(glass: THREE.Mesh): THREE.Mesh {
   const soil = mix(DRY_MUD, DAMP_MUD, saturate(wet.mul(1.5))).mul(fine.y.add(.5)), green = mix(vec3(.16, .2, .06), vec3(.45, .38, .18), cloud.y);
   const solid = max(max(mud, silt), grass).toVar() as unknown as N, thin = max(stain, smear), pale = mix((dirtU.tone as unknown as V3).mul(glow), DRY_MUD.mul(1.5), smear.div(max(thin.add(dust), .001)).min(1)), tone = mix(mix(pale, soil, max(mud, silt)), green, grass).mul(day) as unknown as V3;
   const water = (U.skyColor as unknown as V3).mul(mix(float(.35), float(1.5), shade)) as unknown as V3, a = max(max(dust.mul(.9), thin), solid.mul(.94)).toVar() as unknown as N, over = drop.mul(.42).mul(solid.oneMinus()).toVar() as unknown as N;
-  // all of it lies on the outer side: behind the sun strip the driver sees no more of it than a faint shadow
+  // all of it lies on the outer side: on the sun strip the driver sees it up to the top edge, as the shadow it throws on the print
   const covered = step(0, dot(view, normalize(n))).mul(step(STRIP, q.y)).mul(step(.5, wiped)) as unknown as N;
-  const rain = fineRain(covered).toVar() as unknown as V4, hides = a.add(over.mul(a.oneMinus())).mul(covered.mul(.88).oneMinus()).toVar() as unknown as N, all = float(1).sub(hides.oneMinus().mul(rain.w.oneMinus())) as unknown as N;
-  const plain = mix(tone, water, over.div(max(a.add(over), .001))).mul(covered.mul(.9).oneMinus()).toVar() as unknown as V3;
+  const rain = fineRain(covered).toVar() as unknown as V4, hides = a.add(over.mul(a.oneMinus())).mul(covered.mul(.4).oneMinus()).toVar() as unknown as N, all = float(1).sub(hides.oneMinus().mul(rain.w.oneMinus())) as unknown as N;
+  const plain = mix(tone, water, over.div(max(a.add(over), .001))).mul(covered.mul(.72).oneMinus()).toVar() as unknown as V3;
   mat.opacityNode = all;
   mat.colorNode = mix(plain, rain.rgb, rain.w.div(max(all, .001))) as unknown as V3;
   const mesh = new THREE.Mesh(panes(glass, -9, -.003), mat);

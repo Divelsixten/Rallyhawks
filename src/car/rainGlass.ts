@@ -61,7 +61,7 @@ export function fineRain(covered: N): V4 {
       const drop = throughDrop(lens, far, view);
       // a film of water is clear; it only takes a little of the contrast, in streaks
       const run = texture(beadMap(), flat.mul(vec2(3.1, 1.3)).add(film.mul(.06))) as unknown as V4, veil = film.mul(run.z.mul(.5).add(.35)).mul(.13) as unknown as N;
-      const a = max(there.mul(.86), veil).mul(covered.mul(.85).oneMinus()) as unknown as N;
+      const a = max(there.mul(.86), veil).mul(covered.mul(.7).oneMinus()) as unknown as N;
       out.assign(vec4(mix((fogU.color as unknown as V3).mul(.8), drop, there.div(max(there.add(veil), .001))), a));
     });
     return out;
