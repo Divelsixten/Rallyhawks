@@ -2,6 +2,7 @@
 // loose, a rusty shed, a hut, what is left of the windsock and an An-2 in the grass.
 import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
+import { wetSheen } from '../look/wetLook';
 import { attribute, float, fract, max, mix, normalWorld, positionGeometry, positionWorld, saturate, sin, smoothstep, texture, time, varying, vec2, vec3 } from 'three/tsl';
 import type { PlantQuality } from '../look/quality';
 import { house } from './houses';
@@ -285,7 +286,9 @@ function concrete(detail: THREE.DataTexture): THREE.Material {
   // oil and rubber
   tone = tone.mul(float(1).sub(smoothstep(.66, .74, tex(own, 2.3).b).mul(.4))) as unknown as V3;
   tone = mix(tone, vec3(.06, .052, .04), crack.mul(.82)) as unknown as V3;
-  return lambert(tone.mul(mix(float(.42), float(1), smoothstep(-.1, .75, normalWorld.y))));
+  const mat = lambert(tone.mul(mix(float(.42), float(1), smoothstep(-.1, .75, normalWorld.y))));
+  wetSheen(mat, .5);
+  return mat;
 }
 
 /** White paint that has mostly come off a rusty pipe; the footing and what is near the ground is grey and mossy. */

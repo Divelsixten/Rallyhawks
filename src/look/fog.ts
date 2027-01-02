@@ -3,6 +3,7 @@
 // (strong at sunset). A port of the original engine's height-fog line integral, as a scene fogNode.
 import * as THREE from 'three/webgpu';
 import { Fn, abs, cameraPosition, dot, exp2, float, length, max, min, output, positionWorld, pow, saturate, select, vec4 } from 'three/tsl';
+import { airU } from './airLight';
 import { uniform } from './shared';
 
 type V3 = THREE.Node<'vec3'>;
@@ -45,7 +46,7 @@ export const fogTermsAt = Fn(([world, cam]: [V3, V3]) => {
   const dirFactor = saturate(exp2(shared.mul(max(len.sub(fogU.dirStart), 0)).negate()));
   const dirIn = fogU.dirColor.mul(dirLight).mul(float(1).sub(dirFactor));
   // towards the sun its gold takes the place of the grey haze; the two on top of each other burn out to white
-  const fogColour = fogU.color.mul(float(1).sub(dirLight.mul(GOLD))).mul(float(1).sub(transmittance)).add(dirIn);
+  const fogColour = fogU.color.mul(float(1).sub(dirLight.mul(GOLD).mul(airU.sun))).mul(float(1).sub(transmittance)).add(dirIn);
   return vec4(transmittance, fogColour);
 });
 

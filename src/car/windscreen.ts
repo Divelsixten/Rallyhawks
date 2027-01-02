@@ -2,9 +2,11 @@
 // are all but invisible until the sun shines through: then those that lie across the light flash up, as rings around it.
 import * as THREE from 'three/webgpu';
 import { attribute, cameraPosition, dot, float, max, min, modelWorldMatrix, mix, normalize, positionLocal, positionWorld, pow, saturate, smoothstep, step, texture, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { airU } from '../look/airLight';
 import { fogU } from '../look/fog';
 import { U } from '../look/uniforms';
 import { covers, DAMP_MUD, dirtU, DRY_MUD, splashes } from './dirt';
+import { fineRain, rainU } from './rainGlass';
 import { BLADES, filmAt, MORE, ROWS, spanOf, wipeU } from './wipers';
 import type { N, V2, V3, V4 } from '../world/vegetation';
 
@@ -110,7 +112,7 @@ export function dirtyGlass(glass: THREE.Mesh): THREE.Mesh {
   const grass = covers((texture(map, q.div(vec2(.9, .2)).add(.21)) as unknown as V4).x as unknown as N, own.w.mul(reach).mul(keep).mul(.28) as unknown as N, .02);
   // small drops sit where they are and shrink, big ones are on their way, each with a wet trail
   const still = texture(map, q.div(.3)) as unknown as V4;
-  const sit = covers(still.z as unknown as N, wet.mul(.85) as unknown as N, .12), flow = covers(lane.z as unknown as N, film.x.mul(.6).mul(mix(float(1), wet, swept)) as unknown as N, .1), drop = max(max(sit, flow), streak.mul(film.x).mul(.22).mul(mix(float(1), wet, swept))) as unknown as N;
+  const sit = covers(still.z as unknown as N, wet.mul(.85) as unknown as N, .12), flow = covers(lane.z as unknown as N, film.x.mul(.6).mul(mix(float(1), wet, swept)) as unknown as N, .1), drop = max(max(sit, flow), streak.mul(film.x).mul(.22).mul(mix(float(1), wet, swept))).mul((rainU.on as unknown as N).oneMinus()) as unknown as N; // rain has drops of its own
   // where a drop dried, its dirt is left along the rim, and a pale run behind those that moved
   const rim = smoothstep(.34, .4, still.z).mul(smoothstep(.43, .55, still.z).mul(.75).oneMinus()), stain = max(rim.mul(.65), streak.mul(smoothstep(.66, .84, trail).oneMinus()).mul(.55)).mul(film.z).mul(swept.mul(.7).oneMinus()).mul(wet.mul(1.4).min(1).oneMinus());
   // what the water took down lies along the lower edge, deepest in the corners
@@ -122,14 +124,16 @@ export function dirtyGlass(glass: THREE.Mesh): THREE.Mesh {
 
   // dirt on a window is lit from outside and shines through a little towards the inside
   const view = normalize((positionWorld as unknown as V3).sub(cameraPosition)) as unknown as V3, sun = fogU.toSun as unknown as V3, n = varying(modelWorldMatrix.mul(vec4(attribute('normal', 'vec3') as unknown as V3, 0)).xyz) as unknown as V3;
-  const day = (U.skyColor as unknown as V3).mul(1.9).add(vec3(1, .86, .66).mul(saturate(dot(normalize(n), sun)).mul(.75))) as unknown as V3, glow = pow(saturate(dot(view, sun)), 6).mul(.5).add(1);
+  const day = (U.skyColor as unknown as V3).mul(1.9).add(vec3(1, .86, .66).mul(saturate(dot(normalize(n), sun)).mul(.75).mul(airU.sun))) as unknown as V3, glow = pow(saturate(dot(view, sun)), 6).mul(.5).mul(airU.sun).add(1);
   const soil = mix(DRY_MUD, DAMP_MUD, saturate(wet.mul(1.5))).mul(fine.y.add(.5)), green = mix(vec3(.16, .2, .06), vec3(.45, .38, .18), cloud.y);
   const solid = max(max(mud, silt), grass).toVar() as unknown as N, thin = max(stain, smear), pale = mix((dirtU.tone as unknown as V3).mul(glow), DRY_MUD.mul(1.5), smear.div(max(thin.add(dust), .001)).min(1)), tone = mix(mix(pale, soil, max(mud, silt)), green, grass).mul(day) as unknown as V3;
   const water = (U.skyColor as unknown as V3).mul(mix(float(.35), float(1.5), shade)) as unknown as V3, a = max(max(dust.mul(.9), thin), solid.mul(.94)).toVar() as unknown as N, over = drop.mul(.42).mul(solid.oneMinus()).toVar() as unknown as N;
-  // all of it lies on the outer side: behind the sun strip the driver sees no more of it than a faint shadow
+  // all of it lies on the outer side: on the sun strip the driver sees it up to the top edge, as the shadow it throws on the print
   const covered = step(0, dot(view, normalize(n))).mul(step(STRIP, q.y)).mul(step(.5, wiped)) as unknown as N;
-  mat.opacityNode = a.add(over.mul(a.oneMinus())).mul(covered.mul(.88).oneMinus());
-  mat.colorNode = mix(tone, water, over.div(max(a.add(over), .001))).mul(covered.mul(.9).oneMinus()) as unknown as V3;
+  const rain = fineRain(covered).toVar() as unknown as V4, hides = a.add(over.mul(a.oneMinus())).mul(covered.mul(.4).oneMinus()).toVar() as unknown as N, all = float(1).sub(hides.oneMinus().mul(rain.w.oneMinus())) as unknown as N;
+  const plain = mix(tone, water, over.div(max(a.add(over), .001))).mul(covered.mul(.72).oneMinus()).toVar() as unknown as V3;
+  mat.opacityNode = all;
+  mat.colorNode = mix(plain, rain.rgb, rain.w.div(max(all, .001))) as unknown as V3;
   const mesh = new THREE.Mesh(panes(glass, -9, -.003), mat);
   mesh.name = 'window-dirt';
   mesh.renderOrder = 4;
@@ -162,7 +166,7 @@ export function scratchedGlass(glass: THREE.Mesh, r: () => number = Math.random)
   }
   // no sun comes through the strip along the top
   shine = shine.mul(smoothstep(STRIP - .003, STRIP + .003, q.y).mul(attribute('aWiped', 'float') as unknown as N).oneMinus()) as unknown as N;
-  const toward = saturate(dot(view, sun)) as unknown as N, near = pow(toward, 60).mul(1.5).add(pow(toward, 9).mul(.55)) as unknown as N;
+  const toward = saturate(dot(view, sun)) as unknown as N, near = pow(toward, 60).mul(1.5).add(pow(toward, 9).mul(.55)).mul(airU.sun) as unknown as N;
   mat.colorNode = vec3(1, .84, .6).mul(shine.mul(near)).add(vec3(.8, .85, .9).mul(haze.mul(.01).add(haze.mul(pow(toward, 14)).mul(.04)))) as unknown as V3;
   mat.opacityNode = float(1);
   const mesh = new THREE.Mesh(g, mat);

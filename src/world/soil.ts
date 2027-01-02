@@ -5,8 +5,10 @@
 import * as THREE from 'three/webgpu';
 import type { SoilContact, SoilHit, WheelState } from '../sim/vehicle';
 import { blend, cellHash as hash, sat, toHalf } from './numbers';
+import { WET } from '../sim/wet';
 import { EARTH, encode, LAYERS, PATCH, REACH, SoilMaker, SPREAD, TYRE_HALF, type Layers, type Tile } from './soilMaker';
 import { CELL, HALF, NL, ROWS, Track, type Frame, type Spot, type TrackData } from './soilTrack';
+import { lowered, NONE, PuddleField } from './puddleField';
 
 /** The terrain mesh below is lowered by SINK, the body's ground by BODY_SINK, within COVER of the centreline. */
 const SINK = .45, COVER = 5.1;
@@ -15,6 +17,9 @@ export const BODY_SINK = .2;
 export const sinkAt = (dist: number) => dist < COVER ? SINK : 0;
 /** How deep a point lies inside the map (m), for cutting the terrain away beneath it. */
 export const insideAt = (dist: number) => sat((HALF - dist) / HALF) * HALF;
+
+/** No puddles below this height over the lake (m): the shore is soaked anyway. */
+const DRY_FROM = .3;
 
 const TILE = ROWS * NL;
 /** The changed columns of a tile: height in 0.05 mm, the three states in 1/255. */
@@ -31,6 +36,10 @@ export class Soil implements SoilContact, Layers {
   readonly floor: Float32Array;
   readonly texture: THREE.DataTexture;
   readonly track: Track;
+  /** How soaked it is, 0..1. */
+  wet = 0;
+  /** Where rain water stands. */
+  readonly puddles: PuddleField;
   /** Called with each patch of ground a wheel worked: position, travel direction (road coordinates), slip (m/s). */
   onWork: ((s: number, l: number, ds: number, dl: number, slip: number) => void) | null = null;
   /** Called when a tile takes its place in the ring, with the number of the one it replaces (or -1). */
@@ -53,6 +62,7 @@ export class Soil implements SoilContact, Layers {
 
   constructor(data: TrackData, private readonly base: (x: number, z: number) => number) {
     const track = this.track = new Track(data), rows = track.ring * ROWS;
+    this.puddles = new PuddleField(track, base, data.ford ? DRY_FROM : -Infinity);
     this.size = rows * NL;
     [this.h, this.fresh, this.pack, this.cover, this.floor] = LAYERS.map(() => new Float32Array(this.size)) as [Float32Array, Float32Array, Float32Array, Float32Array, Float32Array];
     this.held = new Int32Array(track.ring).fill(-1);
@@ -186,6 +196,26 @@ export class Soil implements SoilContact, Layers {
     return at;
   }
 
+  // ---------------------------------------------------------------- puddles
+
+  /** Places looked at lately: a wheel is never far from where it was a step ago, which saves the search along the whole road. */
+  private readonly lately = Array.from({ length: 6 }, () => ({ x: Infinity, z: Infinity, s: 0 }));
+  private latest = 0;
+
+  /** Depth of the water (m) at a place while the puddles are this `full` (0..1); undefined = not on this map. */
+  water(x: number, z: number, full: number): number | undefined {
+    const near = this.lately.find((p) => Math.abs(p.x - x) + Math.abs(p.z - z) < 1.5), { track } = this;
+    const at = near ? track.refine(x, z, near.s) : track.locate(x, z);
+    if (!at || (!track.closed && track.margin(at.s, at.l) < 0)) return undefined;
+    const p = near ?? this.lately[this.latest = (this.latest + 1) % this.lately.length];
+    p.x = x;
+    p.z = z;
+    p.s = at.s;
+    const level = this.puddles.at(at.s, at.l) - lowered(full);
+    if (level <= NONE || !this.has(track.tile(Math.floor(at.s / track.step / ROWS)))) return 0;
+    return Math.max(0, level - Math.max(this.lift(at.s, at.l), track.slabs?.top(at.s, at.l) ?? -1));
+  }
+
   // ---------------------------------------------------------------- the wheels
 
   private readonly f = {} as Frame;
@@ -256,8 +286,8 @@ export class Soil implements SoilContact, Layers {
     const steps = Math.max(1, Math.ceil(moved / (PATCH * .8))), speed = moved / dt, soft = blend(EARTH.gravel, 1, track.earth(at.s));
     // share of the contact patch's passage in one of these stamps
     const share = moved / steps / (2 * PATCH);
-    const sliding = sat((slip - .8) / (speed * .45 + 2.5)), load = Math.min(1.7, .35 + .65 * loadShare);
-    const dig = load * (EARTH.slide * sliding * share + EARTH.spin * sat((slip - 1) / 6) * dt / steps);
+    const sliding = sat((slip - .8) / (speed * .45 + 2.5)), load = Math.min(1.7, .35 + .65 * loadShare) * (1 + WET.press * this.wet);
+    const dig = load * (1 + WET.dig * this.wet) * (EARTH.slide * sliding * share + EARTH.spin * sat((slip - 1) / 6) * dt / steps);
     for (let k = 1; k <= steps; k++) {
       const t = k / steps;
       this.stamp(last.s + ds * t, last.l + dl * t, hs / n, hl / n, load * share, dig, soft, sat(Math.abs(lat) / 2) * Math.sign(lat), sat(long / 4), last.odo + moved * t);
@@ -333,7 +363,7 @@ export class Soil implements SoilContact, Layers {
     };
     each((k, along, side) => {
       if (side >= TYRE_HALF + .02 || along >= LONG) return;
-      const give = (1 - pack[k]) * share * (1 - (along / LONG) ** 2), d = Math.min(Math.max(0, h[k] - floor[k]), EARTH.sink * Math.min(1.5, load) * give);
+      const give = (1 - pack[k]) * share * (1 - (along / LONG) ** 2), d = Math.min(Math.max(0, h[k] - floor[k]), EARTH.sink * (1 + WET.press * this.wet) * Math.min(1.5, load) * give);
       h[k] -= d;
       pack[k] += give;
       cover[k] *= 1 - give;
@@ -413,6 +443,8 @@ function textureWriter(renderer: THREE.Renderer, texture: THREE.Texture): (texel
 export class Soils implements SoilContact {
   constructor(readonly maps: Soil[]) {}
 
+  set wet(share: number) { for (const m of this.maps) m.wet = share; }
+
   contact(top: THREE.Vector3, down: THREE.Vector3, reach: number): SoilHit | null | undefined {
     for (const m of this.maps) {
       const hit = m.contact(top, down, reach);
@@ -423,6 +455,15 @@ export class Soils implements SoilContact {
 
   work(i: number, w: WheelState, forward: THREE.Vector3, loadShare: number, dt: number): void {
     for (const m of this.maps) m.work(i, w, forward, loadShare, dt);
+  }
+
+  /** Depth of a puddle (m), see puddles.ts. */
+  water(x: number, z: number, full: number): number {
+    if (full > 0) for (const m of this.maps) {
+      const deep = m.water(x, z, full);
+      if (deep !== undefined) return deep;
+    }
+    return 0;
   }
 
   upload(renderer: THREE.Renderer): void {

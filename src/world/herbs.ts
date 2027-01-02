@@ -4,6 +4,7 @@ import * as THREE from 'three/webgpu';
 import {
   attribute, cameraPosition, dot, float, fract, length, mix, normalize, positionGeometry, pow, saturate, smoothstep, step, texture, uv, varying, vec2, vec3,
 } from 'three/tsl';
+import { airU } from '../look/airLight';
 import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { TILE, foliageAtlas, pictureTexture, tileUV } from './foliage';
@@ -174,7 +175,7 @@ function herbMaterial(g: Ground, atlas: THREE.DataTexture, spacing: number, from
   const picture = texture(atlas, at);
   mat.maskNode = picture.a.greaterThan(.5).or(drawn.lessThan(.5));
   mat.normalNode = litLikeGround(groundNormal(g, centre), turned.mul(.3).add(lean.mul(.2)) as unknown as V2);
-  const into = pow(saturate(dot(normalize(vec3(centre.x, ground, centre.y).sub(cameraPosition)), fogU.toSun)), 3).mul(t);
+  const into = pow(saturate(dot(normalize(vec3(centre.x, ground, centre.y).sub(cameraPosition)), fogU.toSun)), 3).mul(t).mul(airU.sun);
   const shade = smoothstep(-.1, .3, local.y).mul(.6).add(.4);
   const lit = tint.mul(rnd.x.mul(.4).add(.8)).mul(shade).mul(into.mul(.7).add(1)).mul(gust.mul(.2).add(.9));
   mat.colorNode = varying(lit).mul(mix(float(1), picture.r.mul(1.5).add(.45), drawn));

@@ -2,6 +2,7 @@
 // what one sees of them in every direction. So their colour and fine relief fit any number of triangles, and the plainest
 // model of a stone is lit like the full one. All stones of one level of detail are one draw: the vertex shader looks up the
 // shape a stone has. Without the scans the same is done with shapes made at boot.
+import { soaking } from '../look/wetLook';
 import * as THREE from 'three/webgpu';
 import {
   Fn, abs, attribute, cameraViewMatrix, cross, dFdx, dFdy, dot, float, fract, ivec2, mix, normalLocal, normalize, positionGeometry, positionWorld, pow,
@@ -526,7 +527,7 @@ export class Stones {
   setQuality(q: PlantQuality): void {
     this.reach = q.reach;
     this.settled.x = Infinity;
-    const look = this.looks[q.plain ? 1 : 0] ??= stonesMaterial(!!q.plain);
+    const look = this.looks[q.plain ? 1 : 0] ??= soaking(stonesMaterial(!!q.plain));
     if (!this.levels.length) {
       const { levels } = getQuarry();
       this.levels = MODELS.map((k, i) => new Level(levels[k], look, [64, 256, this.all.length][i], i < 2));

@@ -10,6 +10,7 @@
 import * as THREE from 'three/webgpu';
 import { attribute, cameraPosition, dot, float, fwidth, max, min, mix, modelWorldMatrix, normalize, positionLocal, positionWorld, pow, reflect, saturate, sign, smoothstep, step, texture, varying, vec2, vec3, vec4 } from 'three/tsl';
 import type { Lamp, Pane } from '../game/events';
+import { airU } from '../look/airLight';
 import { fogU } from '../look/fog';
 import { U } from '../look/uniforms';
 import { mulberry32 } from '../world/relief';
@@ -266,7 +267,7 @@ function brokenMaterial(map: THREE.Texture): THREE.MeshBasicNodeMaterial {
   // the face of a crack throws the sun on if it lies across the light, like the scratches
   const away = view.sub(sun), w = normalize(vec2(dot(away, world('aRight')), dot(away, world('aUp'))).add(1e-5)) as unknown as V2, ray = vec2(w.x.mul(w.x).sub(w.y.mul(w.y)), w.x.mul(w.y).mul(2));
   const flash = pow(saturate(dot(here.xy.mul(2).sub(1), ray).negate()), 4) as unknown as N, toward = saturate(dot(view, sun)) as unknown as N;
-  const day = U.skyColor as unknown as V3, lit = saturate(dot(n, sun)).mul(.8).add(.25) as unknown as N, warm = vec3(1, .9, .74);
+  const day = U.skyColor as unknown as V3, lit = saturate(dot(n, sun)).mul(.8).add(.25) as unknown as N, warm = vec3(1, .9, .74).mul(airU.sun);
   // one edge bright, the other dark: a crack bends what is behind it
   const edge = saturate(deep.sub(beside.z).mul(1.1).add(.5)) as unknown as N;
   const crack = day.mul(mix(float(.35), float(2.3), edge)).add(warm.mul(lit.mul(edge).mul(.45).add(flash.mul(pow(toward, 3).mul(5).add(.35))))) as unknown as V3;
@@ -374,6 +375,8 @@ export class Glazing {
 
   /** `at`: where the blow came from (car coordinates at rest); `force` 0..1, hits add up: below .4 the glass cracks, below .8 pieces are missing, then the lamp is dead. */
   breakLamp(lamp: Lamp, at: THREE.Vector3, force = 1): LampStage { return this.lamps.hit(lamp, at, force); }
+
+  missing(pane: Pane): boolean { return this.gone.has(pane); }
 
   lamp(lamp: Lamp): LampState { return this.lamps.state(lamp); }
 

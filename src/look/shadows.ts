@@ -115,6 +115,8 @@ export class SunShadows extends THREE.ShadowBaseNode {
   /** Frames so far. */
   private placed = 0;
   private readonly look = new THREE.Vector3();
+  /** No sun, no shadow: the maps are not drawn. */
+  off = false;
 
   /** `maps`: 1 or 2 for the world, the finer one around the car. */
   constructor(sun: THREE.DirectionalLight, maps: number, texels: number, far: number) {
@@ -124,6 +126,10 @@ export class SunShadows extends THREE.ShadowBaseNode {
   }
 
   place(eye: THREE.PerspectiveCamera, car: THREE.Vector3, dir: THREE.Vector3): void {
+    if (this.off && this.placed > 2) {
+      for (const m of [this.car, ...this.world]) m.light.shadow.autoUpdate = m.due = false;
+      return;
+    }
     this.placed++;
     const { right, up } = lightAxes(dir);
     this.right.value.copy(right);

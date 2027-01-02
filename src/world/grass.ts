@@ -11,6 +11,7 @@ import {
   attribute, cameraPosition, cos, dot, float, fract, length, mix, normalize, positionGeometry, pow, saturate, sign, sin,
   smoothstep, step, texture, varying, vec2, vec3, vec4,
 } from 'three/tsl';
+import { airU } from '../look/airLight';
 import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { TUFTS, grassAtlas, pictureTexture } from './foliage';
@@ -167,7 +168,7 @@ function grassMaterial(g: Ground, atlas: THREE.DataTexture, o: Range): THREE.Mes
 
   // Light only reaches down so far between the stems. Looking into the sun, tips and plumes glow.
   const depth = mix(smoothstep(-.12, .8, t).mul(.62).add(.38), float(1), edge.oneMinus().mul(.45).max(o.merge * .5));
-  const into = pow(saturate(dot(normalize(vec3(foot.x, ground, foot.y).sub(cameraPosition)), fogU.toSun)), 3).mul(t.sub(.2).max(0));
+  const into = pow(saturate(dot(normalize(vec3(foot.x, ground, foot.y).sub(cameraPosition)), fogU.toSun)), 3).mul(t.sub(.2).max(0)).mul(airU.sun);
   const lit = depth.mul(look.y).mul(rnd.z.mul(.28).add(.86)).mul(vec3(.5, .42, .1).mul(into).add(1));
   const tint = grassTint(patches), far = canopyTone(kinds, featherCover(kinds, mask.a as unknown as N) as unknown as N, gust).mul(tint).mul(1.12);
   const green = varying(mix(coverTone(kinds).mul(tint).mul(gust.mul(t).mul(.5).add(.82)), far, o.merge).mul(lit));

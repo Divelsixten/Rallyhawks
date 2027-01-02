@@ -5,6 +5,7 @@ import {
   cameraPosition, dot, float, length, max, mix, normalize, positionWorld, pow, reflect, saturate, smoothstep, texture, time,
   vec2, vec3,
 } from 'three/tsl';
+import { airU, inWeather } from '../look/airLight';
 import { fogPixel, fogU } from '../look/fog';
 import { U } from '../look/uniforms';
 import { mirrorAt, mirrored } from '../look/mirror';
@@ -41,7 +42,7 @@ export function buildLake(g: Ground, radius: number, tank: Ripples): THREE.Mesh 
   const bounce = reflect(view, normal) as unknown as V3;
 
   const up = max(bounce.y, 0);
-  const plain = mix(vec3(.42, .42, .38), skyAt(normalize(vec3(bounce.x, up, bounce.z)) as unknown as V3).mul(.62), smoothstep(0, .2, up));
+  const plain = mix(inWeather(vec3(.42, .42, .38) as unknown as V3), skyAt(normalize(vec3(bounce.x, up, bounce.z)) as unknown as V3).mul(.62), smoothstep(0, .2, up));
   // what stands behind the water, shaken by its waves: up and down more than sideways, and less the further away it is
   const ahead = normalize(vec2(view.x, view.z)), shake = float(.5).div(far.mul(.05).add(1));
   const seen = mirrorAt(vec2(dot(slope, vec2(ahead.y.negate(), ahead.x)).mul(-.12), dot(slope, ahead).mul(.3)).mul(shake) as unknown as V2).rgb as unknown as V3;
@@ -50,19 +51,19 @@ export function buildLake(g: Ground, radius: number, tank: Ripples): THREE.Mesh 
   const mirror = pow(float(1).sub(facing), 4).mul(.78).add(.06);
   const gust = smoothstep(-.8, .95, breeze(p as unknown as V2, a.r as unknown as N));
   const water = mix(vec3(.026, .062, .05), vec3(.016, .05, .062), smoothstep(.1, 1.8, depth)).mul(gust.mul(.22).add(.88));
-  const glint = pow(saturate(dot(bounce, fogU.toSun)), 90).mul(.55);
+  const glint = pow(saturate(dot(bounce, fogU.toSun)), 90).mul(.55).mul(airU.sun);
   // a thin broken line of foam where the lake runs out on the gravel
   const lap = depth.add(a.g.sub(.5).mul(.3)).add(t.mul(.7).sin().mul(.03));
   const foam = float(1).sub(smoothstep(.02, .1, lap)).mul(smoothstep(.42, .62, c.g)).mul(.3).mul(inside);
-  mat.colorNode = mix(mix(water, sky, mirror).add(vec3(1, .74, .42).mul(glint)), vec3(.52, .5, .44), foam);
+  mat.colorNode = mix(mix(inWeather(water as unknown as V3), sky, mirror).add(vec3(1, .74, .42).mul(glint)), inWeather(vec3(.52, .5, .44) as unknown as V3), foam);
   // the side of a wave that leans to the sun is lit, the other one dark: a few centimetres of water still move and shine
-  const lean = dot(wave.add(crest.mul(.8)), normalize(fogU.toSun.xz)).mul(2).clamp(-.45, .7);
+  const lean = dot(wave.add(crest.mul(.8)), normalize(fogU.toSun.xz)).mul(2).clamp(-.45, .7).mul((airU.sun as unknown as N).mul(.7).add(.3));
   mat.colorNode = (mat.colorNode as V3).mul(lean.add(1));
 
   // foam stays where the wheels churned it up and falls apart into flakes
   const grain = c.g.mul(.35).add(texture(g.detail, p.div(1.7).add(crest.mul(.05))).r.mul(.35)).add(texture(g.detail, p.yx.div(.63)).g.mul(.3)).sub(.5).mul(2.6).add(.62);
   const wake = smoothstep(grain.sub(.08), grain.add(.3), own.g.mul(tanked)).mul(smoothstep(.03, .2, own.g)).mul(smoothstep(0, .1, depth)).mul(.85);
-  mat.colorNode = mix(mat.colorNode as V3, vec3(.62, .65, .63).mul(lean.mul(.5).add(1)), wake.mul(.85));
+  mat.colorNode = mix(mat.colorNode as V3, inWeather(vec3(.62, .65, .63) as unknown as V3).mul(lean.mul(.5).add(1)), wake.mul(.85));
 
   // the bed shows through where it is shallow and seen from above
   mat.opacityNode = max(max(smoothstep(-.02, .95, depth).mul(.62).add(smoothstep(0, .12, depth).mul(.34)), mirror.mul(1.3).add(length(crest).mul(.35))), foam.mul(2)).max(wake).min(1);

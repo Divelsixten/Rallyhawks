@@ -6,6 +6,9 @@ import { Post, postU, SEAM_TEST, type DofConfig } from './post';
 import { CAR_LAYER, SunShadows } from './shadows';
 import { QUALITY, type Quality } from './quality';
 import { U, TINTED } from './uniforms';
+import { weather } from '../world/weather';
+import { airU } from './airLight';
+import { AirLight } from './weatherLight';
 import { interpTo, type LensTelemetry } from '../camera/chaseCamera';
 
 const EXPOSURE_SCALE = 0.94;
@@ -37,6 +40,7 @@ export class Look {
   private fogOff = false;
   private basePixelRatio = 1;
   private vertexFog = heightFog();
+  private readonly air = new AirLight();
 
   constructor(private renderer: THREE.WebGPURenderer, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera,
     private json: ConditionsJson, private opts: LookOptions) {
@@ -102,6 +106,7 @@ export class Look {
   }
 
   setCondition(name = 'afternoon'): void {
+    this.air.reset();
     const c = (this.cond = resolveCondition(this.json, name));
     this.sun.color.copy(c.sun.color);
     this.sun.intensity = c.sun.intensity;
@@ -154,6 +159,9 @@ export class Look {
     const target = carPos.y + this.cond.fog.heightOffset;
     this.fogHeight = this.fogHeight === null ? target : interpTo(this.fogHeight, target, dt, this.cond.fog.followSpeed);
     fogU.height.value = this.fogHeight;
+    this.air.update(dt, this.cond, weather.air, weather.flash, this.sun, this.sky, this.calib, () => this.setCondition(this.cond.name));
+    const sunny = airU.sun.value;
+    this.shadows.off = sunny < .01;
     this.sun.target.position.copy(carPos);
     this.sun.position.copy(carPos).addScaledVector(this.cond.sun.dir, -200);
     this.shadows.place(cam, carPos, this.cond.sun.dir);
@@ -161,7 +169,7 @@ export class Look {
     const ahead = this.tmp.copy(this.cond.sun.dir).negate().dot(cam.getWorldDirection(new THREE.Vector3()));
     const sunAt = this.tmp.copy(this.cond.sun.dir).multiplyScalar(-1000).add(cam.position).project(cam);
     if (ahead > .05) postU.sunAt.value.set(sunAt.x * .5 + .5, this.sunRow(sunAt.y));
-    postU.shafts.value = .4 * THREE.MathUtils.smoothstep(ahead, .3, .85);
+    postU.shafts.value = .4 * sunny * THREE.MathUtils.smoothstep(ahead, .3, .85);
     if (lens) {
       postU.motionBlur.value = lens.motionBlur;
       postU.chroma.value = lens.chroma;

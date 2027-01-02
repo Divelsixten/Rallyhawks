@@ -20,7 +20,9 @@ import { fsr1 } from 'three/examples/jsm/tsl/display/FSR1Node.js';
 import { getViewPosition } from 'three/tsl';
 import { fogPixel } from './fog';
 import { createLensDirtTexture } from './lensDirt';
+import { wetLight } from './wetLight';
 import { toCar } from './carSpace';
+import { shadeUnderCar } from './airLight';
 import { lampLight } from './lamps';
 
 type N = THREE.Node<'float'>;
@@ -49,6 +51,8 @@ export interface PostQuality {
   scale: number;
   /** Steps of the light shafts towards the sun, 0 = none. */
   shaftTaps: number;
+  /** Steps of the search for what wet ground and puddles mirror; 0 = only the sky and the car. */
+  mirrorSteps?: number;
   /** Height fog once per pixel in this chain instead of per vertex in every material (fog.ts). */
   postFog: boolean;
 }
@@ -81,6 +85,8 @@ export const postU = {
   projInverse: uniform(new THREE.Matrix4()),
   camWorld: uniform(new THREE.Matrix4()),
   camPos: uniform(new THREE.Vector3()),
+  /** World to clip space. */
+  toScreen: uniform(new THREE.Matrix4()),
   // light shafts: where the sun stands on the screen, and how strongly it shines into the lens
   sunAt: uniform(new THREE.Vector2(.5, .8)),
   shafts: uniform(0),
@@ -155,6 +161,8 @@ function spiral(n: number): [number, number][] {
 
 export class Post {
   readonly pipeline: THREE.RenderPipeline;
+  /** The scene before all that happens to it here. */
+  readonly scenePicture: THREE.RenderTarget;
   enabled = true;
   private aoNode: ReturnType<typeof ao> | null = null;
   private bloomNode: ReturnType<typeof bloom> | null = null;
@@ -175,6 +183,7 @@ export class Post {
     const scenePass = pass(scene, camera, { samples: msaa });
     scenePass.setResolutionScale(scale);
     this.owned.push(scenePass);
+    this.scenePicture = scenePass.renderTarget;
     const colour = scenePass.getTextureNode('output');
     const depth = scenePass.getTextureNode('depth');
     const viewDepth = (d: N): N => perspectiveDepthToViewZ(d, postU.near, postU.far).negate() as N;
@@ -241,16 +250,22 @@ export class Post {
       hdr = mix(hdr, blurred.rgb, smoothstep(0.6, 2.0, r)) as V3;
     }
 
+    // ---- what puddles and wet ground mirror
+    hdr = wetLight(hdr, colour, depth, worldAt(uv() as unknown as V2).xyz as unknown as V3, quality.mirrorSteps ?? 0, !quality.postFog);
+
     // ---- height fog per pixel (low quality; otherwise the materials fog per vertex). After the DOF
     // gather, with the centre pixel's depth: the blurred far ground has nearly one fog value anyway.
     if (quality.postFog) {
       const view = getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3;
       const world = (postU.camWorld.mul(vec4(view, 1)).xyz as unknown as V3).toVar() as unknown as V3;
       // the headlights light the ground, the fog lies over it
-      hdr = lampLight(hdr, world);
+      hdr = lampLight(shadeUnderCar(hdr, world), world);
       // The sky dome leaves depth at the clear value and already includes atmospheric scattering.
       hdr = mix(fogPixel(hdr, world, postU.camPos as unknown as V3),hdr,step(postU.skyDepth, depth.r)) as V3;
-    } else hdr = lampLight(hdr, postU.camWorld.mul(vec4(getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3, 1)).xyz as unknown as V3);
+    } else {
+      const world = (postU.camWorld.mul(vec4(getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3, 1)).xyz as unknown as V3).toVar() as unknown as V3;
+      hdr = lampLight(shadeUnderCar(hdr, world), world);
+    }
 
     // ---- ambient occlusion (strong, 2.5 m)
     if (quality.ao > 0) {
@@ -359,6 +374,7 @@ export class Post {
     const cam = this.camera;
     postU.projInverse.value.copy(cam.projectionMatrixInverse);
     postU.camWorld.value.copy(cam.matrixWorld);
+    postU.toScreen.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     postU.camPos.value.setFromMatrixPosition(cam.matrixWorld);
     postU.near.value = cam.near;
     postU.far.value = cam.far;

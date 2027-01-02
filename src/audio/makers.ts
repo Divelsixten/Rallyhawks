@@ -2,8 +2,10 @@
 import { click, groan, latch, panelSlam, washerJet, wiperDry, wiperTurn, wiperWet } from './cabinModel';
 import { bodyThump, crunch, debris, glassBurst, glassCrack, lampTinkle, looseTin, scrape } from './crashModel';
 import { ironClang, postSnap, woodClatter, woodSnap } from './fenceModel';
+import { gallop } from './hoofModel';
 import { pop } from './popModel';
 import { digLoop, sprayLoop } from './rallyModel';
+import { airLoop, crackle, glassLoop, hissLoop, rainLoop, roll, roofLoop, splash } from './weatherModel';
 
 export const MAKERS = {
   crash: {
@@ -19,8 +21,16 @@ export const MAKERS = {
     bang: [6, 1, (s: number, r: () => number) => pop(s, r, .6 + .4 * r())],
     crackle: [6, 1, (s: number, r: () => number) => pop(s, r, .3 * r())],
   },
+  herd: { gallop: [6, .5, gallop] },
   /** Loops: loose ground under a sliding car. */
   slide: {
     dig: [1, 1, digLoop], spray: [1, 1, sprayLoop],
+  },
+  weather: {
+    crack: [2, 1, crackle], roll: [3, .5, roll], splash: [4, .5, splash],
+  },
+  /** Loops of the rain. */
+  downpour: {
+    rain: [1, 1, rainLoop], roof: [1, 1, roofLoop], glass: [1, 1, glassLoop], hiss: [1, 1, hissLoop], air: [1, 1, airLoop],
   },
 } as const;

@@ -6,6 +6,7 @@ import { load, loadCar, publicUrl, type CameraData } from './data';
 import { BodyLean } from './car/bodyLean';
 import { loadCarModel } from './car/carModel';
 import { Instruments } from './car/instruments';
+import { Driver } from './car/driver';
 import { Passenger } from './car/passenger';
 import { ChaseCamera, type CarState } from './camera/chaseCamera';
 import { Controls } from './input/controls';
@@ -28,20 +29,28 @@ import { QUALITY } from './look/quality';
 import { AUTO_DEFAULTS, AutoQuality, discrete, initialRung } from './look/autoQuality';
 import { Fx } from './fx/fx';
 import type { FxJson } from './fx/config';
+import { Rain } from './fx/rain';
+import { RainOnCar } from './car/rainOnCar';
 import { CarEvents, mainSurface } from './game/carEvents';
 import { events as fxEvents } from './game/events';
 import { Damage, fromCar, type Hit } from './game/damage';
 import { createRenderer, dofOptions, gpuName, lookOverrides, type DofJson } from './boot';
 import { attachCircuit } from './game/circuit';
 import { GroundFeel } from './game/groundFeel';
+import { Glance } from './look/glance';
 import { Mirror } from './look/mirror';
 import { steady } from './look/steady';
+import { Horses } from './world/horses';
 import { showEverything } from './look/warm';
+import { soak, spareMirrors } from './look/wetLook';
+import { stirredBy } from './look/wetLight';
+import { puddleAt } from './world/puddles';
 import type { Paddle } from './world/ripples';
 import { SURFACE_ROUGHNESS } from './camera/cameraRig';
 import { buildPlayground, WATER_Y, type DemMeta, type SteppeDem } from './world/playground';
 import type { CourseData } from './world/course';
 import { Dirt } from './car/dirt';
+import { rainU } from './car/rainGlass';
 import { SwitchControls } from './car/switches';
 import { showFilm, Wipers } from './car/wipers';
 import { Tyres } from './car/tyres';
@@ -57,6 +66,9 @@ import { loadMountains } from './world/mountains';
 import { loadFoliage } from './world/foliage';
 import { loadSky } from './world/sky';
 import { chooseWeather, firstWeather, weather } from './world/weather';
+import { Clouds } from './world/clouds';
+import { Lightning } from './world/lightning';
+import { gloom } from './look/weatherLight';
 import { startPlaygroundAudio, type AudioHandle } from './audio';
 
 const params = new URLSearchParams(location.search);
@@ -100,13 +112,15 @@ async function main() {
   const world = createWorld(rapier);
   const playground = buildPlayground(dem, rapier, world);
   scene.add(playground.group);
+  const herdOften = params.get('horses'), horses = new Horses(playground, rapier, world, herdOften ? Number(herdOften) : undefined);
+  scene.add(horses.group);
 
   // a village without its parked cars, a sky without clouds or painted twigs is no reason not to drive
-  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e))]);
+  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e)), horses.load().catch((e) => console.warn('horses', e))]);
   scene.add(model.root);
   const lean = new BodyLean(), dirt = new Dirt(), wipers = new Wipers();
-  const passenger = model.seat ? await Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)) : null;
-  if (passenger) model.board(passenger.root);
+  const [passenger, driver] = model.seat ? await Promise.all([Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)), Driver.load().catch((e) => (console.warn('driver', e), null))]) : [null, null];
+  for (const who of [passenger, driver]) if (who) model.board(who.root);
   const instruments = model.seat ? new Instruments() : null;
   if (instruments) model.board(instruments.root);
   const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, CAR_ID);
@@ -162,17 +176,21 @@ async function main() {
     dents?.repair();
     glazing?.reset();
     dirt.rust = 0;
+    windows?.clear();
   };
 
   const chase = new ChaseCamera(camCfg, innerWidth / innerHeight);
   chase.groundAt = playground.heightAt;
   chase.seat = model.seat;
   weather.onFlash = (far) => fxEvents.emit('lightning', { far });
-  fxEvents.on('landing', (e) => { chase.triggerLanding(e.strength); passenger?.jolt(e.strength); });
-  fxEvents.on('impact', (e) => { chase.triggerImpact(Math.min(e.speed / 60, 1.5)); passenger?.jolt(Math.min(e.speed / 60, 1)); });
+  fxEvents.on('landing', (e) => { chase.triggerLanding(e.strength); passenger?.jolt(e.strength); driver?.jolt(e.strength); });
+  fxEvents.on('impact', (e) => { chase.triggerImpact(Math.min(e.speed / 60, 1.5)); passenger?.jolt(Math.min(e.speed / 60, 1)); driver?.jolt(Math.min(e.speed / 60, 1)); });
 
   fxEvents.on('thump', (e) => { if (!e.from) chase.triggerImpact(.15 + .3 * e.strength); });
   fxEvents.on('breakable', (e) => { if (e.sound === 'stone' ) chase.triggerImpact(.2); });
+
+  fxEvents.on('puddle', (e) => { if (e.wheel < 2 && e.strength > .2) chase.triggerImpact(.55 * e.strength); });
+  const standing = (x: number, z: number): number => puddleAt(x, z);
 
   const carEvents = new CarEvents();
   const { clock, recover, restart } = attachCircuit(sim, arcade, playground, () => {
@@ -205,14 +223,25 @@ async function main() {
   });
   look.setCondition('afternoon');
 
-  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants), playground.reeds, playground.deadwood, playground.village, playground.airfield];
+  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants, playground.felling), playground.reeds, playground.deadwood, playground.village, playground.airfield];
   scene.add(...plants.map((p) => p.group));
   steady(playground.group, ...plants.map((p) => p.group));
+  for (const p of plants) soak(p.group);
 
   const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, playground.detail, { enabled: params.get('fx') !== '0', dampAt: playground.woodsAt });
   fx.setQuality(look.qualityName);
+  const rain = new Rain(playground.heightAt), glance = new Glance(renderer), windows = model.rain ? new RainOnCar(model.rain, glazing, panels) : null;
+  fx.group.add(rain.group);
+  rain.setQuality(look.qualityName);
+  windows?.setQuality(look.qualityName);
+  horses.setQuality(look.quality.plants);
+  horses.onHoof = fx.hoof;
   carEvents.onHit = beat;
   carEvents.waterAt = playground.waterAt;
+
+  const clouds = new Clouds(renderer, look.qualityName), lightning = new Lightning(playground.heightAt);
+  scene.add(lightning.mesh);
+  fxEvents.on('lightning', (e) => lightning.strike(e.far, chase.camera));
 
   // low plants and flying drops are too small to miss in the mirror
   const { heightAt } = playground, mirror = new Mirror(renderer, scene, WATER_Y, (x, z) => heightAt(x, z) < WATER_Y - .05, [...playground.dry, playground.reeds.models, fx.group, ...plants.slice(0, 3).map((p) => p.group)]);
@@ -224,7 +253,11 @@ async function main() {
   look.onQuality = (q, name) => {
     playground.setQuality(q.plants);
     for (const p of plants) p.setQuality(q.plants);
+    horses.setQuality(q.plants);
     fx.setQuality(name);
+    clouds.setQuality(name);
+    rain.setQuality(name);
+    windows?.setQuality(name);
     mirror.scale = q.mirror;
   };
 
@@ -244,10 +277,14 @@ async function main() {
   for (const p of plants) p.update(chase.camera);
   look.update(0, sim.renderPos, innerWidth, innerHeight, chase.lens);
   fx.warmup();
+  clouds.warm();
   glazing?.rehearse();
+  spareMirrors(scene);
+  stirredBy(playground.ripples);
   const hideAgain = auto ? null : showEverything(scene); // auto quality has not chosen yet: see `lift`
   look.render();
   mirror.render(chase.camera, 1, look.freezeShadows, true);
+  glance.draw(look.post.scenePicture, true, true);
   hideAgain?.();
 
   const controls = new Controls();
@@ -418,6 +455,7 @@ async function main() {
     }
 
     weather.step(dt);
+    vehicle.rain(weather.wet, weather.puddles > 0 ? standing : null);
     sim.advance(dt, input, (stepDt, inp) => {
       playground.collide(vehicle, stepDt);
       carEvents.step(vehicle, stepDt);
@@ -444,21 +482,24 @@ async function main() {
     camState.accel!.ahead = vehicle.accelFwd * held;
     camState.accel!.right = sideways * held;
     passenger?.update(dt, vehicle.accelFwd * held, sideways * held, chase.inside && mouse.yaw > .6 && mouse.yaw < 1.9);
+    driver?.update(dt, model.wheelTurn, vehicle.accelFwd * held, sideways * held, vehicle.input.throttle, vehicle.input.brake, chase.inside);
     passenger?.tablet.update(dt, sim.renderPos.x, sim.renderPos.z);
     instruments?.update(dt, { kmh: vehicle.speedKmh, rpm: vehicle.rpm, load: vehicle.input.throttle, gear: vehicle.gear, lap: clock.elapsed }, chase.inside);
     dirt.step(vehicle, dt, playground.woodsAt);
     if (model.wipers) {
+      wipers.rain = weather.air.rain * (.85 + vehicle.speedKmh / 300);
       wipers.step(dt, dirt.glass, dirt.arrival, dirt.dry);
       model.wipers.pose(wipers.swing);
       showFilm(wipers);
       model.jets?.show(panels?.hinges.all.bonnet.torn ? 0 : wipers.jet, dt); // the nozzles are on the bonnet
     }
+    windows?.update(dt, vehicle, sim.renderRot, wipers.swing, chase.inside);
     if (switches) {
       const { board } = switches;
       board.wiping = wipers.pace !== 'off' || wipers.moving;
       board.spraying = wipers.jet > 0;
       // backwards the two pedals have changed places; the handbrake lights nothing, as in reality
-      switches.step(dt, { brake: vehicle.gear < 0 ? vehicle.input.throttle > .05 && vehicle.forwardSpeed < -.3 : vehicle.input.brake > .05, reverse: vehicle.gear < 0, handbrake: vehicle.input.handbrake, dark: Math.max(look.cond.mpc.nightGlow, .75 * Math.min(1, Math.max(0, playground.woodsAt(sim.renderPos.x, sim.renderPos.z) * 1.6 - .5))) });
+      switches.step(dt, { brake: vehicle.gear < 0 ? vehicle.input.throttle > .05 && vehicle.forwardSpeed < -.3 : vehicle.input.brake > .05, reverse: vehicle.gear < 0, handbrake: vehicle.input.handbrake, dark: Math.max(look.cond.mpc.nightGlow, gloom(weather.air), .75 * Math.min(1, Math.max(0, playground.woodsAt(sim.renderPos.x, sim.renderPos.z) * 1.6 - .5))) });
       hands?.update(dt, chase.camera, model.root, chase.inside && mouse.on);
     }
     if (dents?.busy) {
@@ -498,23 +539,33 @@ async function main() {
     playground.update(chase.camera);
     playground.upload(renderer);
     for (const p of plants) p.update(chase.camera);
+    horses.update(dt, chase.camera, { x: sim.renderPos.x, z: sim.renderPos.z, s: playground.road.project(sim.renderPos).s, speed: vehicle.forwardSpeed });
     look.update(dt, sim.renderPos, innerWidth, innerHeight, chase.lens);
     fx.update(dt, vehicle, sim.renderPos, sim.renderRot, { sun: look.sun, sky: look.sky, cond: look.cond, eye: chase.camera.position });
+
+    rain.update(dt, weather.air, chase.camera.position, sim.renderPos, camState.forward);
 
     const paddles = vehicle.wheels.flatMap((w, i): Paddle[] => !w.inContact || w.surface !== 'water' ? [] : [{
       x: w.contactPoint.x, z: w.contactPoint.z, vx: vehicle.velocity.x, vz: vehicle.velocity.z,
       deep: Math.min(1, Math.max(0, (WATER_Y - w.contactPoint.y) / .2)), slip: Math.hypot(w.latSlipCms, w.longSlipCms) / 100, out: i % 2 ? 1 : -1,
     }]);
+    if (look.qualityName !== 'low') for (const [i, w] of vehicle.wheels.entries()) {
+      const deep = w.inContact && w.surface !== 'water' ? puddleAt(w.contactPoint.x, w.contactPoint.z) : 0;
+      if (deep > .004) paddles.push({ x: w.contactPoint.x, z: w.contactPoint.z, vx: vehicle.velocity.x, vz: vehicle.velocity.z, deep: Math.min(.3, deep * 5), slip: 0, out: i % 2 ? 1 : -1 });
+    }
     playground.ripples.update(dt, sim.renderPos.x, sim.renderPos.z, paddles);
 
     recorder.done('world');
     const renderStart = performance.now();
+    lightning.update(dt);
+    clouds.update(dt);
     // build every shader of the chosen tier now, not in the race when a thing first comes into view
-    const hideAgain = final || (rebuilt && !curtain) ? (fx.warmup(), showEverything(scene)) : null;
+    const built = rebuilt || final, hideAgain = final || (rebuilt && !curtain) ? (fx.warmup(), showEverything(scene)) : null;
     mirror.render(chase.camera, dt, look.freezeShadows, rebuilt || final);
     rebuilt = false;
     recorder.done('mirror');
     look.render();
+    glance.draw(look.post.scenePicture, rainU.on.value > 0, built);
     hideAgain?.();
     recorder.done('picture');
     const renderMs = performance.now() - renderStart;

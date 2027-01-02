@@ -34,7 +34,7 @@ export class Village {
   private readonly lots: { near: THREE.Mesh; far: THREE.Mesh; x: number; z: number; wide: number; top: number }[] = [];
   private readonly settled = new THREE.Vector3(Infinity, 0, 0);
   private reach = 80;
-  private readonly fences: Fences;
+  readonly fences: Fences;
 
   constructor(course: Course, private readonly height: (x: number, z: number) => number, roads: PathIndex[], private readonly detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
     this.group.name = 'village';
@@ -60,8 +60,8 @@ export class Village {
       if (clash(x, z, 1.6) || !free(x, z, 0, 4) || height(x, z) < WATER_Y + 1) return;
       const y = height(x, z), scale = .6 + r() * .5;
       taken.push({ x, z, r: .8 });
-      this.trees.push({ x, y: y - .12, z, yaw: r() * 6.283, scale, stretch: .9 + r() * .25, tone: .85 + r() * .3, lean: (r() - .5) * .1, variant: r() < .12 ? 3 : r() < .6 ? 5 : 6 });
-      world.createCollider(rapier.ColliderDesc.cylinder(2, .16 * scale).setTranslation(x, y + 1.8, z));
+      const solid = world.createCollider(rapier.ColliderDesc.cylinder(2, .16 * scale).setTranslation(x, y + 1.8, z));
+      this.trees.push({ solid, x, y: y - .12, z, yaw: r() * 6.283, scale, stretch: .9 + r() * .25, tone: .85 + r() * .3, lean: (r() - .5) * .1, variant: r() < .12 ? 3 : r() < .6 ? 5 : 6 });
     };
     let m = new Mesher(r);
     const flush = () => {
