@@ -286,3 +286,32 @@ it('looks into the bend before he is there, either way round the lap, and where 
   expect(look(40, ahead.clone().negate(), fast.clone().negate())).toBeCloseTo(0, 2);
   expect(look(10, ahead, new Vector3(15, 0, 9), 20)).toBeCloseTo(Math.atan2(9, 15), 2);
 });
+
+it('wears rounder sleeves in your own car, closed at the shoulder when his trunk is left out', async () => {
+  const other = new Driver(await load('public/assets/driver.glb'), Math.random, false);
+  const d = new Driver(await load('public/assets/driver.glb')), suit = (o: Driver) => (o as unknown as { suit: SkinnedMesh }).suit.geometry, g = suit(d), drawn = (o: Driver) => suit(o).index!.count / 3;
+  expect(drawn(other)).toBe(20000);
+  expect(drawn(d)).toBeGreaterThan(40000);
+  expect(drawn(d)).toBeLessThan(60000);
+  const at = g.attributes.position, weight = g.attributes.skinWeight;
+  for (let i = 0; i < at.count; i++) {
+    expect(Number.isFinite(at.getX(i) + at.getY(i) + at.getZ(i))).toBe(true);
+    expect(Math.abs(weight.getX(i) + weight.getY(i) + weight.getZ(i) + weight.getW(i) - 1)).toBeLessThan(.02);
+  }
+  // edges with nothing on their other side, by the height they are at
+  const open = (g = suit(d)) => {
+    const at = g.attributes.position, edges = new Map<string, [number, number]>(), index = g.index!, key = (i: number) => [at.getX(i), at.getY(i), at.getZ(i)].map((x) => Math.round(x * 1e5)).join();
+    for (let t = 0; t < g.drawRange.count; t += 3) for (let k = 0; k < 3; k++) {
+      const a = index.getX(t + k), b = index.getX(t + (k + 1) % 3), e = [key(a), key(b)].sort().join('|');
+      edges.set(e, [(edges.get(e)?.[0] ?? 0) + 1, Math.abs(at.getX(a))]);
+    }
+    return [...edges.values()].filter(([n]) => n === 1).length;
+  };
+  // no more of them than in the plain model, each in three pieces at most: nothing came apart at the picture's seams
+  const plain = open(suit(other));
+  expect(open()).toBeLessThanOrEqual(3 * plain);
+  run(d, .1, { inside: true });
+  const inside = open();
+  (d as unknown as { collar: { hide(name: string, on: boolean): void } }).collar.hide('lid', true);
+  expect(inside).toBeLessThan(open());
+});
