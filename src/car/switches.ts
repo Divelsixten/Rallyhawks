@@ -22,12 +22,12 @@ interface Switch {
   brief?: boolean;
 }
 const KEYS: readonly Omit<Switch, 'at' | 'size'>[] = [
-  { id: 'lights', label: 'Headlights', key: '1', kind: 'rocker' },
-  { id: 'spots', label: 'Driving lamps', key: '2', kind: 'rocker' },
-  { id: 'wipers', label: 'Wipers', key: '3', kind: 'button' },
-  { id: 'washer', label: 'Washer', key: '4', kind: 'button', brief: true },
-  { id: 'hazard', label: 'Hazard lights', key: '5', kind: 'button' },
-  { id: 'cabin', label: 'Cabin light', key: '6', kind: 'rocker' },
+  { id: 'lights', label: 'Headlights', key: 'L', kind: 'rocker' },
+  { id: 'spots', label: 'Driving lamps', key: 'K', kind: 'rocker' },
+  { id: 'wipers', label: 'Wipers', key: 'J', kind: 'button' },
+  { id: 'washer', label: 'Washer', key: 'U', kind: 'button', brief: true },
+  { id: 'hazard', label: 'Hazard lights', key: 'B', kind: 'button' },
+  { id: 'cabin', label: 'Cabin light', key: 'I', kind: 'rocker' },
   { id: 'horn', label: 'Horn', key: 'H', kind: 'none', brief: true },
 ];
 export let SWITCHES: readonly Switch[];
@@ -75,9 +75,6 @@ export class Board {
   spraying = false;
   private clock = 0;
   blink = false;
-  /** The lights go on by themselves in the dark, until the driver sees to them himself. */
-  auto = true;
-  private dusk = 0;
 
   press(id: SwitchId, down = true): void {
     const s = SWITCHES.find((q) => q.id === id)!;
@@ -91,7 +88,6 @@ export class Board {
     if (id === 'horn') this.events.horn?.(down);
     else this.events.switch?.(id, down);
     if (id === 'hazard') this.clock = 0;
-    if (id === 'lights') this.auto = false;
   }
 
   /** The same side again turns it off. */
@@ -101,18 +97,7 @@ export class Board {
     this.events.switch?.('hazard', !!this.turn);
   }
 
-  /** On after a moment of darkness, off after a longer one of light: a few trees do not make them flicker. */
-  private watch(dt: number, dark: number): void {
-    if (!this.auto) return;
-    const want = this.on.lights ? dark > .2 : dark > .4;
-    this.dusk = want === this.on.lights ? 0 : this.dusk + dt;
-    if (this.dusk < (want ? .8 : 3)) return;
-    this.on.lights = want;
-    this.dusk = 0;
-  }
-
-  step(dt: number, dark = 0): void {
-    this.watch(dt, dark);
+  step(dt: number): void {
     if (!this.on.hazard && !this.turn) { this.blink = false; return; }
     const now = this.clock * BLINK % 1 < .5;
     this.clock += dt;
@@ -320,7 +305,7 @@ export class Switches {
   step(dt: number, pedals: Pedals): void {
     const { board } = this;
     this.pedals = pedals;
-    board.step(dt, pedals.dark);
+    board.step(dt);
     const head = (side: -1 | 1) => board.lamp('head', side, pedals), { beam } = lampU, ease = 1 - Math.exp(-dt * 5);
     lampU.dark.value += ((pedals.dark ?? 0) - lampU.dark.value) * (1 - Math.exp(-dt * 2));
     tailU.value = board.lamp('tail', 1, pedals);
@@ -405,11 +390,11 @@ export class SwitchControls {
     addEventListener('keydown', (e) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'Comma' || e.code === 'Period') return this.switches.board.indicate(e.code === 'Comma' ? -1 : 1);
-      const s = SWITCHES.find((q) => e.code === (q.key === 'H' ? 'KeyH' : `Digit${q.key}`));
+      const s = SWITCHES.find((q) => e.code === `Key${q.key}`);
       if (s) this.press(s, true);
     });
     addEventListener('keyup', (e) => {
-      const s = SWITCHES.find((q) => q.brief && e.code === (q.key === 'H' ? 'KeyH' : `Digit${q.key}`));
+      const s = SWITCHES.find((q) => q.brief && e.code === `Key${q.key}`);
       if (s) this.press(s, false);
     });
     addEventListener('mousedown', (e) => { if (e.button === 0 && this.seen) { this.held = this.seen.id; this.press(this.seen, true); } });

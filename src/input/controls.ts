@@ -5,7 +5,7 @@
 // | throttle / brake  | W S / up down   | RT / LT                    |
 // | steer             | A D / left right| left stick, deadzone 0.08  |
 // | handbrake         | Space           | L1                         |
-// | clutch kick       | Shift / K       | A                          |
+// | clutch kick       | Shift           | A                          |
 // | recover           | R               | Y                          |
 // | camera            | C               | X                          |
 // | repair the car    | F               | -                          |
@@ -50,7 +50,7 @@ export class Controls {
       steer: (this.held('KeyD', 'ArrowRight') ? 1 : 0) - (this.held('KeyA', 'ArrowLeft') ? 1 : 0),
       digitalSteer: true,
       handbrake: this.held('Space'),
-      clutchKick: this.held('ShiftLeft', 'ShiftRight', 'KeyK'),
+      clutchKick: this.held('ShiftLeft', 'ShiftRight'),
     };
     let input = keys;
     const pad = this.gamepad();
@@ -99,7 +99,6 @@ const KEY_ACTIONS: Record<string, Action> = {
   KeyF: 'repair',
   Escape: 'pause',
   KeyP: 'pause',
-  KeyL: 'livery',
   KeyT: 'assist',
   KeyE: 'shiftUp',
   KeyQ: 'shiftDown',

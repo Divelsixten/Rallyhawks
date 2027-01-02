@@ -32,18 +32,16 @@ describe('dashboard switches', () => {
     expect(b.lamp('head', -1, idle)).toBe(1);
   });
 
-  it('go on by themselves in the dark, unless the driver has seen to them', () => {
-    const b = new Board(), wait = (s: number, dark: number) => { for (let t = 0; t < s; t += .05) b.step(.05, dark); return b.on.lights; };
-    expect(wait(5, .1)).toBe(false);
-    expect(wait(.5, .8)).toBe(false); // just a tree
-    expect(wait(.1, 0)).toBe(false);
-    expect(wait(1, .8)).toBe(true);
-    expect(wait(1, 0)).toBe(true);
-    expect(wait(3, 0)).toBe(false);
+  it('stay off in the dark until the driver turns them on', () => {
+    const b = new Board();
+    for (let t = 0; t < 10; t += .05) b.step(.05);
+    expect(b.on.lights).toBe(false);
     b.press('lights');
-    expect(wait(9, 0)).toBe(true);
+    expect(b.on.lights).toBe(true);
+    for (let t = 0; t < 10; t += .05) b.step(.05);
+    expect(b.on.lights).toBe(true);
     b.press('lights');
-    expect(wait(9, 1)).toBe(false);
+    expect(b.on.lights).toBe(false);
   });
 
   it('light the brake lamps with the foot only', () => {
@@ -88,7 +86,7 @@ describe('dashboard switches', () => {
 
   it('have keys of their own', () => {
     expect(new Set(SWITCHES.map((s) => s.key)).size).toBe(SWITCHES.length);
-    for (const s of SWITCHES) expect(s.key).toMatch(/^([1-9]|H)$/);
+    for (const s of SWITCHES) expect(s.key).toMatch(/^[A-Z]$/);
   });
 
   it('know the lenses of the model', () => {

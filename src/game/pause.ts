@@ -2,7 +2,7 @@
 // on, main.ts works out and draws nothing; the last picture stays on the screen.
 
 /** Keys that would work switches of the car or hand the camera to the mouse; and Esc, with which the menu closes itself. */
-const DEAF = /^(Escape|KeyV|KeyH|Digit\d|Comma|Period)$/;
+const DEAF = /^(Escape|KeyV|KeyH|KeyL|KeyK|KeyJ|KeyU|KeyB|KeyI|Comma|Period)$/;
 
 export class Pause {
   private stopped = false;

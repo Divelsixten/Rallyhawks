@@ -18,7 +18,7 @@ describe('pause', () => {
     const p = new Pause(), target = new EventTarget(), got: string[] = [];
     p.attach(target);
     target.addEventListener('keydown', (e) => got.push((e as KeyboardEvent).code));
-    const press = () => { for (const code of ['KeyV', 'Digit3', 'KeyH', 'KeyW', 'Enter', 'ArrowUp', 'Escape', 'KeyP']) target.dispatchEvent(Object.assign(new Event('keydown'), { code })); };
+    const press = () => { for (const code of ['KeyV', 'KeyL', 'KeyH', 'KeyW', 'Enter', 'ArrowUp', 'Escape', 'KeyP']) target.dispatchEvent(Object.assign(new Event('keydown'), { code })); };
     p.set(true);
     press();
     expect(got).toEqual(['KeyW', 'Enter', 'ArrowUp', 'KeyP']);

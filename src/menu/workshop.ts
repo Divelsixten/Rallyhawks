@@ -422,7 +422,6 @@ export class WorkshopScene {
     if (Number.isFinite(groundOffset)) model.root.position.y = -groundOffset;
 
     if (model.switches) {
-      model.switches.board.auto = false;
       model.switches.board.on.lights = this.lightsOn;
       model.switches.board.on.spots = this.spotsOn;
       model.switches.board.on.hazard = this.hazardOn;
@@ -454,7 +453,6 @@ export class WorkshopScene {
     if (which === 'hazard') this.hazardOn = !this.hazardOn;
     const b = this.currentModel?.switches?.board;
     if (b) {
-      b.auto = false;
       b.on.lights = this.lightsOn;
       b.on.spots = this.spotsOn;
       b.on.hazard = this.hazardOn;
