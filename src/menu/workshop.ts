@@ -198,7 +198,7 @@ export class WorkshopScene {
   private readonly headSpotL: THREE.SpotLight;
   private readonly headSpotR: THREE.SpotLight;
 
-  private dimmed = true;
+  private dimmed = false;
   private lightsOn = true;
   private spotsOn = true;
   private hazardOn = false;

@@ -155,8 +155,8 @@ async function main() {
       },
     });
     boot.hide(false);
-    // Hold frontal VAZ-2108 headlight Match-Cut briefly while #boot dissolves, then glide smoothly to main angle
-    setTimeout(() => workshop.orbit.releaseIntro(), 420);
+    // Hold frontal VAZ-2108 headlight Match-Cut still for 3 seconds before gliding to the main angle
+    setTimeout(() => workshop.orbit.releaseIntro(), 3000);
     // Warm browser HTTP cache for the Altai stage while the player browses the workshop
     prefetch('data/altai-dem.bin');
     prefetch('data/altai-horizon.bin');
