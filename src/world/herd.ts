@@ -9,8 +9,8 @@ export const GRAZE = 0, STAND = 1, TROT = 2, GALLOP = 3;
 const FAST = 16, TROTS = 4.6, GALLOPS = 7.5;
 /** The herd lifts its heads when the car is this near (m), runs when it is this near, and keeps at least this far from it. */
 const HEAR = 120, FLEE = 78, CLEAR = 9, DODGE = 5.5;
-/** It is taken somewhere else only when the car is further away than this. */
-const GONE = 380;
+/** Once per lap it is taken to another pasture, when the car is further away than this; the new one lies at least so far ahead on the lap. */
+const GONE = 260, AHEAD = 150;
 const SPACE = 3.1;
 
 export interface Horse {
@@ -60,9 +60,15 @@ export const RUN_AT = 15.5;
 export class Herd {
   readonly horses: Horse[] = [];
   mood: Mood = 'graze';
+  /** Whether the herd will be by the road next time; null = not drawn yet. */
+  private run: boolean | null = null;
   /** Times it has been taken to another place. */
   moves = 0;
   private place: Pasture | null = null;
+  /** The lap the car is on, the lap the herd was last moved for, and where the car was a moment ago. */
+  private round = 0;
+  private moved = -1;
+  private was: number | null = null;
   private readonly r: () => number;
   /** How far along the road the herd has come, and how long it has been in this mood (s). */
   private s = 0;
@@ -70,7 +76,7 @@ export class Herd {
   private pace = 0;
   private away = { x: 1, z: 0 };
 
-  /** `often`: the share of times at which the next place is one to run from. */
+  /** `often`: the share of laps on which the herd stands by the road and runs along. */
   constructor(private readonly way: Way, private readonly open: (x: number, z: number) => boolean, private readonly pastures: { near: Pasture[]; far: Pasture[] }, count: number, seed: number, private readonly often = 1 / 3) {
     this.r = mulberry32(seed);
     for (let i = 0; i < count; i++) {
@@ -95,7 +101,10 @@ export class Herd {
     if (!dt) return;
     this.time += dt;
     const { horses } = this, c = this.centre, far = Math.hypot(c.x - car.x, c.z - car.z);
-    if (!this.place || (far > GONE && this.time > 4 && !seen(c.x, c.z))) this.settle(car, seen);
+    // over the line: forwards a lap more, backwards one less
+    if (this.was !== null && Math.abs(car.s - this.was) > this.way.length / 2) this.round += car.s < this.was ? 1 : -1;
+    this.was = car.s;
+    if (!this.place || (this.round > this.moved && far > GONE && !seen(c.x, c.z))) this.settle(car, seen);
     const place = this.place;
     if (!place) return;
     let near = Infinity;
@@ -132,13 +141,19 @@ export class Herd {
 
   /** To a new pasture, out of sight. */
   private settle(car: { x: number; z: number; s: number }, seen: (x: number, z: number) => boolean): void {
-    const { near, far } = this.pastures, lists = this.r() < this.often ? [near, far] : [far, near];
-    for (const list of lists) for (let tries = 0; tries < 10 && list.length; tries++) {
+    const { near, far } = this.pastures, { length } = this.way;
+    // drawn once per lap, however long it takes to find a place nobody looks at
+    this.run ??= this.r() < this.often;
+    // a car just behind the line has the whole lap before it
+    const from = (car.s > length - AHEAD ? car.s - length : car.s) + AHEAD;
+    for (const all of this.run ? [near, far] : [far, near]) for (let tries = 0, list = all.filter((p) => p.s > from); tries < 20 && list.length; tries++) {
       const p = list[Math.floor(this.r() * list.length)], q = this.way.at(p.s), x = q.x - q.tz * p.side * p.off, z = q.z + q.tx * p.side * p.off;
       if (Math.hypot(x - car.x, z - car.z) < (this.place ? 260 : 130) || seen(x, z)) continue;
       this.place = p;
       this.s = p.s;
       this.moves++;
+      this.moved = Math.max(this.round, 0);
+      this.run = null;
       this.go('graze');
       const wide = p.run ? 1 : 2.2;
       for (const h of this.horses) {

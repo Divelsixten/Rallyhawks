@@ -40,13 +40,29 @@ describe('the herd', () => {
     expect(herd.horses.every((h) => h.speed < .1)).toBe(true);
   });
 
-  it('moves on only when nobody sees it', () => {
-    const herd = new Herd(way, open, findPastures(way, open), 9, 7);
-    herd.update(.1, car(0, 20), unseen);
-    const there = herd.centre, across = car(Math.atan2(-there.z, -there.x) * R, 20);
-    for (let i = 0; i < 100; i++) herd.update(.1, across, () => true);
+  it('stands somewhere else on every lap, by the road on one in three, and moves only when nobody sees it', () => {
+    const herd = new Herd(way, open, findPastures(way, open), 9, 7), L = way.length, LAPS = 600;
+    let beside = 0, passed = 0;
+    for (let lap = 0; lap < LAPS; lap++) {
+      // nobody looks away before 300 m of the lap are driven
+      for (let s = 2; s < L; s += 50) {
+        const before = herd.moves;
+        herd.update(.1, car(s, 0), () => s < 300 && lap > 0);
+        if (s < 300 && lap > 0) expect(herd.moves).toBe(before);
+      }
+      expect(herd.moves).toBe(lap + 1);
+      const p = herd['place']!;
+      if (p.run) beside++;
+      if (p.s > 300) passed++;
+    }
+    expect(passed).toBe(LAPS);
+    expect(beside / LAPS).toBeGreaterThan(.27);
+    expect(beside / LAPS).toBeLessThan(.4);
+  });
+
+  it('does not move when the car turns round at the line', () => {
+    const herd = new Herd(way, open, findPastures(way, open), 9, 3);
+    for (const s of [5, way.length - 5, 5, way.length - 5, 5, 400, 900]) herd.update(.1, car(s, 20), unseen);
     expect(herd.moves).toBe(1);
-    for (let i = 0; i < 20; i++) herd.update(.1, across, unseen);
-    expect(herd.moves).toBe(2);
   });
 });
