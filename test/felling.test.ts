@@ -89,16 +89,17 @@ describe('the power line', () => {
     const world = createWorld(r), data = json('altai-course'), course = buildCourse(data, () => 5), found: number[] = [];
     new Wayside(course, data, () => 5, [new PathIndex([course.loop], true)], new THREE.DataTexture(new Uint8Array(4), 1, 1), r, world);
     world.step();
-    world.forEachCollider((c) => { if (c.shapeType() === r.ShapeType.Cylinder && c.halfHeight() < 3) found.push(c.translation().y); });
+    world.forEachCollider((c) => { if (c.shapeType() === r.ShapeType.Cylinder && c.radius() < .13) found.push(c.translation().y); });
     expect(found.length).toBeGreaterThan(5);
     // the foot is in the ground, the head at the pole
     world.forEachCollider((c) => {
-      if (c.shapeType() !== r.ShapeType.Cylinder || c.halfHeight() > 3) return;
-      const q = c.rotation(), up = new THREE.Vector3(0, 2.9, 0).applyQuaternion(new THREE.Quaternion(q.x, q.y, q.z, q.w)), mid = c.translation(), head = new THREE.Vector3(mid.x, mid.y, mid.z).add(up);
+      if (c.shapeType() !== r.ShapeType.Cylinder || c.radius() > .13) return; // the poles are thicker
+      const q = c.rotation(), up = new THREE.Vector3(0, c.halfHeight(), 0).applyQuaternion(new THREE.Quaternion(q.x, q.y, q.z, q.w)), mid = c.translation(), head = new THREE.Vector3(mid.x, mid.y, mid.z).add(up);
+      expect(mid.y - up.y).toBeLessThan(4.8);
       expect(head.y).toBeGreaterThan(9.5);
       let near = Infinity;
       world.forEachCollider((o) => { 
-        if (o.shapeType() !== r.ShapeType.Cylinder || o.halfHeight() < 3) return;
+        if (o.shapeType() !== r.ShapeType.Cylinder || o.radius() < .13) return;
         const t = o.translation(), w = o.rotation(), axis = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion(w.x, w.y, w.z, w.w));
         near = Math.min(near, new THREE.Ray(new THREE.Vector3(t.x, t.y, t.z).addScaledVector(axis, -4), axis).distanceToPoint(head));
       });
