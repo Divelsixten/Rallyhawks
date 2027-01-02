@@ -47,7 +47,7 @@ describe('what can be seen can be hit', () => {
       expect(t.solid).toBeDefined();
       most = Math.max(most, pg.nearby.count);
     }
-    expect(most).toBeLessThan(220); // the densest wood, out of some thousands
+    expect(most).toBeLessThan(320); // the densest wood, out of some thousands
     visit(5000, 5000);
     expect(pg.nearby.count).toBe(0);
     expect(world.colliders.len()).toBe(before);

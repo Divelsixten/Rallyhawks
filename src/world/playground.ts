@@ -36,7 +36,7 @@ import { Wayside } from './wayside';
 import { setPuddles } from './puddles';
 import { weather } from './weather';
 import { Trodden } from './trodden';
-import { groveAt } from './grove';
+import { groveOf, groveRoads } from './grove';
 import { Understorey, strew } from './understorey';
 import { soak } from '../look/wetLook';
 import { DEM_RES, HALF_WORLD, HEIGHT_RES, TerrainMesh, WATER_Y, WORLD_SIZE, gridNormals, gridToWorld, heightOn, heightfieldCollider } from './terrain';
@@ -411,17 +411,17 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const plain = terrainTone(baked.maskTex, slopeTex, detail, WORLD_SIZE) as THREE.Node<'vec3'>;
   const boulders = new Boulders(heightAt);
   const soilGrounds = soils.maps.map((map) => new SoilGround(map, heightAt, plain, detail, boulders));
-  const stones = new Stones(heightAt);
-  const nearby = new Nearby(rapier, world), deadwood = new Deadwood(heightAt, [main, forks], detail, stones, rapier, world, boulders, nearby);
+  const stones = new Stones(heightAt), grove = groveOf(main, forks), deep = groveRoads(course, grove);
+  const nearby = new Nearby(rapier, world), deadwood = new Deadwood(heightAt, [main, forks], grove, detail, stones, rapier, world, boulders, nearby);
   const village = new Village(course, heightAt, [main, forks], detail, rapier, world);
   const airfield = new Airfield(soil.track, heightAt, detail, rapier, world);
   tread(baked.maskTex, [...village.worn, ...airfield.worn]);
   const wayside = new Wayside(course, dem.course, heightAt, [main, forks], detail, rapier, world, railed(baked.runs, course.length));
   const { runs } = baked, rails = new Rails(course, runs, heightAt, [forks], detail, rapier, world);
-  const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
+  const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, grove, deep, rows: dem.course.birches }), ...village.trees];
   for (const t of trees) if (!t.solid) nearby.tree(t);
   whenHills((h) => { trees.push(...hillTrees(h, HALF_WORLD, heightAt)); });
-  const felling = new Felling(trees, heightAt), understorey = new Understorey(strew(heightAt, main, [main, forks], course.loop, trees), rapier, world);
+  const felling = new Felling(trees, heightAt), understorey = new Understorey(strew(heightAt, grove, [main, forks], deep, trees), rapier, world);
   const ripples = new Ripples(), lake = buildLake(ground, reach * .75, ripples);
   const bridge = new Bridge(course, heightAt, detail, rapier, world);
   const shore = buildShore(heightAt, [main, forks], course.bridge, stones, rapier, world);
@@ -455,7 +455,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   setPuddles((x, z) => soils.water(x, z, weather.puddles));
   soak(group);
   return {
-    group, trodden, understorey, groveAt: (x, z) => groveAt(main.nearest(x, z)), boulders, things: { tree: [felling], fence: [village.fences, wayside.fences, scenery.marks], stone: [boulders] }, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, marks: scenery.marks, runs, fenced: [...village.fences.line, ...wayside.fences.line, ...scenery.marks.line], surfaceAt, heightAt,
+    group, trodden, understorey, groveAt: grove, boulders, things: { tree: [felling], fence: [village.fences, wayside.fences, scenery.marks], stone: [boulders] }, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, marks: scenery.marks, runs, fenced: [...village.fences.line, ...wayside.fences.line, ...scenery.marks.line], surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,

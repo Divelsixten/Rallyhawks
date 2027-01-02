@@ -8,7 +8,7 @@ import type { PathIndex } from './course';
 import { LOOSE, type Boulder, type Boulders } from './boulders';
 import { bedded, type Stone, type Stones } from './stones';
 import { forestAt } from './forest';
-import { groveAt } from './grove';
+import type { Grove } from './grove';
 import { mulberry32, noise } from './relief';
 import { HALF_WORLD } from './terrain';
 
@@ -90,7 +90,7 @@ export class Deadwood {
   private readonly settled = new THREE.Vector3(Infinity, 0, 0);
   private reach = 120;
 
-  constructor(height: (x: number, z: number) => number, roads: PathIndex[], detail: THREE.DataTexture, private readonly stones: Stones, rapier: typeof RAPIER, world: RAPIER.World, boulders: Boulders, nearby: Nearby) {
+  constructor(height: (x: number, z: number) => number, roads: PathIndex[], grove: Grove, detail: THREE.DataTexture, private readonly stones: Stones, rapier: typeof RAPIER, world: RAPIER.World, boulders: Boulders, nearby: Nearby) {
     this.group.name = 'deadwood';
     const r = mulberry32(3391), o = new THREE.Object3D(), logs: Item[][] = [[], []], stumps: Item[][] = [[], []];
     const gap = (x: number, z: number) => Math.min(...roads.map((q) => { const n = q.nearest(x, z); return n.dist - n.half; }));
@@ -100,7 +100,7 @@ export class Deadwood {
       const h = height(x, z), free = gap(x, z);
       if (forestAt(x, z, h) < .25 + c * .4 || free < 2.6) continue;
       o.scale.setScalar(1);
-      if (pick < .6 && groveAt(roads[0].nearest(x, z)) > .3) continue; // understorey.ts
+      if (pick < .6 && grove(x, z) > .3) continue; // understorey.ts
       if (pick < .3) {
         const s = .7 + a * .75, dx = Math.cos(yaw) * 3 * s, dz = -Math.sin(yaw) * 3 * s;
         if (Math.min(gap(x + dx, z + dz), gap(x - dx, z - dz)) < 2.2) continue;

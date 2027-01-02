@@ -10,7 +10,7 @@ import { keepOutside } from '../look/carSpace';
 import type { PathIndex, Station } from './course';
 import type { Tree } from './forest';
 import { TREES } from './trees';
-import { groveAt } from './grove';
+import type { Grove } from './grove';
 import { rock } from './nearby';
 import { mulberry32 } from './relief';
 import { bedded } from './stones';
@@ -28,12 +28,15 @@ export interface Lying { kind: WoodKind; x: number; y: number; z: number; turn: 
 /** How far it is drawn at all, and up to where with all its triangles (m, at full quality). */
 const REACH = 95, CLOSE = 24;
 
+/** Stations of road that the numbers below are meant for: 300 m. */
+const PER = 75;
+
 /** What lies where, the same for every player. */
-export function strew(height: Height, main: PathIndex, roads: PathIndex[], loop: Station[], trees: readonly Tree[]): Lying[] {
-  const r = mulberry32(7717), out: Lying[] = [], up = new THREE.Vector3(0, 1, 0), stretch = loop.filter((s) => groveAt({ dist: 0, s: s.s }) > .3);
+export function strew(height: Height, grove: Grove, roads: PathIndex[], stretch: Station[], trees: readonly Tree[]): Lying[] {
+  const r = mulberry32(7717), out: Lying[] = [], up = new THREE.Vector3(0, 1, 0);
   const gap = (x: number, z: number) => Math.min(...roads.map((q) => { const n = q.nearest(x, z); return n.dist - n.half; }));
   const near = (x: number, z: number, d: number, list: readonly { x: number; z: number }[]) => list.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < d * d);
-  const inside = trees.filter((t) => groveAt(main.nearest(t.x, t.z)) > .35 && TREES[t.variant].tall * t.scale > 4), tall = inside.filter((t) => TREES[t.variant].tall * t.scale > 9);
+  const inside = trees.filter((t) => grove(t.x, t.z) > .35 && TREES[t.variant].tall * t.scale > 4), tall = inside.filter((t) => TREES[t.variant].tall * t.scale > 9);
   const put = (kind: WoodKind, x: number, z: number, scale: number, sink: number, flat: number, solid: boolean) => {
     const turn = bedded(new THREE.Quaternion().setFromAxisAngle(up, r() * 6.283), flat, x, z, height);
     out.push({ kind, x, y: height(x, z) - sink * scale, z, turn, scale, solid });
@@ -44,9 +47,9 @@ export function strew(height: Height, main: PathIndex, roads: PathIndex[], loop:
     if (pick < .5 && gap(x, z) > 1.9) put(pick < .25 ? 'rootsA' : 'rootsB', x, z, s, .028, s, false);
   }
   const scatter = (n: number, from: number, to: number, place: (x: number, z: number, free: number, pick: number) => void) => {
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < n * stretch.length / PER; i++) {
       const s = stretch[Math.floor(r() * stretch.length)], side = r() < .5 ? -1 : 1, far = s.half + from + r() ** 1.4 * (to - from), pick = r(), x = s.x - s.tz * far * side, z = s.z + s.tx * far * side, free = gap(x, z);
-      if (free > from) place(x, z, free, pick);
+      if (free > from && grove(x, z) > .2) place(x, z, free, pick);
     }
   };
   scatter(90, 3, 34, (x, z, _f, pick) => { if (!near(x, z, 1.5, inside) && !near(x, z, 3, out.filter((o) => o.kind[0] === 's'))) put(pick < .5 ? 'stumpA' : 'stumpB', x, z, .75 + pick % .5 * .9, .05, .8, true); });
