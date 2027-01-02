@@ -6,7 +6,7 @@ import { plantReach } from './meadow';
 import type { Soil } from './soil';
 import type { Tile } from './soilMaker';
 import { CELL, HALF, NL, ROWS } from './soilTrack';
-import { farMaterial, shownU, soilMaterial, type Shown } from './soilLook';
+import { farMaterial, shownU, soilMaterial, type Plain, type Shown } from './soilLook';
 import type { Boulders } from './boulders';
 import { hidden } from './sight';
 import { RoadFloor } from './roadFloor';
@@ -38,7 +38,7 @@ export class SoilGround {
   private next = 0;
   private readonly looked = new THREE.Vector3(Infinity, 0, 0);
 
-  constructor(private readonly soil: Soil, private readonly base: Height, plain: THREE.Node<'vec3'>, detail: THREE.DataTexture, boulders: Boulders) {
+  constructor(private readonly soil: Soil, private readonly base: Height, plain: Plain, detail: THREE.DataTexture, boulders: Boulders) {
     this.group.name = 'living-soil';
     this.material = soilMaterial(soil, detail, plain, this.shown);
     const far = farMaterial(soil, detail, plain, this.shown), { track } = soil;

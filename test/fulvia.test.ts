@@ -87,6 +87,20 @@ describe('the Lancia', () => {
     for (const s of SWITCHES) expect(aimAt(eye, new Vector3(...s.at).sub(eye).normalize())?.id).toBe(s.id);
   });
 
+  it('has its dials, lamps and display where the board has room for them', () => {
+    const all = middles('salon_3'), { dials, signals, signalStep, display } = SHAPE;
+    const close = (at: readonly number[], r: number) => all.filter((m) => m.distanceTo(new Vector3(...at as [number, number, number])) < r).length;
+    for (const d of dials) {
+      // a ring all round its face, and nothing that stands in front of it
+      const ring = all.map((m) => m.clone().sub(new Vector3(...d.at))).filter((v) => v.length() > d.r - .002 && v.length() < d.r + .009);
+      for (const way of [[0, 1], [0, -1], [1, 0], [-1, 0]]) expect(ring.some((v) => v.z * way[0] + v.y * way[1] > d.r * .9), `${d.name} ${way}`).toBe(true);
+      const out = new Vector3(-Math.cos(SHAPE.dialLean), Math.sin(SHAPE.dialLean), 0);
+      expect(all.some((m) => { const v = m.clone().sub(new Vector3(...d.at)), far = v.dot(out); return far > .001 && far < .02 && v.addScaledVector(out, -far).length() < d.r * .9; }), d.name).toBe(false);
+    }
+    for (let i = 0; i < 9; i++) expect(close([signals[0], signals[1], signals[2] + i * signalStep], .009), `lamp ${i}`).toBeGreaterThan(20);
+    expect(close(display, .03)).toBeGreaterThan(10);
+  });
+
   it('can take its doors, bonnet and boot lid off the body', () => {
     const { p, index } = model.get('carcass_2108R')!, got = (n: (typeof PANEL_NAMES)[number]) => piecesWithin(index, p, SHAPE.panels[n].box).reduce((a, b) => a + b, 0);
     expect(got('doorLeft')).toBeGreaterThan(900);

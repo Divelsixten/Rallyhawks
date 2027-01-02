@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import * as THREE from 'three/webgpu';
 import { describe, expect, it } from 'vitest';
 import { Cutout } from '../src/car/cutout';
-import { sighted, type Hidden } from '../src/car/slim';
+import { shapeOf, sighted, type Hidden } from '../src/car/slim';
 import { layered, slim, slimPacked, weld, type Order } from '../src/car/slimmer';
 
 /** A ball of radius 1 in units of half a metre. */
@@ -101,10 +101,15 @@ describe('shorter lists', () => {
 
 describe('what can be seen of a closed car', () => {
   it('is known for the mesh it was made for only', () => {
-    const list = { n: 10, seen: btoa(String.fromCharCode(0b00000101, 0b10)) };
-    expect([...sighted(list, 10)!]).toEqual([1, 0, 1, 0, 0, 0, 0, 0, 0, 1]);
-    expect(sighted(list, 11)).toBeNull();
-    expect(sighted(undefined, 10)).toBeNull();
+    const list = { n: 10, shape: 7, seen: btoa(String.fromCharCode(0b00000101, 0b10)) };
+    expect([...sighted(list, 10, 7)!]).toEqual([1, 0, 1, 0, 0, 0, 0, 0, 0, 1]);
+    expect(sighted(list, 11, 7)).toBeNull();
+    expect(sighted(list, 10, 8)).toBeNull();
+    expect(sighted(undefined, 10, 7)).toBeNull();
+    const g = new THREE.BoxGeometry(), at = g.attributes.position as THREE.BufferAttribute, whole = Uint32Array.from(g.index!.array), shape = shapeOf(at, whole, 1);
+    expect(shapeOf(at, whole, 1)).toBe(shape);
+    at.setX(5, at.getX(5) + .001);
+    expect(shapeOf(at, whole, 1)).not.toBe(shape);
   });
 
   for (const id of ['vaz2108', 'fulvia']) it(`was made from the present ${id} (tools/convert/carSight.mjs)`, () => {
@@ -112,7 +117,7 @@ describe('what can be seen of a closed car', () => {
     expect(existsSync(file)).toBe(true);
     const { glb, meshes } = JSON.parse(readFileSync(file, 'utf8')) as { glb: string; meshes: Hidden }, model = readFileSync(`public/assets/cars/${id}.glb`);
     expect(glb).toBe(createHash('sha256').update(model).digest('hex').slice(0, 10));
-    for (const [name, list] of Object.entries(meshes)) { const seen = sighted(list, list.n)!.reduce((a, b) => a + b, 0); expect(seen, name).toBeLessThan(list.n); }
+    for (const [name, list] of Object.entries(meshes)) { const seen = sighted(list, list.n, list.shape)!.reduce((a, b) => a + b, 0); expect(seen, name).toBeLessThan(list.n); }
     expect(Object.keys(meshes)).toContain('bodyengine');
   });
 });

@@ -7,6 +7,7 @@ import type { WheelState } from '../src/sim/vehicle';
 import { Soil } from '../src/world/soil';
 import { NL, RING, ROWS } from '../src/world/soilTrack';
 import { gridToWorld } from '../src/world/terrain';
+import { BRACE } from '../src/world/wayside';
 
 function loadDem(): SteppeDem {
   const meta = JSON.parse(readFileSync('public/data/altai-dem.json', 'utf8')) as DemMeta;
@@ -274,4 +275,26 @@ describe('Altai ground', () => {
       expect(data![left+1]).toBeLessThan(128);
     }
   });
+});
+
+it('stands every power pole and its strut in the earth', () => {
+  const m = new THREE.Matrix4(), p = new THREE.Vector3(), X = new THREE.Vector3(1, 0, 0);
+  const over = () => p.y - pg.heightAt(p.x, p.z);
+  let poles = 0, struts = 0, kind = 0;
+  pg.group.traverse((o) => {
+    if (o.name !== 'poles') return;
+    const mesh = o as THREE.InstancedMesh, braced = kind++ === 2;
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      p.set(0, -.4, 0).applyMatrix4(m);
+      expect(over(), `pole ${i}`).toBeLessThan(-.15);
+      poles++;
+      if (!braced) continue;
+      p.set(0, -BRACE.down, 0).applyAxisAngle(X, BRACE.tilt).add(new THREE.Vector3(...BRACE.at)).applyMatrix4(m);
+      expect(over(), `strut ${i}`).toBeLessThan(-.2);
+      struts++;
+    }
+  });
+  expect(poles).toBeGreaterThan(40);
+  expect(struts).toBeGreaterThan(5);
 });

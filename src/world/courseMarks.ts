@@ -54,7 +54,7 @@ function finishBanner(width: number) {
   // The driver approaches the -X face. Keep the upper and lower edges plain.
   const uv = shape.getAttribute('uv');
   for (let k=0;k<uv.count;k++) if (k<4 || k>7) uv.setXY(k,.34,.95);
-  const mat = new THREE.MeshBasicNodeMaterial({map:map ?? null,color:map ? 0xffffff : carbon, transparent:true,depthWrite:false});
+  const mat = new THREE.MeshBasicNodeMaterial({map:map ?? null,color:map ? 0xffffff : carbon, transparent:true}); // it keeps its depth: the fog of the finished picture goes by that
   mat.opacityNode = float(1).sub(occluder(2.04,.97,1.24));
   const face = new THREE.Mesh(shape,mat);
   face.name = 'finish-banner';
@@ -124,6 +124,7 @@ export function courseMarks({ loop, crests, village, bridge }: Course, ground: G
     if (s.s>soil[0]-20 && s.s<soil[1]+20 || s.s>village[0]-15 && s.s<village[1]+15) continue;
     for (const side of [-1,1]) {
       const low=(l:number) => s.y-ground(s.x-s.tz*side*(s.half+l),s.z+s.tx*side*(s.half+l));
+      if (crests.some(crest => Math.abs(crest-s.s)<6)) continue; // the stakes stand there
       if (low(15)<2.2 || low(4)<-.7 || railed(s.s,side)) continue; // nor behind a wall of earth
       mark('marker',s,side*(s.half+1.25),side>0);
     }

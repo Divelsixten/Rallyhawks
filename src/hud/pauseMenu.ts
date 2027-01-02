@@ -115,12 +115,15 @@ export class PauseMenu {
     });
 
     this.dialog.addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-      const idx = this.buttons.indexOf(document.activeElement as HTMLButtonElement);
-      if (idx < 0) return;
+      if (!e.key.startsWith('Arrow')) return;
       e.preventDefault();
-      const next = (idx + (e.key === 'ArrowDown' ? 1 : -1) + this.buttons.length) % this.buttons.length;
-      this.buttons[next].focus();
+      const here = document.activeElement as HTMLButtonElement, options = [...this.detailEl.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+      const inside = options.includes(here), list = inside ? options : this.buttons, idx = list.indexOf(here), step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1;
+      // sideways from the menu into what is open beside it, and from its first button back
+      if (!inside && e.key === 'ArrowRight') return options[0]?.focus();
+      if (!inside && e.key === 'ArrowLeft') return;
+      if (inside && e.key === 'ArrowLeft' && idx === 0) return (this.buttons.find((b) => b.classList.contains('is-open')) ?? this.buttons[0]).focus();
+      list[idx < 0 ? 0 : (idx + step + list.length) % list.length].focus();
     });
 
     // Native <dialog> handles Esc and close(); reset returnValue and notify caller once.

@@ -1,17 +1,20 @@
 // The inside of the Lancia. The model has a dashboard, the backs of the seats, a roll cage, a roof and a steering wheel, all
 // of them black and without a picture. Everything else is built here: wooden fascia with the rims of the instruments and
 // the switches, seats, belts, pedals, gear lever, handbrake, door cards, floor, boot, and the pictures they all share.
+// Dashboard, instruments, steering wheel and pads of the pedals are only a first sketch: fulviaDash.mjs replaces them.
 // Under the bonnet goes the engine of the VAZ, a little smaller. Coordinates as in the game: x ahead, y up, z right, m.
-const PLASTIC = 0, SEAT = 1, CARPET = 2, FELT = 3, VELVET = 4, WRINKLE = 5, PAINT = 8;
+export const PLASTIC = 0, SEAT = 1, CARPET = 2, FELT = 3, VELVET = 4, WRINKLE = 5, PAINT = 8, LACQUER = 9, LEATHER = 10;
 
+/** The pixels to one step of these numbers; a second strip of wood, for the rim of the steering wheel, lies below the signs. */
+const SIDE = 1024, FINE = 2, TILE = 64, SIGNS = 320, SIGN = 128;
+export const WOOD = 224, RIM = [456, 520];
 /** One picture for the whole cabin: plain colours in a row, the wood above, the signs of the switches below. [colour, roughness, metal] */
-const SIDE = 1024, TILE = 64, WOOD = 224, SIGNS = 320, SIGN = 128;
 const TONES = {
-  vinyl: ['#373635', .8, 0], black: ['#232323', .7, 0], carpet: ['#33302c', 1, 0], felt: ['#77705f', 1, 0], seat: ['#333231', .85, 0], cord: ['#6a5a45', .95, 0],
-  steel: ['#b9babb', .25, 1], alu: ['#a2a4a6', .4, 1], cage: ['#2b2e33', .45, 0], silver: ['#8b98a3', .1, 0], belt: ['#a31c16', .8, 0], rubber: ['#1c1c1c', .95, 0], ivory: ['#d9d0b8', .5, 0], red: ['#b02018', .5, 0], dark: ['#0d0d0e', .9, 0], cream: ['#c9bfa2', .8, 0], bay: ['#16263c', .6, 0],
+  vinyl: ['#252322', .8, 0], black: ['#1b1a1a', .7, 0], carpet: ['#33302c', 1, 0], felt: ['#8f8878', 1, 0], seat: ['#211f1e', .85, 0], cord: ['#1e1c1c', .95, 0],
+  steel: ['#b9babb', .25, 1], alu: ['#a2a4a6', .4, 1], cage: ['#84888c', .45, 0], silver: ['#8b98a3', .1, 0], belt: ['#a31c16', .8, 0], rubber: ['#1c1c1c', .95, 0], ivory: ['#e3dcc6', .5, 0], red: ['#b02018', .5, 0], dark: ['#0d0d0e', .9, 0], bay: ['#16263c', .6, 0],
 };
-const NAMES = Object.keys(TONES);
-const flat = (tone) => { const i = NAMES.indexOf(tone); if (i < 0) throw new Error(tone); return [(i + .5) * TILE / SIDE, (WOOD + 8 + TILE / 2) / SIDE]; };
+export const NAMES = Object.keys(TONES);
+export const flat = (tone) => { const i = NAMES.indexOf(tone); if (i < 0) throw new Error(tone); return [(i + .5) * TILE / SIDE, (WOOD + 8 + TILE / 2) / SIDE]; };
 /** The order of the signs, each on a black key. */
 export const KEYS = ['lights', 'spots', 'washer', 'wipers', 'hazard', 'cabin', 'badge', 'heat'];
 const ART = {
@@ -21,47 +24,47 @@ const ART = {
   wipers: '<path d="M26 54q38-28 76 0L82 86q-18-10-36 0z" fill="none" stroke="#d8d4c6" stroke-width="5"/><path d="M64 88 46 48" stroke="#d8d4c6" stroke-width="6"/>',
   hazard: '<path d="M64 32 98 92H30z" fill="none" stroke="#e03a22" stroke-width="7"/><path d="M64 54 80 82H48z" fill="none" stroke="#e03a22" stroke-width="4"/>',
   cabin: '<circle cx="64" cy="60" r="14" fill="#d8d4c6"/><path d="M64 30v10M64 80v10M34 60h10M84 60h10M43 39l7 7M78 74l7 7M85 39l-7 7M50 74l-7 7" stroke="#d8d4c6" stroke-width="5"/>',
-  badge: '<rect width="128" height="128" fill="#cfd1d2"/><path d="M12 64q52-44 104 0-52 44-104 0z" fill="#12306e"/><path d="M64 26v76" stroke="#cfd1d2" stroke-width="4"/>',
-  heat: '<path d="M16 64h96" stroke="#8d897c" stroke-width="4"/><path d="M16 50v28M112 50v28M64 54v20" stroke="#8d897c" stroke-width="4"/>',
+  badge: '<rect width="128" height="128" fill="#d9d4bd"/><circle cx="64" cy="64" r="57" fill="none" stroke="#8d8768" stroke-width="3"/><circle cx="64" cy="64" r="46" fill="none" stroke="#a9a380" stroke-width="7" stroke-dasharray="3 3"/><path d="M64 12v104M12 64h104" stroke="#b9b394" stroke-width="3"/><path d="M20 47h88v34H20z" fill="#17459a"/><text x="64" y="70.5" font-family="Liberation Serif, serif" font-weight="700" font-size="19" text-anchor="middle" fill="#e9e6d6">LANCIA</text>',
+  heat: '<path d="M0 0h128v128H0z" fill="#1b1a1a"/>' + Array.from({ length: 45 }, (_, i) => `<rect x="${9 + i % 5 * 23}" y="${5 + Math.floor(i / 5) * 13.4}" width="17" height="9" rx="1.5" fill="#050505" stroke="#3b3a38" stroke-width="1.2"/>`).join(''),
 };
-const sign = (key) => { const i = KEYS.indexOf(key); return [i * SIGN / SIDE, SIGNS / SIDE, SIGN / SIDE]; };
+export const sign = (key) => { const i = KEYS.indexOf(key); return [i * SIGN / SIDE, SIGNS / SIDE, SIGN / SIDE]; };
 
-async function pictures(sharp) {
-  const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), colour = Buffer.alloc(SIDE * SIDE * 3, 40), shine = Buffer.alloc(SIDE * SIDE * 3);
-  for (let i = 0; i < SIDE * SIDE; i++) shine.set([255, 190, 0], 3 * i);
-  // wood: long fibres, wavy rings cut at a flat angle, and fine dark pores
+export async function pictures(sharp) {
+  const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)), P = SIDE * FINE, colour = Buffer.alloc(P * P * 3, 40), shine = Buffer.alloc(P * P * 3);
+  for (let i = 0; i < P * P; i++) shine.set([255, 190, 0], 3 * i);
+  // mahogany: calm straight grain with a slow shimmer across it, and short fine pores
   const rnd = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
   const noise = (x, y) => { const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, s = f * f * (3 - 2 * f), t = g * g * (3 - 2 * g); return (rnd(i, j) * (1 - s) + rnd(i + 1, j) * s) * (1 - t) + (rnd(i, j + 1) * (1 - s) + rnd(i + 1, j + 1) * s) * t; };
-  for (let y = 0; y < WOOD; y++) for (let x = 0; x < SIDE; x++) {
-    const u = x / SIDE, v = y / WOOD, warp = noise(u * 5, v * 2.2) * 1.5 + noise(u * 13, v * 5) * .35, ring = .5 + .5 * Math.sin((v * 7 + warp * 2.4) * 6.283);
-    const fibre = noise(u * 26, v * 120), pore = Math.max(0, noise(u * 60 + 7, v * 210) - .72) * 2.4, light = .62 + .26 * ring ** 1.6 + .2 * (fibre - .5) - pore * .5, k = 3 * (y * SIDE + x);
-    colour.set([146, 84, 42].map((c, i) => Math.max(0, Math.min(255, c * light * (1 + (i - 1) * .05 * (1 - ring))))), k);
-    shine.set([255, 92 + 60 * pore, 0], k);
+  for (const [from, to] of [[0, WOOD], RIM]) for (let y = from * FINE; y < to * FINE; y++) for (let x = 0; x < P; x++) {
+    const u = x / FINE, v = y / FINE + noise(x / FINE * .007, y / FINE * .02) * 7, band = noise(u * .006 + 3, v * .16) * .6 + noise(u * .011, v * .5 + 40) * .4, ribbon = noise(u * .012 + v * .03, v * .02 + 9), fibre = noise(u * .09, v * 1.9);
+    const pore = Math.max(0, noise(u * .13 + 7, v * 2) - .7) * 3.1, light = .74 + .34 * (band - .3) + .16 * ribbon + .14 * (fibre - .5) - pore * .38, k = 3 * (y * P + x);
+    colour.set([146, 65 + 8 * (ribbon - .5), 29].map((c) => Math.max(0, Math.min(255, c * light))), k);
+    shine.set([255, 60 + 40 * pore, 0], k);
   }
-  NAMES.forEach((n, i) => { const [c, r, m] = TONES[n], rgb = hex(c); for (let y = WOOD; y < WOOD + 8 + TILE + 8; y++) for (let x = i * TILE; x < (i + 1) * TILE; x++) { const k = 3 * (y * SIDE + x); colour.set(rgb, k); shine.set([255, r * 255, m * 255], k); } });
+  NAMES.forEach((n, i) => { const [c, r, m] = TONES[n], rgb = hex(c); for (let y = WOOD * FINE; y < (WOOD + 8 + TILE + 8) * FINE; y++) for (let x = i * TILE * FINE; x < (i + 1) * TILE * FINE; x++) { const k = 3 * (y * P + x); colour.set(rgb, k); shine.set([255, r * 255, m * 255], k); } });
   const keys = KEYS.map((k, i) => `<g transform="translate(${i * SIGN} ${SIGNS})"><rect width="128" height="128" fill="#1d1d1e"/>${ART[k]}</g>`).join('');
-  const raw = { raw: { width: SIDE, height: SIDE, channels: 3 } };
+  const raw = { raw: { width: P, height: P, channels: 3 } };
   return [
-    await sharp(colour, raw).composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${SIDE}" height="${SIDE}">${keys}</svg>`) }]).webp({ quality: 92, effort: 6, smartSubsample: true }).toBuffer(),
-    await sharp(shine, raw).webp({ quality: 88, effort: 6 }).toBuffer(),
+    await sharp(colour, raw).composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${P}" height="${P}" viewBox="0 0 ${SIDE} ${SIDE}">${keys}</svg>`) }]).webp({ quality: 92, effort: 6, smartSubsample: true }).toBuffer(),
+    await sharp(shine, raw).resize(SIDE, SIDE).webp({ quality: 88, effort: 6 }).toBuffer(),
   ];
 }
 
 // ---------------------------------------------------------------- shapes: lists of triangles, each three points
-const add = (a, b) => a.map((v, i) => v + b[i]), sub = (a, b) => a.map((v, i) => v - b[i]), mul = (a, k) => a.map((v) => v * k), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = (a) => mul(a, 1 / (Math.hypot(...a) || 1));
-const quad = (a, b, c, d) => [[a, b, c], [a, c, d]];
+export const add = (a, b) => a.map((v, i) => v + b[i]), sub = (a, b) => a.map((v, i) => v - b[i]), mul = (a, k) => a.map((v) => v * k), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = (a) => mul(a, 1 / (Math.hypot(...a) || 1));
+export const quad = (a, b, c, d) => [[a, b, c], [a, c, d]];
 /** A sheet over the unit square. */
-const sheet = (f, m, n) => { const out = []; for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) out.push(...quad(f(i / m, j / n), f((i + 1) / m, j / n), f((i + 1) / m, (j + 1) / n), f(i / m, (j + 1) / n))); return out; };
+export const sheet = (f, m, n) => { const out = []; for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) out.push(...quad(f(i / m, j / n), f((i + 1) / m, j / n), f((i + 1) / m, (j + 1) / n), f(i / m, (j + 1) / n))); return out; };
 /** Turned about the line from `at` along `axis`: pairs of (how far along, radius). */
-const turned = (at, axis, line, round = 20) => {
+export const turned = (at, axis, line, round = 20) => {
   const x = unit(axis), y = unit(cross(x, Math.abs(x[1]) < .9 ? [0, 1, 0] : [1, 0, 0])), z = cross(x, y);
   return sheet((i, j) => { const [far, r] = line[Math.round(i * (line.length - 1))], a = j * 2 * Math.PI; return add(at, add(mul(x, far), add(mul(y, r * Math.cos(a)), mul(z, r * Math.sin(a))))); }, line.length - 1, round).filter(([a, b, c]) => Math.hypot(...cross(sub(b, a), sub(c, a))) > 1e-10);
 };
 /** A round bar along a line of points. */
-const bar = (points, r, round = 10) => points.slice(1).flatMap((b, i) => turned(points[i], sub(b, points[i]), [[0, 0], [0, r], [Math.hypot(...sub(b, points[i])), r], [Math.hypot(...sub(b, points[i])), 0]], round));
+export const bar = (points, r, round = 10) => points.slice(1).flatMap((b, i) => turned(points[i], sub(b, points[i]), [[0, 0], [0, r], [Math.hypot(...sub(b, points[i])), r], [Math.hypot(...sub(b, points[i])), 0]], round));
 /** A box with round edges, seen in a frame: `at` its middle, `lean` turns it about z. */
-function block(at, size, r = .004, lean = 0, fine = 1) {
+export function block(at, size, r = .004, lean = 0, fine = 1) {
   const h = size.map((v) => v / 2), c = Math.cos(lean), s = Math.sin(lean), out = [], n = fine * 2 + 1;
   const place = (p) => { const q = p.map((v, i) => Math.max(-(h[i] - r), Math.min(h[i] - r, v))), d = unit(sub(p, q)), w = Math.hypot(...sub(p, q)) ? add(q, mul(d, r)) : p; return add(at, [w[0] * c - w[1] * s, w[0] * s + w[1] * c, w[2]]); };
   const steps = (k) => { const e = Array.from({ length: fine + 1 }, (_, i) => r * (1 - Math.cos(i / fine * Math.PI / 2))); return [...e.map((v) => v - h[k]), ...e.reverse().map((v) => h[k] - v)]; };
@@ -73,9 +76,9 @@ function block(at, size, r = .004, lean = 0, fine = 1) {
 }
 /** A band of cloth along points, `wide` across z. */
 const strap = (points, wide, thick = .003) => points.slice(1).flatMap((b, i) => { const a = points[i], n = mul(unit(cross(sub(b, a), [0, 0, 1])), thick), w = [0, 0, wide / 2], c = (p, s, t) => add(add(p, mul(w, s)), mul(n, t)); return [...quad(c(a, -1, 1), c(a, 1, 1), c(b, 1, 1), c(b, -1, 1)), ...quad(c(a, -1, 0), c(b, -1, 0), c(b, 1, 0), c(a, 1, 0)), ...quad(c(a, 1, 0), c(b, 1, 0), c(b, 1, 1), c(a, 1, 1)), ...quad(c(a, -1, 0), c(a, -1, 1), c(b, -1, 1), c(b, -1, 0))]; });
-const both = (list) => [...list, ...list.map(([a, b, c]) => [a, c, b].map(([x, y, z]) => [x, y, -z]))];
+export const both = (list) => [...list, ...list.map(([a, b, c]) => [a, c, b].map(([x, y, z]) => [x, y, -z]))];
 const shifted = (list, by) => list.map((t) => t.map((p) => add(p, by)));
-const facesOf = (g) => { const out = []; for (let t = 0; t < g.index.length; t += 3) out.push([0, 1, 2].map((k) => g.position[g.index[t + k]])); return out; };
+export const facesOf = (g) => { const out = []; for (let t = 0; t < g.index.length; t += 3) out.push([0, 1, 2].map((k) => g.position[g.index[t + k]])); return out; };
 /** What of it lies on the side of the plane x = `at` that `sign` points to. */
 const cut = (list, at, sign) => list.flatMap((tri) => {
   const out = [], d = tri.map((p) => (p[0] - at) * sign);
@@ -84,7 +87,7 @@ const cut = (list, at, sign) => list.flatMap((tri) => {
 });
 
 /** Triangles with normals that are smooth up to `crease` (rad) and a picture: a tone, or a function of the point and its triangle's normal and middle. */
-function mesh(list, tone, kind, crease = .7) {
+export function mesh(list, tone, kind, crease = .7) {
   const g = { position: [], normal: [], uv: [[]], index: [], kind: [] }, key = (p) => p.map((v) => Math.round(v * 2e4)).join(), at = new Map(), limit = Math.cos(crease);
   const faces = list.map((t) => { const n = cross(sub(t[1], t[0]), sub(t[2], t[0])); return { t, n, u: unit(n) }; });
   for (const f of faces) for (const p of f.t) { const k = key(p); if (!at.has(k)) at.set(k, []); at.get(k).push(f); }
@@ -108,7 +111,7 @@ function outward(list) {
   return list.map((t, i) => volume.get(root(i)) < 0 ? [t[0], t[2], t[1]] : t);
 }
 /** Nearest hit of a ray with the triangles. */
-function ray(list, o, d) {
+export function ray(list, o, d) {
   let best = Infinity;
   for (const [a, b, c] of list) {
     const e = sub(b, a), f = sub(c, a), p = cross(d, f), det = dot(e, p);
@@ -120,7 +123,7 @@ function ray(list, o, d) {
 }
 
 /** What the game has to know as well (src/car/shape.ts): dials [name, z, y, radius], keys [name, z, y, half height, half width, kind]. */
-export const LEAN = .36;
+const LEAN = .36;
 const DIALS = [['speed', -.3955, .839, .0445], ['revs', -.2955, .839, .0445], ['water', -.4745, .836, .0255], ['oil', -.2165, .836, .0255]];
 const SWITCH = [['lights', -.158, .806, .0135, .0095], ['spots', -.128, .806, .0135, .0095], ['wipers', -.092, .806, .0125, .0125], ['washer', -.056, .806, .0125, .0125], ['hazard', -.012, .806, .015, .015], ['cabin', .032, .806, .0135, .0095]];
 const MIDDLE = .343;

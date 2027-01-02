@@ -33,14 +33,23 @@ const MORE: [RegExp, number | readonly number[]][] = [[/^uv\d?$/, .5], [/^aLight
 /** 1 = the own car is so far away that the round edges of its cabin (cabin.ts) are finer than a pixel. They know their triangle and would be wrong on a longer one. */
 export const plainEdges = uniform(0);
 
-/** Triangles in all, and one bit for each that can be seen. Meshes of which nearly all can be seen are missing. */
+/** Triangles in all, what shape they had (`shapeOf`), and one bit for each that can be seen. Meshes of which nearly all can be seen are missing. */
 export interface Hidden {
-  [mesh: string]: { n: number; seen: string };
+  [mesh: string]: { n: number; shape: number; seen: string };
 }
 
-/** One byte per triangle, 1 = can be seen; null if the list was made for another mesh. */
-export function sighted(of: Hidden[string] | undefined, triangles: number): Uint8Array | null {
-  if (!of || of.n !== triangles) return null;
+/** A number for the shape of a mesh, to a fifth of a millimetre: where its corners are, and which of them make triangles. */
+export function shapeOf(at: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, whole: Uint32Array, scale: number): number {
+  let h = 2166136261;
+  const k = scale * 5000;
+  for (let i = 0; i < at.count; i++) { h = Math.imul(h ^ Math.round(at.getX(i) * k), 16777619); h = Math.imul(h ^ Math.round(at.getY(i) * k), 16777619); h = Math.imul(h ^ Math.round(at.getZ(i) * k), 16777619); }
+  for (let i = 0; i < whole.length; i++) h = Math.imul(h ^ whole[i], 16777619);
+  return h >>> 0;
+}
+
+/** One byte per triangle, 1 = can be seen; null if the list was made for another mesh, or before this one was changed: then all of it is drawn. */
+export function sighted(of: Hidden[string] | undefined, triangles: number, shape: number): Uint8Array | null {
+  if (!of || of.n !== triangles || of.shape !== shape) return null;
   const bits = atob(of.seen);
   return Uint8Array.from({ length: triangles }, (_, t) => (bits.charCodeAt(t >> 3) >> (t & 7)) & 1);
 }
@@ -58,6 +67,8 @@ interface Part {
   has: boolean; asked: boolean;
   /** They are those of a closed car: what cannot be seen is left out. */
   closed: boolean;
+  /** See `shapeOf`; as it was before the first dent. */
+  shape: number;
   version: number; since: number;
 }
 
@@ -118,7 +129,7 @@ export class Slim {
       let part = made.get(g);
       if (!part) {
         const cut = Cutout.of(g), rough = STICKERS.test(slot) ? 0 : SKIN.test(slot) ? 1 : 1.5, corners = cut.whole.length;
-        part = { mesh, cut, errors: o.errors.map((e) => e * rough), dressed: !!o.dressed?.test(slot), casts: mesh.castShadow, has: false, asked: false, closed: false, version: 0, since: 0 };
+        part = { mesh, cut, errors: o.errors.map((e) => e * rough), dressed: !!o.dressed?.test(slot), casts: mesh.castShadow, has: false, asked: false, closed: false, shape: o.sight ? shapeOf(g.attributes.position, cut.whole, mesh.matrixWorld.getMaxScaleOnAxis()) : 0, version: 0, since: 0 };
         cut.reserve([mesh.castShadow ? ROOMS.shadow : 0, ...o.errors.map((_, i) => ROOMS.picture / (i + 1))].map((r) => Math.floor(corners * r / 3) * 3));
         made.set(g, part);
         this.parts.push(part);
@@ -206,7 +217,7 @@ export class Slim {
     waiting.push({
       order: () => {
         if (this.gone || p.version !== version) return null;
-        const seen = closed ? sighted(this.sight?.[p.mesh.name], p.cut.triangles) : null, weights: number[] = [], kinds: Packed[] = [];
+        const seen = closed ? sighted(this.sight?.[p.mesh.name], p.cut.triangles, p.shape) : null, weights: number[] = [], kinds: Packed[] = [];
         const normal = SKIN.test(slot) ? .5 : .25, take = (name: string, weight: number | readonly number[]) => {
           const a = g.attributes[name];
           kinds.push(packed(a));

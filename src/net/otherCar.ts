@@ -5,7 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { bend, type Dent } from '../car/dents';
 import { Driver } from '../car/driver';
-import { STEERING_RATIO } from '../car/carModel';
+import { SteeringWheel } from '../car/steeringWheel';
 import { SHAPES } from '../car/shape';
 import { Slim } from '../car/slim';
 import { loadGlb, type CarData } from '../data';
@@ -50,6 +50,7 @@ export class OtherCar {
   private readonly driver: Driver | null;
   private readonly steering: { wheel: THREE.Object3D; rest: THREE.Quaternion } | null;
   /** What he feels, worked out from the news about his car. */
+  private readonly arms = new SteeringWheel();
   private readonly felt = { wheel: 0, ahead: 0, right: 0, speed: 0, look: { yaw: 0, pitch: 0 } };
 
   static async load(car: CarData): Promise<OtherCar> {
@@ -100,10 +101,15 @@ export class OtherCar {
     this.head = lamps(['frontLeft', 'frontRight', 'extraLeftTop', 'extraRightTop'], .3, 1, 0xfff0d6);
     this.tail = lamps(['rearLeft', 'rearRight'], .24, -1, 0xff2210);
     root.updateMatrixWorld(true);
+    const bent: THREE.Mesh[] = [];
     body.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (mesh.isMesh && BENDS.test((mesh.material as THREE.Material).name) && !this.wheels.some((w) => { let p: THREE.Object3D | null = mesh; while (p && p !== w) p = p.parent; return p === w; })) this.skins.push({ mesh, whole: new Float32Array(0), facing: new Float32Array(0), to: mesh.matrixWorld.clone(), back: mesh.matrixWorld.clone().invert(), turn: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld), home: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld.clone().invert()) });
+      if (mesh.isMesh && BENDS.test((mesh.material as THREE.Material).name) && !this.wheels.some((w) => { let p: THREE.Object3D | null = mesh; while (p && p !== w) p = p.parent; return p === w; })) bent.push(mesh);
     });
+    for (const mesh of bent) {
+      loosen(mesh.geometry);
+      this.skins.push({ mesh, whole: new Float32Array(0), facing: new Float32Array(0), to: mesh.matrixWorld.clone(), back: mesh.matrixWorld.clone().invert(), turn: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld), home: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld.clone().invert()) });
+    }
     this.slim = new Slim(root, { errors: [.003, .012], shadow: .006 });
   }
 
@@ -132,11 +138,11 @@ export class OtherCar {
   /** He steers, shifts and looks into the bends as the one in the player's own car does. */
   private drive(state: CarState, turned: THREE.Quaternion, dt: number): void {
     const { felt, driver, steering } = this, ease = 1 - Math.exp(-dt * 12), f = P.set(1, 0, 0).applyQuaternion(turned), speed = state.vx * f.x + state.vz * f.z;
-    felt.wheel += (state.steer * STEERING_RATIO - felt.wheel) * ease;
+    felt.wheel = this.arms.step(dt, state.steer);
     felt.ahead += (Math.min(12, Math.max(-12, (speed - felt.speed) / dt)) - felt.ahead) * ease * .4;
     felt.speed = speed;
     felt.right += (-speed * state.wy - felt.right) * ease;
-    felt.look.yaw = Math.abs(speed) > 3 ? Math.min(.7, Math.max(-.7, felt.wheel * .12 - state.wy * .3)) : 0;
+    felt.look.yaw = Math.abs(speed) > 3 ? Math.min(.7, Math.max(-.7, felt.wheel * .18 - state.wy * .3)) : 0;
     if (steering) steering.wheel.quaternion.copy(steering.rest).multiply(ROLL.setFromAxisAngle(AXLE, felt.wheel));
     driver?.update(dt, { wheel: felt.wheel, ahead: felt.ahead, right: felt.right, throttle: state.throttle, brake: state.brake ? .7 : 0, gear: state.gear, handbrake: state.handbrake, inside: false, look: felt.look });
   }
@@ -147,7 +153,7 @@ export class OtherCar {
     const d: Dent = { at: new THREE.Vector3(...k.at), dir: new THREE.Vector3(...k.dir), depth: k.depth, wide: k.wide, seed: this.seed += 7.3 }, reach = (k.wide + .06) * 1.35 + .45, E = .01;
     for (const s of this.skins) {
       const g = s.mesh.geometry;
-      if (!s.whole.length) this.loosen(s);
+      if (!s.whole.length) this.keep(s);
       const pos = g.attributes.position as THREE.BufferAttribute, nor = g.attributes.normal as THREE.BufferAttribute;
       let moved = false;
       for (let i = 0; i < pos.count; i++) {
@@ -173,14 +179,10 @@ export class OtherCar {
     }
   }
 
-  /** The file packs corners into whole numbers, which cannot hold what is bent outwards. */
-  private loosen(s: (typeof this.skins)[number]): void {
-    const g = s.mesh.geometry, p = g.attributes.position, n = g.attributes.normal;
-    s.whole = new Float32Array(3 * p.count);
-    s.facing = new Float32Array(3 * p.count);
-    for (let i = 0; i < p.count; i++) { V.fromBufferAttribute(p, i).toArray(s.whole, 3 * i); V.fromBufferAttribute(n, i).toArray(s.facing, 3 * i); }
-    g.setAttribute('position', new THREE.BufferAttribute(s.whole.slice(), 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(s.facing.slice(), 3));
+  /** As it is before the first hit. */
+  private keep(s: (typeof this.skins)[number]): void {
+    s.whole = (s.mesh.geometry.attributes.position.array as Float32Array).slice();
+    s.facing = (s.mesh.geometry.attributes.normal.array as Float32Array).slice();
   }
 
   repair(): void {
@@ -208,3 +210,15 @@ export class OtherCar {
 
 const ROLL = new THREE.Quaternion(), AXLE = new THREE.Vector3(1, 0, 0);
 const P = new THREE.Vector3(), N = new THREE.Vector3(), A = new THREE.Vector3(), B = new THREE.Vector3(), V = new THREE.Vector3();
+
+/**
+ * The file packs corners into whole numbers, which cannot hold what is bent outwards. This has to happen before the car is
+ * drawn for the first time: WebGPU goes on reading a mesh in the format it had then, and would make a heap of splinters of it.
+ */
+export function loosen(g: THREE.BufferGeometry): void {
+  for (const name of ['position', 'normal']) {
+    const from = g.attributes[name], to = new Float32Array(3 * from.count);
+    for (let i = 0; i < from.count; i++) V.fromBufferAttribute(from, i).toArray(to, 3 * i);
+    g.setAttribute(name, new THREE.BufferAttribute(to, 3));
+  }
+}

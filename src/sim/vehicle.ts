@@ -183,6 +183,8 @@ const BANK = .35;
 /** Speed lost to the furrow per speed into the ground, and the fastest a blow against it turns the car (rad/s). */
 const FURROW = .6, MOST_SPIN = 2.6;
 /** How a car leaves the ground: looked at over this length (m, each way), what it may rise faster than the ground does (m/s), and how hard tyres, dampers and earth hold back the rest (m/s²). */
+/** Shifting down may turn the engine this many times its highest speed, no more. */
+const OVERREV = 1.12;
 const SPAN = 1.5, SPRING_OFF = .9, HOLD = 32;
 /** Turning nose-down over an edge: what gravity makes of it (rad/s), and how fast the dampers take away more (rad/s²). */
 const MOST_DIVE = .5, KICK_OFF = 40;
@@ -192,6 +194,13 @@ const SPIN_FOREST = 5.5, SPIN_FULL = 15, SPIN_NONE = 60; // on damp forest floor
 const OWN_HEAP = .12; // slope of the little heap a tyre pushes ahead of it in soft soil
 const COM_BASE_HEIGHT = 0.62; // m above the ground: UE com_offset_cm z is relative to this
 const OVERHANG_RISE = 0.16; // how much higher the body's lower edge is at the nose and the tail (m)
+/**
+ * The colliders lie lower than the road that is seen, for the wheels' sake (BODY_SINK). A car on its side or its roof is
+ * therefore carried by its corners: leaning further than `lean` (up.y), this deep in the ground when four share the
+ * weight (m), no corner with more than `most` times the weight, so that a hard landing still reaches the collider, and with this much friction.
+ */
+const DOWN = new Vector3(0, -1, 0);
+const LYING = { lean: .45, rest: .016, most: .7, friction: .5, feel: .5 };
 const BODY_CLEARANCE = 0.22; // chassis collider bottom above the ground at rest
 
 export const ramp = (x: number, start: number, full: number) =>
@@ -231,16 +240,22 @@ type Corners = Record<'fl' | 'fr' | 'rl' | 'rr', [number, number, number]>;
 export const CAR_GROUP = 0x0002;
 const NO_CARS = ((0xffff << 16) | (0xffff & ~CAR_GROUP)) >>> 0;
 
-/** What of a car others can bump into. */
-export function hullOf(rapier: typeof RAPIER, t: CarTuning, wheelPosCm: Corners): RAPIER.ColliderDesc {
+/** The corners of a car's body: x, y, z (m), one after the other. */
+function cornersOf(t: CarTuning, wheelPosCm: Corners): number[] {
   const xf = wheelPosCm.fl[0] / 100, xr = wheelPosCm.rl[0] / 100, h = t.height - BODY_CLEARANCE;
   // the nose and the tail rise towards their ends, like a real car's: a square box would catch every bank with its lower edge
   const long = t.length / 2 * 0.95, wide = t.width / 2 * 0.95, low = BODY_CLEARANCE + h * 0.05, high = BODY_CLEARANCE + h * 0.95, hull: number[] = [];
   for (const z of [-wide, wide]) {
     for (const [x, y] of [[xf + 0.25, low], [long, low + OVERHANG_RISE], [xr - 0.25, low], [-long, low + OVERHANG_RISE], [long, high - h * 0.35], [-long, high - h * 0.25]]) hull.push(x, y, z);
-    for (const x of [long * 0.4, -long * 0.75]) hull.push(x, high, z * 0.85);
+    for (const x of [long * 0.1, -long * 0.7]) hull.push(x, t.roof - .01, z * 0.72);
   }
-  return (rapier.ColliderDesc.convexHull(new Float32Array(hull)) ?? rapier.ColliderDesc.cuboid(long, h * 0.45, wide).setTranslation(0, BODY_CLEARANCE + h / 2, 0))
+  return hull;
+}
+
+/** What of a car others can bump into. */
+export function hullOf(rapier: typeof RAPIER, t: CarTuning, wheelPosCm: Corners): RAPIER.ColliderDesc {
+  const long = t.length / 2 * 0.95, wide = t.width / 2 * 0.95, h = t.height - BODY_CLEARANCE;
+  return (rapier.ColliderDesc.convexHull(new Float32Array(cornersOf(t, wheelPosCm))) ?? rapier.ColliderDesc.cuboid(long, h * 0.45, wide).setTranslation(0, BODY_CLEARANCE + h / 2, 0))
     .setDensity(0)
     .setFriction(0.4)
     .setRestitution(0);
@@ -339,6 +354,9 @@ export class Vehicle {
   private rapier: typeof RAPIER;
   private surfaceAt: SurfaceQuery;
   soil: SoilContact | null = null;
+  private readonly corners: number[];
+  private readonly corner = new Vector3();
+  private readonly above = new Vector3();
   private prevCompression = [0, 0, 0, 0];
   private hadContact = [false, false, false, false];
   private comLocal = new Vector3();
@@ -392,6 +410,7 @@ export class Vehicle {
     const desc = rapier.RigidBodyDesc.dynamic().setCanSleep(false).setCcdEnabled(true);
     this.body = world.createRigidBody(desc);
     world.createCollider(hullOf(rapier, t, wheelPosCm), this.body);
+    this.corners = cornersOf(t, wheelPosCm);
     const m = t.massKg;
     const inertia = inertiaOf(t);
     this.body.setAdditionalMassProperties(m, this.comLocal, inertia, { x: 0, y: 0, z: 0, w: 1 }, true);
@@ -523,6 +542,7 @@ export class Vehicle {
     const shapedThrottle = applyInputCurve(this.throttleInput, 1.5);
     this.applyWheelForces(dt, shapedThrottle, this.brakeInput, this.handbrakeInput);
     this.applyAero();
+    if (this.soil && this.up.y < LYING.lean) this.lie(this.soil);
     this.updateArcadeHero(dt);
     this.arcade?.applyForces(this, dt);
     this.arcade?.afterForces(this, dt);
@@ -945,6 +965,9 @@ export class Vehicle {
   }
 
   shiftDown(): boolean {
+    // the gearbox refuses what would tear the engine apart
+    const roadRpm = Math.abs(this.forwardSpeed) / this.t.wheelRadius * 60 / (2 * Math.PI) * this.t.gearRatios[this.gear - 2] * this.t.finalDrive;
+    if (this.gear > 1 && roadRpm > this.t.maxRpm * OVERREV) return false;
     if (this.gear > 1) {
       this.gear--;
       this.shiftTimer = this.t.shiftTime;
@@ -1258,6 +1281,21 @@ export class Vehicle {
       }
       this.soil?.work(i, w, this.fwdW, w.load / d.staticLoad, dt);
       body.addForceAtPoint(this.fx, this.centre, true);
+    }
+  }
+
+  /** On its side or its roof the car lies on the road that is seen. */
+  private lie(soil: SoilContact): void {
+    const { corners, corner, above } = this, weight = this.t.massKg * G, at = this.position, q = this.quaternion;
+    const spring = weight / 4 / LYING.rest, damper = .9 * Math.sqrt(spring * this.t.massKg / 4);
+    for (let i = 0; i < corners.length; i += 3) {
+      corner.set(corners[i], corners[i + 1], corners[i + 2]).applyQuaternion(q).add(at);
+      above.copy(corner).y += LYING.feel;
+      const hit = soil.contact(above, DOWN, LYING.feel);
+      if (!hit) continue;
+      const v = this.pointVelocity(corner, this.pv), push = clamp(spring * (LYING.feel - hit.distance) - damper * v.y, 0, weight * LYING.most);
+      const slip = Math.hypot(v.x, v.z), hold = -Math.min(LYING.friction * push / Math.max(slip, .01), damper);
+      this.body.addForceAtPoint(this.fx.set(v.x * hold, push, v.z * hold), corner, true);
     }
   }
 

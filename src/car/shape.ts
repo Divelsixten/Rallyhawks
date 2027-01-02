@@ -9,7 +9,7 @@ import type { Kind, SwitchId } from './switches';
 
 type Three = readonly [number, number, number];
 type Box = readonly [number, number, number, number, number, number];
-export interface Dial { name: string; at: Three; r: number; from: number; to: number; step: number; minor: number; red?: [number, number]; unit: string }
+export interface Dial { name: string; at: Three; r: number; from: number; to: number; step: number; minor: number; red?: [number, number]; unit: string; /** A white face as of 1970: what stands at the marks; small ones only use the upper quarter. */ marks?: readonly string[] }
 export interface Hinging { pivot: Three; arm: Three; face: Three; spread: number }
 
 /** A lever or pedal: it turns about `pivot` across the car. `parts`: whole pieces of that material whose middles lie in the box. */
@@ -70,7 +70,7 @@ export interface CarShape {
   beams: readonly [Three, Three, Three];
   /** Dashboard: how far it leans back (rad), the dials, the row of warning lamps (first one), the display, and the switches. */
   dials: readonly Dial[]; dialLean: number;
-  signals: Three; display: Three; displayLean: number; dashLean: number;
+  signals: Three; /** From one lamp to the next. */ signalStep: number; display: Three; displayLean: number; dashLean: number;
   /** Middle of each switch, half its size up and across, and how far its sign stands out. */
   switches: Record<SwitchId, { at: Three; size: readonly [number, number] }>; proud: number;
   /** Driver: hips, steering wheel, his size against the model's 1.85 m and how far he leans back (rad; + = forward), so that his
@@ -93,6 +93,8 @@ export interface CarShape {
   flank: readonly [number, number]; belt: readonly [number, number]; roof: readonly [number, number];
   /** Nose, tail, half width and height of the skin. */
   skin: { nose: number; tail: number; wide: number; high: number };
+  /** What lies in the very plane of another sheet in the model and would show through it in flecks: whose corners, where, how far down. */
+  lower?: { part: string; from: Three; to: Three; by: number };
   /** Dirt stays outside: beyond these z, above these y, ahead of and behind these x (each from, to). */
   outside: { side: readonly [number, number]; top: readonly [number, number]; nose: readonly [number, number]; tail: readonly [number, number] };
 }
@@ -150,7 +152,7 @@ const VAZ: CarShape = {
     { name: 'revs', at: [.6025, .854, -.2565], r: .0332, from: 0, to: 80, step: 10, minor: 2, red: [70, 80], unit: '×100' },
     { name: 'oil', at: [.6035, .8625, -.174], r: .0238, from: 0, to: 8, step: 2, minor: 2, red: [0, 1], unit: 'кг/см²' },
   ],
-  dialLean: .19, signals: [.5945, .8715, -.085], display: [.5872, .796, .181], displayLean: 0, dashLean: .26,
+  dialLean: .19, signals: [.5945, .8715, -.085], signalStep: .0212, display: [.5872, .796, .181], displayLean: 0, dashLean: .26,
   switches: {
     lights: { at: [.585, .798, -.2045], size: [.0135, .0085] }, spots: { at: [.585, .798, -.1675], size: [.0135, .0085] },
     wipers: { at: [.581, .783, -.029], size: [.014, .012] }, washer: { at: [.579, .7835, -.0715], size: [.0165, .0145] },
@@ -238,25 +240,26 @@ const FULVIA: CarShape = {
   bowls: [],
   beams: [[1.86, .5, -.5], [1.86, .5, .5], [2.01, .33, 0]],
   dials: [
-    { name: 'speed', at: [.4255, .8413, -.3955], r: .0445, from: 0, to: 220, step: 20, minor: 4, unit: 'km/h' },
-    { name: 'revs', at: [.433, .8413, -.2955], r: .0445, from: 0, to: 80, step: 10, minor: 4, red: [65, 80], unit: 'giri × 100' },
-    { name: 'water', at: [.4183, .8383, -.4745], r: .0255, from: 40, to: 120, step: 20, minor: 2, red: [105, 120], unit: '°C' },
-    { name: 'oil', at: [.4369, .8383, -.2165], r: .0255, from: 0, to: 8, step: 2, minor: 2, red: [0, 1], unit: 'kg/cm²' },
+    { name: 'speed', at: [.4222, .8346, -.477], r: .0505, from: 0, to: 180, step: 20, minor: 4, unit: 'km/h', marks: ['', '20', '40', '60', '80', '100', '120', '140', '160', '180'] },
+    { name: 'revs', at: [.4222, .8346, -.209], r: .0505, from: 0, to: 80, step: 10, minor: 5, red: [65, 80], unit: 'GIRI', marks: ['0', '10', '20', '30', '40', '50', '60', '70', '80'] },
+    { name: 'fuel', at: [.4348, .8681, -.392], r: .0205, from: 0, to: 1, step: .5, minor: 2, red: [0, .12], unit: 'BENZINA', marks: ['0', '½', '4/4'] },
+    { name: 'water', at: [.4348, .8681, -.343], r: .0205, from: 40, to: 100, step: 30, minor: 2, red: [94, 100], unit: 'ACQUA', marks: ['40', '70', '100'] },
+    { name: 'oil', at: [.4348, .8681, -.294], r: .0205, from: 0, to: 8, step: 4, minor: 2, red: [0, 1], unit: 'OLIO', marks: ['0', '25', '50'] },
+    { name: 'oilTemp', at: [.4343, .8537, .2065], r: .0255, from: 60, to: 120, step: 30, minor: 3, red: [112, 120], unit: 'TEMP OLIO', marks: ['60', '90', '120'] },
   ],
-  dialLean: .36, signals: [.4468, .8608, -.1525], display: [.419, .8463, .1], displayLean: .36, dashLean: .36,
+  dialLean: .36, signals: [.4208, .8368, -.409], signalStep: .0165, display: [.4306, .8552, .1245], displayLean: .36, dashLean: .36,
   switches: {
-    lights: { at: [.4264, .809, -.158], size: [.0146, .0095] }, spots: { at: [.4271, .809, -.128], size: [.0146, .0095] },
-    wipers: { at: [.4275, .809, -.092], size: [.0136, .0125] }, washer: { at: [.4279, .809, -.056], size: [.0136, .0125] },
-    hazard: { at: [.4282, .809, -.012], size: [.016, .015] }, cabin: { at: [.4281, .809, .032], size: [.0146, .0095] },
-    horn: { at: [.3, .841, -.343], size: [.035, .035] },
+    lights: { at: [.4309, .8551, -.1], size: [.0174, .0098] }, spots: { at: [.4309, .8551, -.0725], size: [.0174, .0098] }, cabin: { at: [.4309, .8551, -.045], size: [.0174, .0098] },
+    wipers: { at: [.4309, .8551, -.0105], size: [.0136, .0125] }, washer: { at: [.4309, .8551, .0225], size: [.0136, .0125] }, hazard: { at: [.4309, .8551, .0585], size: [.0155, .0145] },
+    horn: { at: [.276, .826, -.343], size: [.035, .035] },
   },
-  proud: .0085,
+  proud: .0066,
   mirrors: [
     { name: 'inside', part: /^salon_1$/, at: [.2238, 1.1755, -.0015], faces: [-.9795, -.0014, -.2014], wide: .121, high: .0315, round: .014, bulge: .55, toward: [-1, -.02, 0], view: [58, 21] },
     { name: 'left', part: /^chrome$/, at: [.8315, .837, -.728], faces: [-.997, .066, 0], wide: .047, high: .047, round: .047, bulge: 2.2, toward: [-1, -.05, -.16], view: [36, 32] },
     { name: 'right', part: /^chrome$/, at: [.8315, .837, .728], faces: [-.997, .066, 0], wide: .047, high: .047, round: .047, bulge: 2.2, toward: [-1, -.05, .16], view: [36, 32] },
   ],
-  hips: [-.085, .517, -.343], build: { size: .79, lean: -.12, forward: 0, room: .14, legs: 1 }, wheel: { at: [.2715, .8249, -.343], tilt: -.319, rim: .1492, thick: .0137 },
+  hips: [-.085, .517, -.343], build: { size: .79, lean: -.12, forward: 0, room: .14, legs: 1 }, wheel: { at: [.2715, .8249, -.343], tilt: -.319, rim: .166, thick: .0138 },
   seat: { back: -.19, top: .44, z: .343 },
   controls: {
     gear: { parts: /^salon_1$/, box: [.05, .5, -.03, .16, .75, .02], pivot: [.17, .45, -.012], grip: [.08, .71, -.012], along: unit([.1, .45, -.88]), throw: .17 },
@@ -280,6 +283,7 @@ const FULVIA: CarShape = {
     bonnet: { pivot: [.868, .878, 0], arm: [.52, -.08, 0], face: [0, 1, 0], spread: .38 },
   },
   engine: { from: [.94, .29, 0], to: [.9, .215, 0], scale: .85 },
+  lower: { part: 'suspention', from: [1.61, .15, -.68], to: [1.8, .32, .68], by: .025 }, // the strut under the radiator
   axles: [1.1725, -1.1725], hub: .303, flank: [.52, .76], belt: [.88, 1.1], roof: [1.1, 1.29],
   skin: { nose: 1.97, tail: -1.95, wide: .78, high: 1.31 },
   outside: { side: [.42, .48], top: [1.19, 1.23], nose: [.6, .68], tail: [-1, -1.08] },

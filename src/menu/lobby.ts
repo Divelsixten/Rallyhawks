@@ -32,6 +32,8 @@ export class Lobby {
   private name: string;
   private code: string;
 
+  private attempt = 0;
+
   constructor(private readonly o: LobbyParts, invited: string | null) {
     this.code = cleanCode(invited ?? '');
     try { this.name = localStorage.getItem(NAME_KEY) ?? ''; } catch { this.name = ''; }
@@ -124,14 +126,19 @@ export class Lobby {
     }
   }
 
+  /** The player has gone driving alone: nobody may wait for them in a room that answers only now. */
+  giveUp(): void { this.attempt++; this.busy = ''; }
+
   private async enter(how: 'open' | 'join'): Promise<void> {
     if (this.busy || this.room) return;
+    const attempt = ++this.attempt;
     this.busy = how;
     this.trouble = '';
     this.o.changed();
     const me = { name: cleanName(this.name), ...this.o.me() };
     try {
       const room = how === 'open' ? await openRoom(me, this.o.weather()) : await joinRoom(this.code, me), { session } = room;
+      if (attempt !== this.attempt) return room.leave();
       this.room = room;
       session.onRoom = () => this.o.changed();
       session.onWeather = () => this.o.changed();
@@ -141,6 +148,7 @@ export class Lobby {
       if (session.racing) this.go(room);
     } catch (e) {
       console.warn('room', e);
+      if (attempt !== this.attempt) return;
       this.trouble = TROUBLE[e instanceof NetError ? e.why : 'blocked'];
     }
     this.busy = '';

@@ -216,7 +216,7 @@ export class Switches {
       this.bulbs.push({ sign: !sharp, from, lit, shine, now: -1, strewn: 0 });
     };
     const [x, y, z] = SHAPE.signals;
-    SIGNALS.forEach((s, i) => add(x, y, z + i * .0212, .021, .021, 1, SHINE[s], () => this.board.signal(s, this.pedals)));
+    SIGNALS.forEach((s, i) => add(x, y, z + i * SHAPE.signalStep, SHAPE.signalStep, SHAPE.signalStep, 1, SHINE[s], () => this.board.signal(s, this.pedals)));
     // the signs on the switches light up
     for (const s of SWITCHES) if (s.kind !== 'none') add(s.at[0] - SHAPE.proud, s.at[1], s.at[2], s.size[0] * 1.15, s.size[1] * 1.15, 0, s.id === 'hazard' ? RED : PALE, () => s.id === 'hazard' ? this.board.signal('left', this.pedals) && this.board.on.hazard : s.id === 'wipers' ? this.board.wiping : this.board.on[s.id]);
     const g = new THREE.BufferGeometry();

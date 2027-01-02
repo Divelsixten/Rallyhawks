@@ -3,6 +3,7 @@
 // wheel centre. Paint1/2/3 and Rim vertices are white; the livery colours them.
 // Cars from tools/convert/car.mjs keep their own textures and have more that moves: each wheel hangs in a
 // hub (hub_fl/...) that steers and rises with it, and there is a steering_wheel.
+import { SteeringWheel } from './steeringWheel';
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CAR_LAYER } from '../look/shadows';
@@ -41,7 +42,7 @@ export interface CarModel {
   /** Paint lerped toward `dirt` by `amount` 0..1 (the original's SetPaintGrime: damage and dust; rims stay clean). */
   setGrime(amount: number, dirt: string): void;
   /** `tug`: how the engine pulls at the steering wheel, -1..1. Front-wheel angle (rad, + = right) and each wheel's spin angle (rad) and suspension compression (m). */
-  pose(steer: number, wheels: { angle: number; compression: number }[], tug?: number, tyres?: Tyres, bent?: Bent[]): void;
+  pose(dt: number, steer: number, wheels: { angle: number; compression: number }[], tug?: number, tyres?: Tyres, bent?: Bent[]): void;
   /** Lean the body on its wheels (rad): roll + = to the right, pitch + = nose up. */
   lean(roll: number, pitch: number): void;
   /** Writes the way from the world into the body as it is seen, lifted and leaning, in the car's metres. */
@@ -71,8 +72,7 @@ export interface CarModel {
 }
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-/** Turns of the steering wheel per turn of the front wheels. */
-export const STEERING_RATIO = 9;
+
 /** What the driver has around him (cabin.ts), and what else is shaded by the roof. */
 const SHADED = /^stickers$/, SHADE = .85, SEATS = /^(salon_\d|things)$/, CABIN = /^(salon_\d|things|tubes|carcass_inner)$/;
 /** Parts the road throws its dirt on. */
@@ -85,6 +85,20 @@ const DECALS = /^(stickers|outer|salon_2)$/;
 const BEHIND = /^(glass|(inn|out)er_glass_\w+|lamp_bulbs|carcass_inner|salon_1|things|engine|suspention|tubes)$/;
 /** Parts of a textured car that close its outline in the shadow maps; the rest would only cost triangles. */
 const CASTS = /^(chrome|carcass_2108R|carcass_2|outer|wheels|salon_[23]|tubes)$/;
+
+function lower(scene: THREE.Object3D, { part, from, to, by }: NonNullable<typeof SHAPE.lower>): void {
+  const box = new THREE.Box3(new THREE.Vector3(...from), new THREE.Vector3(...to)), v = new THREE.Vector3();
+  const mesh = scene.getObjectByName(`body${part}`) as THREE.Mesh | undefined;
+  if (!mesh) return;
+  mesh.updateWorldMatrix(true, false);
+  const back = mesh.matrixWorld.clone().invert(), at = mesh.geometry.attributes.position;
+  for (let i = 0; i < at.count; i++) {
+    if (!box.containsPoint(v.fromBufferAttribute(at, i).applyMatrix4(mesh.matrixWorld))) continue;
+    v.y -= by;
+    v.applyMatrix4(back);
+    at.setXYZ(i, v.x, v.y, v.z);
+  }
+}
 
 export async function loadCarModel(car: CarData): Promise<CarModel> {
   const [gltf, detail] = await Promise.all([loadGlb(loader, `assets/cars/${car.id}.glb`), loadCabinDetail().catch((e) => (console.warn('cabin detail', e), null))]);
@@ -123,6 +137,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     wheels[k] = w;
   }
   root.updateMatrixWorld(true);
+  if (SHAPE.lower) lower(gltf.scene, SHAPE.lower);
   const shelled = !!gltf.scene.getObjectByName('hub_fl'), dents = shelled ? new Dents() : null;
   if (shelled) gltf.scene.traverse((o) => {
     const m = o as THREE.Mesh, slot = m.isMesh && /^body/.test(m.name) ? (m.material as THREE.Material).name : '';
@@ -144,7 +159,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     }
     mesh.material = coats.get(key)!;
   });
-  const steeringWheel = gltf.scene.getObjectByName('steering_wheel'), lean = steeringWheel?.quaternion.clone(), roll = new THREE.Quaternion(), AXIS = new THREE.Vector3(1, 0, 0);
+  const steeringWheel = gltf.scene.getObjectByName('steering_wheel'), lean = steeringWheel?.quaternion.clone(), roll = new THREE.Quaternion(), AXIS = new THREE.Vector3(1, 0, 0), arms = new SteeringWheel();
 
   // everything but the wheels leans, about a point low in the middle of the car
   let sag = 0;
@@ -310,7 +325,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       WHEELS.forEach((k, i) => { const { x, z } = hubs[k].position; lift = Math.max(lift, squeezed[i] - room[k[0] as 'f' | 'r'] + z * Math.sin(roll) - x * Math.sin(pitch)); });
       shell.position.y = LOW + lift;
     },
-    pose(steer, state, tug = 0, tyres, bent) {
+    pose(dt, steer, state, tug = 0, tyres, bent) {
       sag = tyres?.sag ?? 0;
       WHEELS.forEach((k, i) => {
         const w = wheels[k], hub = hubs[k];
@@ -323,7 +338,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
         hub.position.y = hub.userData.restY + state[i].compression;
         squeezed[i] = state[i].compression;
       });
-      model.wheelTurn = steer * STEERING_RATIO + tug * .12;
+      model.wheelTurn = arms.step(dt, steer) + tug * .12;
       if (steeringWheel) steeringWheel.quaternion.copy(lean!).multiply(roll.setFromAxisAngle(AXIS, model.wheelTurn));
     },
   };
