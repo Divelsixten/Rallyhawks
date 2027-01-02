@@ -1,6 +1,9 @@
 // The trees of the Altai foothills: Siberian spruce, larch, birch and dead snags. Each is modelled three times
 // (close, middle, shadow) from the same seed, and drawn once more as a small picture for the distance.
 import * as THREE from 'three/webgpu';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { loadGlb } from '../data';
 import { TILE, foliageAtlas, tileUV, type Picture } from './foliage';
 import { mulberry32, noise } from './relief';
 
@@ -21,6 +24,10 @@ export interface TreeKind {
   gap: number;
   /** Shape of the crown: 1 = straight cone, less = fuller. */
   taper: number;
+  /** Old and weather-beaten: boughs are missing, hang lower and differ in length, 0..1. */
+  ragged?: number;
+  /** Shape out of birches.glb, once it is loaded. */
+  model?: number;
 }
 
 /** Variants, in the order of the picture strip. */
@@ -30,20 +37,45 @@ export const TREES: TreeKind[] = [
   { kind: SPRUCE, seed: 65, tall: 5, trunk: .075, foot: .25, reach: 1.45, per: 5, gap: .3, taper: .95 },
   { kind: LARCH, seed: 82, tall: 15, trunk: .24, foot: 3.4, reach: 2.6, per: 6, gap: .44, taper: .6 },
   { kind: LARCH, seed: 91, tall: 12.5, trunk: .2, foot: 2.4, reach: 2.7, per: 6, gap: .44, taper: .75 },
-  { kind: BIRCH, seed: 17, tall: 11, trunk: .13, foot: 2.8, reach: 2.6, per: 2, gap: .3, taper: .35 },
-  { kind: BIRCH, seed: 29, tall: 9, trunk: .1, foot: 2.1, reach: 2.2, per: 2, gap: .3, taper: .4 },
+  { kind: BIRCH, seed: 17, tall: 11, trunk: .13, foot: 2.8, reach: 3.05, per: 2, gap: .3, taper: .35, model: 4 },
+  { kind: BIRCH, seed: 29, tall: 9, trunk: .1, foot: 2.1, reach: 2.2, per: 2, gap: .3, taper: .4, model: 2 },
   { kind: SNAG, seed: 77, tall: 8, trunk: .2, foot: 1, reach: 1.3, per: 2, gap: .45, taper: .5 },
+  { kind: SPRUCE, seed: 103, tall: 17, trunk: .25, foot: 6, reach: 3, per: 4, gap: .62, taper: .5, ragged: .34 },
+  { kind: SPRUCE, seed: 121, tall: 7.5, trunk: .085, foot: .6, reach: 1.9, per: 4, gap: .4, taper: .8, ragged: .28 },
+  { kind: BIRCH, seed: 37, tall: 9.5, trunk: .12, foot: .9, reach: 2.9, per: 2, gap: .3, taper: .4, model: 1 },
+  { kind: BIRCH, seed: 43, tall: 4.6, trunk: .05, foot: 1.2, reach: 1.9, per: 2, gap: .3, taper: .5, model: 3 },
 ];
 
 type V = [number, number, number];
+
+/** Birches one metre high, `birch<model>_<detail>`; the modelled ones below stand in for them where there is no file. */
+const birches = new Map<string, THREE.BufferGeometry>();
+
+/** Before the first tree is built. */
+export async function loadBirches(): Promise<void> {
+  const { scene } = await loadGlb(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), 'assets/birches.glb');
+  scene.updateMatrixWorld(true);
+  scene.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const from = o.geometry as THREE.BufferGeometry, geo = new THREE.BufferGeometry().setIndex(from.index);
+    for (const [name, key, size] of [['position', 'position', 3], ['normal', 'normal', 3], ['uv', 'uv', 2], ['aPart', '_part', 4]] as const) {
+      const a = from.attributes[key], to = new Float32Array(a.count * size);
+      for (let i = 0; i < a.count; i++) for (let c = 0; c < size; c++) to[size * i + c] = a.getComponent(i, c) * (name === 'aPart' && c === 2 ? 2 : 1);
+      geo.setAttribute(name, new THREE.BufferAttribute(to, size));
+    }
+    birches.set(o.name, geo.applyMatrix4(o.matrixWorld));
+  });
+}
 
 /**
  * position, normal: soft, as if the crown were a solid body. uv: foliage atlas.
  * aPart: x 1 = wood, y light from the shaded inside to the tips, z how far the wind moves it (m at full gust / .1), w phase.
  */
 export function treeGeometry(o: TreeKind, detail: Detail): THREE.BufferGeometry {
+  const model = o.model && birches.get(`birch${o.model}_${detail}`);
+  if (model) return model.clone().scale(o.tall, o.tall, o.tall);
   const r = mulberry32(o.seed), p: number[] = [], n: number[] = [], uv: number[] = [], part: number[] = [], index: number[] = [];
-  const crook = (r() - .5) * .5, veer = r() * 6.283;
+  const old = o.ragged ?? 0, crook = (r() - .5) * (.5 + old * 2), veer = r() * 6.283;
   const axis = (y: number): [number, number] => {
     const t = Math.max(0, y) / o.tall, bow = crook * Math.sin(t * Math.PI) + (o.kind === BIRCH ? t * t * .7 : 0);
     return [Math.cos(veer) * bow, Math.sin(veer) * bow];
@@ -125,10 +157,10 @@ export function treeGeometry(o: TreeKind, detail: Detail): THREE.BufferGeometry 
       }
       return;
     }
-    const larch = o.kind === LARCH, steps = [3, 1, 1][detail], start = larch ? .1 + t * .5 : -.42 + t * .95, curl = larch ? .3 : .7;
+    const larch = o.kind === LARCH, steps = [3, 1, 1][detail], start = larch ? .1 + t * .5 : -.42 + t * .95 - old * .9, curl = larch ? .3 : .7;
     const wide = length * (larch ? .27 : .4) * (larch ? [.85, .85, 1.7] : [1, 1.05, 1.7])[detail], roll = (k0 - .5) * (larch ? 1.7 : .7), sag = larch ? .12 : .38;
     let x = 0, h = y, last: number[] = [], hung: number[] = [];
-    const skirt = length * (.3 + k1 * .16) * [1, 1.05, 1.5][detail];
+    const skirt = length * (.3 + k1 * .16) * (1 + old * .8) * [1, 1.05, 1.5][detail];
     for (let i = 0; i <= steps; i++) {
       const f = i / steps, light = .1 + .9 * f ** 1.2, flex = f * f * Math.min(1.4, length * .55);
       const mid: V = [ox + c * x, h, oz + s * x];
@@ -166,8 +198,8 @@ export function treeGeometry(o: TreeKind, detail: Detail): THREE.BufferGeometry 
     const t = (y - o.foot) / (o.tall - o.foot), here = whorl % skip === 0;
     turn += .55;
     for (let i = 0; i < o.per; i++) {
-      const at = y + (shape() - .5) * o.gap * .5, yaw = turn + i / o.per * 6.283 + (shape() - .5) * .5, broken = shape() < (o.kind === SPRUCE ? .06 : .14);
-      const under = Math.min(1, .62 + (y - o.foot) * .2), length = (.22 + (o.reach - .22) * (1 - t) ** o.taper) * under * (.74 + shape() * .42) * (o.kind === BIRCH ? .55 + Math.sin(t * Math.PI) * .5 : 1);
+      const at = y + (shape() - .5) * o.gap * .5, yaw = turn + i / o.per * 6.283 + (shape() - .5) * .5, broken = shape() < (o.kind === SPRUCE ? .06 + old : .14);
+      const under = Math.min(1, .62 + (y - o.foot) * .2), length = (.22 + (o.reach - .22) * (1 - t) ** o.taper) * under * (.74 - old + shape() * (.42 + old * 1.5)) * (o.kind === BIRCH ? .55 + Math.sin(t * Math.PI) * .5 : 1);
       if (here && !broken && !(detail === 2 && i === o.per - 1 && o.per > 3)) bough(at, yaw, length, t);
     }
     y += o.gap * (1 - t * .45);

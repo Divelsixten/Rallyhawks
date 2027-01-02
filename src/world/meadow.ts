@@ -7,6 +7,7 @@ import { U } from '../look/uniforms';
 import { fogU } from '../look/fog';
 import { buildCrumbMap } from './crumbs';
 import { troddenAt } from './trodden';
+import { needles as needlePhoto } from './woodsArt';
 import { keepOutside } from '../look/carSpace';
 
 type N = THREE.Node<'float'>;
@@ -64,9 +65,16 @@ export function grassTint(patches: V3): V3 {
   return blue.mul(rust).mul(fresh) as V3;
 }
 
-/** Under the trees: brown needles, moss where it stays damp. */
-export function woodFloor(moss: N, grain: N): V3 {
-  return mix(vec3(.105,.066,.038),vec3(.085,.105,.032),moss).mul(grain) as V3;
+/** Under the trees: needles and leaves (`print`, a photograph), moss where it stays damp. `spots`, `wide`: noise over some 7 and 30 m. */
+export function woodFloor(moss: N, print: V3, grain: N, spots: V4, wide: V4): V3 {
+  const grey = dot(print,vec3(.3,.59,.11));
+  const damp = smoothstep(.46,.64,wide.g.mul(.55).add(spots.r.mul(.45))), pale = smoothstep(.5,.66,spots.g.mul(.6).add(wide.r.mul(.4))), fallen = smoothstep(.56,.7,spots.b);
+  // old grey-brown needles, black humus in the hollows, dry straw-coloured ones, and here and there fresh red ones
+  let floor = mix(vec3(grey),print,.55).mul(vec3(.56,.5,.45)) as unknown as V3;
+  floor = mix(floor,vec3(grey).mul(vec3(.62,.5,.33)).add(vec3(.02,.014,.004)),pale.mul(.75)) as unknown as V3;
+  floor = mix(floor,print.mul(vec3(.66,.5,.44)),fallen.mul(.8)) as unknown as V3;
+  floor = mix(floor,vec3(grey).mul(vec3(.27,.215,.165)),damp.mul(.8)) as unknown as V3;
+  return mix(floor,vec3(.085,.105,.032).mul(grey.mul(3.4).add(grain.mul(.7)).add(.25)),saturate(moss.mul(.45).add(damp.mul(.3)))) as V3;
 }
 
 /** Plumes: pale gold on the feather grass (Stipa), the bright strokes of the steppe, and brown gold on the reed. */
@@ -122,7 +130,7 @@ function litterNearby(litter: V3, p: V2, eye: N, kinds: V4, under: N, dirt: V4):
   let near = mix(humus,litter.mul(relief.mul(1.5).add(.55)),felt.mul(.75).mul(float(1).sub(torn))) as unknown as V3;
   near = mix(near,stone,grit.mul(float(1).sub(felt.mul(.7)))) as unknown as V3;
   near = mix(near,mix(straw,vec3(.3,.18,.09),under.mul(.8)),straws.mul(.8)) as unknown as V3;
-  return mix(mix(litter,humus,torn),near.mul(lit.add(1)),crisp) as V3;
+  return mix(mix(litter,humus,torn),mix(near,mix(litter,humus,torn.mul(.8)),under.mul(.85)).mul(lit.add(1)),crisp) as V3;
 }
 
 /** Colour of the plain ground: gravel road, shoulders, litter and the canopy seen from afar. */
@@ -171,14 +179,16 @@ export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataText
   const glints = cover.r.sub(.5).mul(.62).add(dirt.b.sub(.5).mul(.26)).add(strand.g.sub(.5).mul(.3));
   const tint = grassTint(grassPatches(texture(detail,p.div(43)) as unknown as V4,dry as unknown as N,0));
   const moss = smoothstep(.42,.62,dirt.r.mul(.6).add(dirt.g.mul(.4)));
-  const needles = woodFloor(moss as unknown as N,stone.b.mul(.75).add(stone.a.mul(.55)).add(.35) as unknown as N);
+  // two prints of the same picture take turns, so that it does not repeat
+  const print = mix((texture(needlePhoto,p.div(1.5)) as unknown as V4).rgb,(texture(needlePhoto,vec2(p.x.mul(.819).sub(p.y.mul(.574)),p.x.mul(.574).add(p.y.mul(.819))).div(2.3)) as unknown as V4).rgb,smoothstep(.42,.58,dirt.b)) as unknown as V3;
+  const needles = woodFloor(moss as unknown as N,print,stone.b as unknown as N,texture(detail,p.div(37)) as unknown as V4,texture(detail,p.div(151)) as unknown as V4);
   const under = smoothstep(.25,.75,wood.add(dirt.g.sub(.5).mul(.6)));
   const kinds = covers(dry as unknown as N,texture(detail,p.div(97)) as unknown as V4,positionWorld.y as unknown as N);
   const earth = EARTH.mul(stone.b.mul(.5).add(stone.a.mul(.5)).add(dirt.r.mul(.3)).add(.3)), bare = kinds.x.mul(smoothstep(.3,.6,stone.g.mul(.5).add(dirt.g.mul(.5))).mul(.4).add(.3));
   const shaded = coverTone(kinds).mul(.42).add(plumeTone(kinds).mul(.12));
   const litter = mix(mix(mix(meadowBase(dry),shaded,.75).mul(tint).mul(glints.mul(.5).add(.8)),earth,bare.mul(.5)),needles,under);
   // seen from afar the ground is the canopy; between the plants close by it is what lies in their shade, in the same colours
-  const canopy = mix(canopyTone(kinds,featherCover(kinds,m.a as unknown as N) as unknown as N,light as unknown as N).mul(tint).mul(glints.add(1)),needles.mul(1.1),under.mul(.6));
+  const canopy = mix(canopyTone(kinds,featherCover(kinds,m.a as unknown as N) as unknown as N,light as unknown as N).mul(tint).mul(glints.add(1)),mix(needles,vec3(.07,.092,.03).mul(glints.add(1)),.55),under.mul(.75));
   const grass = mix(litterNearby(litter as unknown as V3,p,eye as unknown as N,kinds,under as unknown as N,dirt as unknown as V4),canopy,smoothstep(26,95,eye.div(plantReach)));
   const patch = poppyCover(m.a.add(strand.g.sub(.5).mul(.2)),texture(detail,p.div(61)).g);
   const haze = smoothstep(.22,.76,stone.g.mul(.45).add(strand.g.mul(.25)).add(drift.g.mul(.3)));
