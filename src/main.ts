@@ -101,10 +101,11 @@ async function main() {
   }
 
   document.body.classList.add('in-menu');
-  boot.setProgress(0.66, '3D-Werkstatt wird aufgebaut…');
+  boot.setProgress(0.66, 'Zündung · 3D-Werkstatt wird aufgebaut…');
   const workshop = new WorkshopScene(renderer);
   const summaries = AVAILABLE_CARS.map((id) => buildCarSummary(id, carMap[id], tuningJson));
   await Promise.all([workshop.setCar(carMap[prefs.carId], prefs.liveryIndex), workshop.furnish().catch((e) => console.warn('garage', e))]);
+  workshop.orbit.snapToIntro();
   workshop.render(0);
   boot.setProgress(1, 'Bereit');
 
@@ -141,6 +142,8 @@ async function main() {
       },
     });
     boot.hide(false);
+    // Hold frontal VAZ-2108 headlight Match-Cut briefly while #boot dissolves, then glide smoothly to main angle
+    setTimeout(() => workshop.orbit.releaseIntro(), 420);
     // Warm browser HTTP cache for the Altai stage while the player browses the workshop
     prefetch('data/altai-dem.bin');
     prefetch('data/altai-horizon.bin');

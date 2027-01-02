@@ -54,6 +54,19 @@ describe('WorkshopOrbit', () => {
     expect(pos[1]).toBeGreaterThan(0.5);
     expect(pos[1]).toBeLessThan(5.3);
   });
+
+  it('locks dead-center on the VAZ-2108 front lamps for intro Match-Cut and glides out on release', () => {
+    const orbit = new WorkshopOrbit('main');
+    orbit.snapToIntro();
+    const intro = orbit.step(0.016, false);
+    expect(orbit.yaw).toBe(0);
+    expect(intro.pos[2]).toBeCloseTo(0, 5);
+    expect(intro.pos[0]).toBeGreaterThan(4);
+
+    orbit.releaseIntro();
+    orbit.step(0.2, false);
+    expect(orbit.yaw).toBeLessThan(0);
+  });
 });
 
 describe('Menu prefs and car summaries', () => {

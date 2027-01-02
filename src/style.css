@@ -22,17 +22,19 @@ html, body {
 }
 
 #boot {
+  --boot-p: 0.1;
   position: fixed;
   inset: 0;
   z-index: 20;
-  background: radial-gradient(ellipse at 50% 42%, #1d2024 0%, #141618 70%, #0f1113 100%);
+  background: #0b0d0f;
   color: #f6f4ee;
   font-variant-numeric: tabular-nums;
   user-select: none;
-  transition: opacity 0.45s ease;
+  transition: opacity 0.85s ease;
 }
 
 #boot[data-mode='dossier'] {
+  transition: opacity 0.45s ease;
   background:
     radial-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 0) 0 0 / 18px 18px,
     linear-gradient(108deg, #111315 0%, #171a1c 56%, #1c1f21 100%);
@@ -52,6 +54,7 @@ html, body {
   justify-content: space-between;
   padding: clamp(24px, 4vh, 42px) clamp(28px, 5vw, 64px) clamp(28px, 4.5vh, 48px);
   box-sizing: border-box;
+  overflow: hidden;
 }
 
 #boot[data-mode='kino'] .boot-dossier,
@@ -59,15 +62,145 @@ html, body {
   display: none;
 }
 
+/* Headlight-Mist Match-Cut: positioned in vh units to match Three.js vertical FOV (42°) on every aspect ratio */
+.boot-mist {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: calc(0.22 + var(--boot-p) * 0.78);
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity 0.45s ease-out;
+  }
+}
+
+.boot-fog {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 68vh 44vh at 50% 54%, rgba(255, 214, 158, 0.19) 0%, rgba(220, 168, 102, 0.05) 48%, rgba(11, 13, 15, 0) 78%);
+}
+
+.boot-beam-streak {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 2.17vh);
+  width: 98vh;
+  height: 2px;
+  transform: translate(-50%, -50%);
+  background: linear-gradient(90deg, rgba(255, 232, 188, 0) 0%, rgba(255, 232, 188, 0.22) 24%, rgba(255, 240, 210, 0.3) 50%, rgba(255, 232, 188, 0.22) 76%, rgba(255, 232, 188, 0) 100%);
+  filter: blur(1px);
+}
+
+.boot-lamp {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+
+/* Exact VAZ-2108 Rally front cluster projected at intro camera (yaw=0, pitch=0.08, dist=4.5, target=[0.3,0.62,0], RIDE=+3.5cm) */
+/* 1. Rectangular Lada 2108 main headlights */
+.boot-lamp-head {
+  top: calc(50% + 2.17vh);
+  width: 44vh;
+  height: 28vh;
+  background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(255, 226, 174, 0.44) 0%, rgba(235, 176, 98, 0.13) 48%, rgba(0, 0, 0, 0) 76%);
+}
+
+.boot-lamp-head::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 11.4vh;
+  height: 5.6vh;
+  transform: translate(-50%, -50%);
+  border-radius: 0.7vh;
+  background: linear-gradient(180deg, rgba(255, 250, 236, 0.96) 0%, rgba(255, 236, 198, 0.88) 100%);
+  box-shadow: 0 0 2.6vh rgba(255, 232, 182, 0.85), 0 0 7vh rgba(255, 206, 132, 0.45);
+  filter: blur(0.35vh);
+}
+
+.boot-lamp-head.is-l { left: calc(50% - 27.39vh); }
+.boot-lamp-head.is-r { left: calc(50% + 27.39vh); }
+
+/* 2 & 3. Iconic 4-pod round rally driving lamps (spotTop + spotLow) */
+.boot-lamp-spot-top,
+.boot-lamp-spot-low {
+  width: 22vh;
+  height: 22vh;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle 2.9vh at 50% 50%, rgba(255, 252, 238, 0.96) 0%, rgba(255, 232, 182, 0.72) 68%, rgba(255, 214, 148, 0) 100%),
+    radial-gradient(circle at 50% 50%, rgba(255, 224, 164, 0.36) 0%, rgba(235, 172, 92, 0.08) 54%, rgba(0, 0, 0, 0) 76%);
+}
+
+.boot-lamp-spot-top { top: calc(50% + 6.94vh); }
+.boot-lamp-spot-top.is-l { left: calc(50% - 9.23vh); }
+.boot-lamp-spot-top.is-r { left: calc(50% + 9.23vh); }
+
+.boot-lamp-spot-low { top: calc(50% + 15.83vh); }
+.boot-lamp-spot-low.is-l { left: calc(50% - 13.96vh); }
+.boot-lamp-spot-low.is-r { left: calc(50% + 13.96vh); }
+
+/* 4. Amber rectangular bumper fog lamps (matches switches.ts fog colour [3.2, 1.9, 0.35]) */
+.boot-lamp-fog {
+  top: calc(50% + 15.79vh);
+  width: 24vh;
+  height: 15vh;
+  background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(246, 168, 48, 0.36) 0%, rgba(224, 128, 28, 0.1) 50%, rgba(0, 0, 0, 0) 76%);
+}
+
+.boot-lamp-fog::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6.8vh;
+  height: 3.0vh;
+  transform: translate(-50%, -50%);
+  border-radius: 0.4vh;
+  background: linear-gradient(180deg, rgba(255, 212, 96, 0.94) 0%, rgba(244, 162, 38, 0.88) 100%);
+  box-shadow: 0 0 2vh rgba(246, 168, 48, 0.78);
+  filter: blur(0.28vh);
+}
+
+.boot-lamp-fog.is-l { left: calc(50% - 23.03vh); }
+.boot-lamp-fog.is-r { left: calc(50% + 23.03vh); }
+
+.boot-dust {
+  position: absolute;
+  inset: -10% -20%;
+  background-image:
+    radial-gradient(1.5px 1.5px at 18% 44%, rgba(255, 240, 212, 0.36) 0%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 34% 58%, rgba(255, 240, 212, 0.28) 0%, transparent 100%),
+    radial-gradient(2px 2px at 47% 41%, rgba(255, 240, 212, 0.26) 0%, transparent 100%),
+    radial-gradient(1.4px 1.4px at 62% 55%, rgba(255, 240, 212, 0.34) 0%, transparent 100%),
+    radial-gradient(1.6px 1.6px at 76% 47%, rgba(255, 240, 212, 0.28) 0%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 26% 64%, rgba(255, 240, 212, 0.22) 0%, transparent 100%),
+    radial-gradient(1.8px 1.8px at 54% 62%, rgba(255, 240, 212, 0.24) 0%, transparent 100%),
+    radial-gradient(1.3px 1.3px at 70% 38%, rgba(255, 240, 212, 0.25) 0%, transparent 100%);
+  @media (prefers-reduced-motion: no-preference) {
+    animation: boot-dust-drift 14s linear infinite;
+  }
+}
+
+@keyframes boot-dust-drift {
+  from { transform: translate3d(-4%, 0, 0); }
+  to { transform: translate3d(4%, -1.5%, 0); }
+}
+
 .boot-hero {
+  position: relative;
+  z-index: 2;
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   text-align: center;
+  padding-bottom: 24vh;
 }
 
 .boot-top {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -75,11 +208,14 @@ html, body {
 }
 
 .boot-brand {
-  font: 600 clamp(38px, 7.2vw, 84px)/1 Inter, system-ui, sans-serif;
-  letter-spacing: 0.24em;
-  padding-left: 0.24em;
-  color: #f6f4ee;
-  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.45);
+  font: 600 clamp(32px, 6.4vw, 76px)/1 Inter, system-ui, sans-serif;
+  letter-spacing: calc(0.32em - var(--boot-p) * 0.08em);
+  padding-left: calc(0.32em - var(--boot-p) * 0.08em);
+  color: #f7f3ea;
+  text-shadow: 0 4px 32px rgba(0, 0, 0, 0.85), 0 0 28px rgba(255, 224, 170, calc(var(--boot-p) * 0.22));
+  @media (prefers-reduced-motion: no-preference) {
+    transition: letter-spacing 0.4s ease-out, padding-left 0.4s ease-out;
+  }
 }
 
 .boot-d-meta {

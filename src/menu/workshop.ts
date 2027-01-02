@@ -17,8 +17,10 @@ interface CameraPreset {
   target: [number, number, number];
 }
 
+const INTRO_PRESET: CameraPreset = { yaw: 0, pitch: 0.08, dist: 4.5, target: [0.3, 0.62, 0] };
+
 const VIEW_PRESETS: Record<MenuView, CameraPreset> = {
-  main:     { yaw: -0.64, pitch: 0.17, dist: 5.0, target: [0.15, 0.72, -0.15] },
+  main:     { yaw: -0.46, pitch: 0.14, dist: 4.75, target: [0.22, 0.68, -0.08] },
   garage:   { yaw: -0.56, pitch: 0.21, dist: 4.55, target: [0.05, 0.68, 0.0] },
   single:   { yaw: -0.82, pitch: 0.18, dist: 5.0, target: [0.65, 0.72, -0.35] },
   multi:    { yaw: -0.78, pitch: 0.19, dist: 5.0,  target: [0.6,  0.72, -0.3] },
@@ -50,6 +52,8 @@ export class WorkshopOrbit {
   readonly target: [number, number, number];
   readonly goalTarget: [number, number, number];
   private clock = 0;
+  private introHold = false;
+  private introGlide = 0;
 
   constructor(initial: MenuView = 'main') {
     const p = VIEW_PRESETS[initial];
@@ -61,8 +65,29 @@ export class WorkshopOrbit {
     this.goalTarget = [...p.target];
   }
 
+  /** Lock straight onto the VAZ-2108 front lamp cluster for the boot Match-Cut. */
+  snapToIntro(): void {
+    this.introHold = true;
+    this.introGlide = 0;
+    this.yaw = this.targetYaw = INTRO_PRESET.yaw;
+    this.pitch = this.targetPitch = INTRO_PRESET.pitch;
+    this.dist = this.targetDist = INTRO_PRESET.dist;
+    this.target[0] = this.goalTarget[0] = INTRO_PRESET.target[0];
+    this.target[1] = this.goalTarget[1] = INTRO_PRESET.target[1];
+    this.target[2] = this.goalTarget[2] = INTRO_PRESET.target[2];
+  }
+
+  /** Release the frontal Match-Cut and glide smoothly to the current menu angle. */
+  releaseIntro(): void {
+    if (!this.introHold) return;
+    this.introHold = false;
+    this.introGlide = 1.6;
+    this.setMode(this.mode);
+  }
+
   setMode(next: MenuView): void {
     this.mode = next;
+    this.introHold = false;
     const p = VIEW_PRESETS[next];
     this.targetYaw = p.yaw;
     this.targetPitch = p.pitch;
@@ -94,9 +119,11 @@ export class WorkshopOrbit {
   step(dt: number, reducedMotion = false): { pos: [number, number, number]; look: [number, number, number] } {
     const safeDt = Math.min(Math.max(dt, 0), 0.1);
     this.clock += safeDt;
-    const drift = !reducedMotion && this.mode !== 'garage' ? Math.sin(this.clock * 0.24) * 0.11 : 0;
-    const driftPitch = !reducedMotion && this.mode !== 'garage' ? Math.sin(this.clock * 0.17) * 0.014 : 0;
-    const k = reducedMotion ? 1 : 1 - Math.exp(-safeDt * 6.5);
+    if (this.introGlide > 0) this.introGlide = Math.max(0, this.introGlide - safeDt);
+    const drift = !reducedMotion && !this.introHold && this.mode !== 'garage' ? Math.sin(this.clock * 0.24) * 0.11 : 0;
+    const driftPitch = !reducedMotion && !this.introHold && this.mode !== 'garage' ? Math.sin(this.clock * 0.17) * 0.014 : 0;
+    const speed = this.introGlide > 0 ? 2.4 : 6.5;
+    const k = reducedMotion ? 1 : 1 - Math.exp(-safeDt * speed);
 
     const aimYaw = this.targetYaw + drift;
     const aimPitch = clamp(this.targetPitch + driftPitch, ORBIT_MIN_PITCH, ORBIT_MAX_PITCH);
@@ -170,9 +197,9 @@ export class WorkshopScene {
   private readonly headSpotL: THREE.SpotLight;
   private readonly headSpotR: THREE.SpotLight;
 
-  private dimmed = false;
-  private lightsOn = false;
-  private spotsOn = false;
+  private dimmed = true;
+  private lightsOn = true;
+  private spotsOn = true;
   private hazardOn = false;
   private dragging = false;
   private lastX = 0;
@@ -309,15 +336,15 @@ export class WorkshopScene {
     const shade = this.track(makeContactShadowTexture()), contact = new THREE.Mesh(this.track(new THREE.PlaneGeometry(5.3, 3)), this.track(new THREE.MeshBasicMaterial({ map: shade, transparent: true, depthWrite: false })));
     contact.rotation.x = -Math.PI / 2;
     contact.position.y = .013; // the floor lies up to 9 mm high
-    this.syncLightVisuals();
-
-    // seen from where the car stands, without it
+    // Bake environment map at full workshop brightness, then restore current dimmed state
+    this.syncLightVisuals(false);
     this.carHolder.visible = false;
     const maker = new THREE.PMREMGenerator(this.renderer), seen = maker.fromScene(this.scene, .02, .1, 30, { position: new THREE.Vector3(0, 1.1, 0) });
     maker.dispose();
     this.carHolder.visible = true;
     this.scene.environment = this.track(seen).texture;
     this.scene.add(contact);
+    this.syncLightVisuals();
   }
 
   setMode(mode: MenuView): void {
@@ -366,6 +393,9 @@ export class WorkshopScene {
       model.switches.board.on.lights = this.lightsOn;
       model.switches.board.on.spots = this.spotsOn;
       model.switches.board.on.hazard = this.hazardOn;
+      // Pre-warm lamp brightness & halo darkness so all 8 VAZ-2108 front lamps shine on frame 0
+      lampU.dark.value = this.dimmed ? 0.95 : 0.35;
+      model.switches.step(0.5, { brake: false, reverse: false, handbrake: true, dark: this.dimmed ? 0.95 : 0.35 });
     }
 
     if (!this.carHolder.children.includes(model.root)) {
@@ -410,20 +440,19 @@ export class WorkshopScene {
     };
   }
 
-  private syncLightVisuals(): void {
-    const dim = this.dimmed;
-    this.hemi.intensity = LIGHT.hemi * (dim ? .25 : 1);
-    this.keyLight.intensity = LIGHT.key * (dim ? .1 : 1);
-    this.rimLight.intensity = LIGHT.rim * (dim ? .6 : 1);
-    for (const l of this.tubeLights) l.intensity = LIGHT.tubes * (dim ? .06 : 1);
-    this.tubeMat.emissiveIntensity = LIGHT.glow * (dim ? .05 : 1);
-    this.scene.environmentIntensity = LIGHT.room * (dim ? .25 : 1);
-    if (this.paneMat) this.paneMat.emissiveIntensity = 3;
+  private syncLightVisuals(dim = this.dimmed): void {
+    this.hemi.intensity = LIGHT.hemi * (dim ? .2 : 1);
+    this.keyLight.intensity = LIGHT.key * (dim ? .08 : 1);
+    this.rimLight.intensity = LIGHT.rim * (dim ? .5 : 1);
+    this.benchLight.intensity = LIGHT.bench * (dim ? .12 : 1);
+    for (const l of this.tubeLights) l.intensity = LIGHT.tubes * (dim ? .04 : 1);
+    this.tubeMat.emissiveIntensity = LIGHT.glow * (dim ? .04 : 1);
+    this.scene.environmentIntensity = LIGHT.room * (dim ? .22 : 1);
+    if (this.paneMat) this.paneMat.emissiveIntensity = dim ? 0.35 : 3;
 
     const beamPower = (this.lightsOn ? 9 : 0) + (this.spotsOn ? 11 : 0);
     this.headSpotL.intensity = beamPower;
     this.headSpotR.intensity = beamPower;
-    // Also light up Swift's procedural LightFront / LightRear slots when lights are on
     U.nightGlow.value = !this.currentModel?.switches && (this.lightsOn || this.spotsOn) ? 0.85 : 0;
   }
 

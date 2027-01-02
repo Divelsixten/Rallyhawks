@@ -77,6 +77,7 @@ export class BootScreen {
     const p = clampProgress(progress);
     const pctText = `${Math.round(p * 100)} %`;
     const widthCss = `${(p * 100).toFixed(1)}%`;
+    this.el?.style.setProperty('--boot-p', p.toFixed(3));
     for (const b of this.bars) b.style.width = widthCss;
     if (this.kinoPct) this.kinoPct.textContent = pctText;
     if (this.kinoStep) this.kinoStep.textContent = stepLabel;
