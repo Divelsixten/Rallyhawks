@@ -225,6 +225,34 @@ interface WheelDef {
 /** What the body ran into, told by the shape of its collider: trees and posts are cylinders, boulders balls. */
 export type Struck = 'earth' | 'wood' | 'stone' | 'wall' | 'iron' | 'car';
 
+type Corners = Record<'fl' | 'fr' | 'rl' | 'rr', [number, number, number]>;
+
+/** The collision group of other players' cars (net/rival.ts). Rays that look for the ground look through them. */
+export const CAR_GROUP = 0x0002;
+const NO_CARS = ((0xffff << 16) | (0xffff & ~CAR_GROUP)) >>> 0;
+
+/** What of a car others can bump into. */
+export function hullOf(rapier: typeof RAPIER, t: CarTuning, wheelPosCm: Corners): RAPIER.ColliderDesc {
+  const xf = wheelPosCm.fl[0] / 100, xr = wheelPosCm.rl[0] / 100, h = t.height - BODY_CLEARANCE;
+  // the nose and the tail rise towards their ends, like a real car's: a square box would catch every bank with its lower edge
+  const long = t.length / 2 * 0.95, wide = t.width / 2 * 0.95, low = BODY_CLEARANCE + h * 0.05, high = BODY_CLEARANCE + h * 0.95, hull: number[] = [];
+  for (const z of [-wide, wide]) {
+    for (const [x, y] of [[xf + 0.25, low], [long, low + OVERHANG_RISE], [xr - 0.25, low], [-long, low + OVERHANG_RISE], [long, high - h * 0.35], [-long, high - h * 0.25]]) hull.push(x, y, z);
+    for (const x of [long * 0.4, -long * 0.75]) hull.push(x, high, z * 0.85);
+  }
+  return (rapier.ColliderDesc.convexHull(new Float32Array(hull)) ?? rapier.ColliderDesc.cuboid(long, h * 0.45, wide).setTranslation(0, BODY_CLEARANCE + h / 2, 0))
+    .setDensity(0)
+    .setFriction(0.4)
+    .setRestitution(0);
+}
+
+/** Its centre of mass, and how hard it is to turn (from the car's envelope). */
+export const centreOf = (t: CarTuning): Vector3 => new Vector3(t.comOffsetCm[0] / 100, COM_BASE_HEIGHT + t.comOffsetCm[2] / 100, t.comOffsetCm[1] / 100);
+export function inertiaOf(t: CarTuning): { x: number; y: number; z: number } {
+  const [sRoll, sPitch, sYaw] = t.inertiaScale, m = t.massKg, L = t.length * 0.9, W = t.width * 0.9, H = t.height * 0.8;
+  return { x: (m / 12) * (H * H + W * W) * sRoll, y: (m / 12) * (L * L + W * W) * sYaw, z: (m / 12) * (L * L + H * H) * sPitch };
+}
+
 export class Vehicle {
   readonly t: CarTuning;
   readonly body: RAPIER.RigidBody;
@@ -316,7 +344,7 @@ export class Vehicle {
   private comLocal = new Vector3();
 
   constructor(rapier: typeof RAPIER, world: RAPIER.World, tuning: CarTuning, surfaceAt: SurfaceQuery,
-    wheelPosCm: Record<'fl' | 'fr' | 'rl' | 'rr', [number, number, number]>) {
+    wheelPosCm: Corners) {
     this.rapier = rapier;
     this.world = world;
     this.t = tuning;
@@ -327,7 +355,7 @@ export class Vehicle {
     const t = tuning;
 
     // centre of mass and corner loads
-    this.comLocal.set(t.comOffsetCm[0] / 100, COM_BASE_HEIGHT + t.comOffsetCm[2] / 100, t.comOffsetCm[1] / 100);
+    this.comLocal.copy(centreOf(t));
     const xf = wheelPosCm.fl[0] / 100;
     const xr = wheelPosCm.rl[0] / 100;
     const frontShare = clamp((this.comLocal.x - xr) / (xf - xr), 0.2, 0.8);
@@ -363,22 +391,9 @@ export class Vehicle {
     // body: chassis box collider (mass from the tuning, not the box), inertia from the car's envelope
     const desc = rapier.RigidBodyDesc.dynamic().setCanSleep(false).setCcdEnabled(true);
     this.body = world.createRigidBody(desc);
-    const h = t.height - BODY_CLEARANCE;
-    // the nose and the tail rise towards their ends, like a real car's: a square box would catch every bank with its lower edge
-    const long = t.length / 2 * 0.95, wide = t.width / 2 * 0.95, low = BODY_CLEARANCE + h * 0.05, high = BODY_CLEARANCE + h * 0.95, hull: number[] = [];
-    for (const z of [-wide, wide]) {
-      for (const [x, y] of [[xf + 0.25, low], [long, low + OVERHANG_RISE], [xr - 0.25, low], [-long, low + OVERHANG_RISE], [long, high - h * 0.35], [-long, high - h * 0.25]]) hull.push(x, y, z);
-      for (const x of [long * 0.4, -long * 0.75]) hull.push(x, high, z * 0.85);
-    }
-    const col = (rapier.ColliderDesc.convexHull(new Float32Array(hull)) ?? rapier.ColliderDesc.cuboid(long, h * 0.45, wide).setTranslation(0, BODY_CLEARANCE + h / 2, 0))
-      .setDensity(0)
-      .setFriction(0.4)
-      .setRestitution(0);
-    world.createCollider(col, this.body);
+    world.createCollider(hullOf(rapier, t, wheelPosCm), this.body);
     const m = t.massKg;
-    const [sRoll, sPitch, sYaw] = t.inertiaScale;
-    const L = t.length * 0.9, W = t.width * 0.9, H = t.height * 0.8;
-    const inertia = { x: (m / 12) * (H * H + W * W) * sRoll, y: (m / 12) * (L * L + W * W) * sYaw, z: (m / 12) * (L * L + H * H) * sPitch };
+    const inertia = inertiaOf(t);
     this.body.setAdditionalMassProperties(m, this.comLocal, inertia, { x: 0, y: 0, z: 0, w: 1 }, true);
     this.body.setAngularDamping(this.a.ground_angular_damping);
     this.body.setLinearDamping(0);
@@ -516,7 +531,7 @@ export class Vehicle {
   /** Cast a downward ray beneath the car to estimate height & ground slope normal for landing alignment. */
   groundBelow(maxDist = 10): { dist: number; normal: Vector3 } | null {
     const ray = new this.rapier.Ray(this.position, { x: 0, y: -1, z: 0 });
-    const hit = this.world.castRayAndGetNormal(ray, maxDist, true, undefined, undefined, undefined, this.body);
+    const hit = this.world.castRayAndGetNormal(ray, maxDist, true, undefined, NO_CARS, undefined, this.body);
     if (!hit) return null;
     return { dist: hit.timeOfImpact, normal: new Vector3(hit.normal.x, hit.normal.y, hit.normal.z).normalize() };
   }
@@ -616,7 +631,7 @@ export class Vehicle {
       const len = d.raise + d.drop + R;
       const ray = new this.rapier.Ray(top, down);
       const soft = this.soil?.contact(top, down, len);
-      const hit = soft === undefined ? this.world.castRayAndGetNormal(ray, len, true, undefined, undefined, undefined, this.body) : null;
+      const hit = soft === undefined ? this.world.castRayAndGetNormal(ray, len, true, undefined, NO_CARS, undefined, this.body) : null;
       w.soilGrip = soft?.grip ?? 1;
       w.soilDrag = soft?.drag ?? 0;
       w.soilEarth = soft?.earth ?? -1;
@@ -736,7 +751,7 @@ export class Vehicle {
       const q = m.normal();
       if (Math.abs(q.x * n.x + q.y * n.y + q.z * n.z) < .5) return;
       const shape = other.shapeType();
-      by = shape === ShapeType.HeightField || shape === ShapeType.TriMesh ? 'earth' : shape === ShapeType.Cylinder ? 'wood' : shape === ShapeType.Ball ? 'stone' : 'wall';
+      by = this.others.has(other.handle) ? 'car' : shape === ShapeType.HeightField || shape === ShapeType.TriMesh ? 'earth' : shape === ShapeType.Cylinder ? 'wood' : shape === ShapeType.Ball ? 'stone' : 'wall';
       for (let i = 0; i < m.numSolverContacts(); i++) { const p = m.solverContactPoint(i); if (p) out.push(new Vector3(p.x, p.y, p.z)); }
     }));
     const { struck } = this;
@@ -745,6 +760,24 @@ export class Vehicle {
   }
   /** What gave way to the car in this step and is no longer there to touch (world/felling.ts). */
   struck: { points: Vector3[]; by: Struck } | null = null;
+
+  /** Colliders of the other cars on the track. */
+  readonly others = new Set<number>();
+  /** The car touches another one. `along`, if given, becomes the direction in which that one pushes it (length 1). */
+  onCar(along?: Vector3): boolean {
+    if (!this.others.size) return false;
+    const own = this.body.collider(0);
+    let met = false;
+    this.world.contactPairsWith(own, (other) => {
+      if (this.others.has(other.handle)) this.world.contactPair(own, other, (m, flipped) => {
+        if (!m.numSolverContacts()) return;
+        met = true;
+        const q = m.normal(), way = flipped ? 1 : -1; // the normal points out of the first of the two
+        along?.set(q.x * way, q.y * way, q.z * way);
+      });
+    });
+    return met;
+  }
 
   private readonly v0 = new Vector3();
   private readonly w0 = new Vector3();
@@ -809,7 +842,7 @@ export class Vehicle {
   }
 
   private groundAt(x: number, y: number, z: number): number | null {
-    const hit = this.world.castRay(new this.rapier.Ray({ x, y: y + 2.5, z }, { x: 0, y: -1, z: 0 }), 7, true, undefined, undefined, undefined, this.body);
+    const hit = this.world.castRay(new this.rapier.Ray({ x, y: y + 2.5, z }, { x: 0, y: -1, z: 0 }), 7, true, undefined, NO_CARS, undefined, this.body);
     return hit ? y + 2.5 - hit.timeOfImpact : null;
   }
 

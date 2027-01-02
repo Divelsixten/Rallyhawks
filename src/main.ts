@@ -240,7 +240,8 @@ async function runStage(
     const now = performance.now();
     if (now - lastDeflectSpark < 110) return;
     lastDeflectSpark = now;
-    fxEvents.emit('impact', { speed: Math.max(20, e.speedKmh), hard: e.speedKmh >= 32, pos: e.pos, normal: e.normal, hit: fromCar(vehicle, e.speedKmh, e.normal, vehicle.touching(e.normal), e.pos) });
+    const hit = fromCar(vehicle, e.speedKmh, e.normal, vehicle.touching(e.normal), e.pos);
+    fxEvents.emit('impact', { speed: hit.by === 'car' ? e.speedKmh : Math.max(20, e.speedKmh), hard: e.speedKmh >= 32, pos: e.pos, normal: e.normal, hit, by: hit.by });
   };
 
   const damage = new Damage(), { dents, glazing, panels, engine } = model;

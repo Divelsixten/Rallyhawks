@@ -8,6 +8,10 @@ import { computeWallDeflection } from './arcadeHero';
 
 const MAX_STEPS_PER_FRAME = 8; // past this the game slows down instead of spiralling
 
+/** A touch of another car that changes the speed by less than this leaves no trace (m/s). */
+const BUMP = .55;
+const NO_WALL = { vx: 0, vy: 0, vz: 0, deflected: false, impactKmh: 0, nx: 0, ny: 0, nz: 0 };
+
 export interface DeflectEvent {
   pos: Vector3;
   normal: Vector3;
@@ -31,6 +35,18 @@ export class Simulation {
   maxSteps = MAX_STEPS_PER_FRAME;
   /** Wall time of the last frame's physics steps (ms), for the perf readout. */
   lastStepMs = 0;
+
+  private readonly along = new Vector3();
+
+  /** Another car: what it did to this one's speed is the crash. */
+  private bump(before: { x: number; y: number; z: number }, after: { x: number; y: number; z: number }): void {
+    const { along } = this, lost = Math.abs((after.x - before.x) * along.x + (after.y - before.y) * along.y + (after.z - before.z) * along.z);
+    if (lost < BUMP || !this.onDeflect) return;
+    const pos = this.vehicle.position.clone().addScaledVector(along, -1.1);
+    pos.y = this.vehicle.position.y + .45;
+    // both cars together gave way by about twice of what this one lost: that is how hard it was
+    this.onDeflect({ pos, normal: along.clone(), speedKmh: lost * 2 * 3.6 });
+  }
 
   constructor(readonly world: RAPIER.World, readonly vehicle: Vehicle) {
     this.snap();
@@ -64,7 +80,10 @@ export class Simulation {
       this.preStepVel.set(lv0.x, lv0.y, lv0.z);
       this.world.step();
       const lv1 = v.body.linvel(), ground = v.settle(PHYSICS_DT); // earth has its own rule; a wall deflects
-      const def = computeWallDeflection(
+      const met = v.onCar(this.along);
+      if (met) this.bump(lv0, lv1);
+      // two cars share what speed they have as their weights tell them to; the rule for walls would turn this one away
+      const def = met ? NO_WALL : computeWallDeflection(
         this.preStepVel.x, this.preStepVel.y, this.preStepVel.z,
         lv1.x, lv1.y, lv1.z,
         v.up.y,
