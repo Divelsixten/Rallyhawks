@@ -673,6 +673,146 @@ html, body {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 
+/* Bottom-Left Minimal TAB Controls Strip (wipes open left-to-right along bottom edge) */
+.hud-keys {
+  position: absolute;
+  left: 20px;
+  bottom: 14px;
+  right: 360px;
+  display: flex;
+  align-items: center;
+  opacity: var(--hud-peak);
+  pointer-events: none;
+}
+
+.hud-keys-btn {
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--hud-ink) 16%, transparent);
+  border-radius: 3px;
+  background: rgba(14, 15, 14, calc(0.52 - var(--hud-night) * 0.12));
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  color: var(--hud-ink);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 1px 8px rgba(0, 0, 0, 0.28), 0 0 10px rgba(245, 194, 122, var(--hud-glow-alpha));
+  @media (prefers-reduced-motion: no-preference) {
+    transition: background 0.14s ease, border-color 0.14s ease, border-radius 0.2s ease, transform 0.12s ease;
+  }
+}
+
+.hud-keys-btn:hover,
+.hud-keys-btn:focus-visible {
+  background: rgba(18, 20, 18, 0.78);
+  border-color: color-mix(in srgb, var(--hud-ink) 34%, transparent);
+  outline: none;
+}
+
+.hud-keys-btn:active {
+  transform: scale(0.97);
+}
+
+.hud-keys.is-open .hud-keys-btn {
+  background: rgba(14, 15, 14, calc(0.66 - var(--hud-night) * 0.14));
+  border-radius: 3px 0 0 3px;
+  border-right-color: color-mix(in srgb, var(--hud-ink) 10%, transparent);
+}
+
+.hud-keys-chev {
+  opacity: 0.7;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+.hud-keys.is-open .hud-keys-chev {
+  transform: rotate(180deg);
+}
+
+.hud-keys-wrap {
+  overflow: hidden;
+  min-width: 0;
+  pointer-events: none;
+}
+
+.hud-keys-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 10px;
+  height: 25px;
+  padding: 0 16px 0 10px;
+  border-top: 1px solid color-mix(in srgb, var(--hud-ink) 16%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--hud-ink) 16%, transparent);
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(
+    90deg,
+    rgba(14, 15, 14, calc(0.56 - var(--hud-night) * 0.12)) 0%,
+    rgba(14, 15, 14, calc(0.38 - var(--hud-night) * 0.1)) 76%,
+    rgba(14, 15, 14, 0.08) 100%
+  );
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  white-space: nowrap;
+  clip-path: inset(0 100% 0 0);
+  opacity: 0;
+  pointer-events: none;
+  will-change: clip-path, transform, opacity;
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translate3d(-14px, 0, 0);
+    transition:
+      clip-path 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.18s ease;
+  }
+}
+
+.hud-keys.is-open .hud-keys-strip {
+  clip-path: inset(0 0 0 0);
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.hud-key-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.hud-key-cap {
+  font-weight: 600;
+  color: var(--hud-ink);
+  letter-spacing: 0.01em;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7), 0 0 8px rgba(245, 194, 122, var(--hud-glow-alpha));
+}
+
+.hud-key-lbl {
+  color: color-mix(in srgb, var(--hud-ink) 62%, transparent);
+  font-weight: 400;
+}
+
+.hud-key-sep {
+  width: 1px;
+  height: 9px;
+  background: color-mix(in srgb, var(--hud-ink) 18%, transparent);
+  flex-shrink: 0;
+}
+
 /* ── Pause Menu Overlay (Native <dialog>, editorial Altai style) ── */
 #pause-menu {
   margin: 0;

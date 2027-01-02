@@ -1,6 +1,7 @@
 // Direction D In-Game HUD: open 210° Stage Chronograph Crescent, vertical stage pace rail,
 // open top-right timing, real vehicle telltales, physical needle/jolt animations, and Night Mode Stufe 2.
 import { Needle } from '../car/instruments';
+import { pause } from '../game/pause';
 
 export function fmtTime(s: number): string {
   const tenths = Math.round(s * 10);
@@ -161,6 +162,9 @@ export class PlaygroundHud {
   private readonly speedDigits: [HTMLSpanElement, HTMLSpanElement, HTMLSpanElement];
   private readonly odoEl: HTMLDivElement;
   private readonly lamps: Record<keyof HudTelltales, SVGSVGElement>;
+  private readonly keysEl: HTMLDivElement;
+  private readonly keysBtn: HTMLButtonElement;
+  private readonly keysStrip: HTMLDivElement;
 
   private readonly rpmNeedle = new Needle(420, 27);
   private readonly waterNeedle = new Needle(9, 6);
@@ -172,6 +176,7 @@ export class PlaygroundHud {
   private odoMeters = readOdo();
   private lastSavedOdoKm = Math.floor(this.odoMeters / 1000);
   private reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  private _keysOpen = false;
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div');
@@ -185,6 +190,26 @@ export class PlaygroundHud {
         <div class="hud-time">0:00.0</div>
         <div class="hud-dist"><span class="hud-dist-cur">0.0</span><span class="hud-dist-tot"> / 0.0 km</span></div>
         <div class="hud-delta"></div>
+      </div>
+
+      <div class="hud-keys">
+        <button type="button" class="hud-keys-btn" aria-expanded="false" aria-controls="hud-keys-strip" aria-label="Fahrzeug-Tasten (Tab)">
+          <span>TAB</span>
+          <svg class="hud-keys-chev" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 6l6 6-6 6"/>
+          </svg>
+        </button>
+        <div class="hud-keys-wrap">
+          <div id="hud-keys-strip" class="hud-keys-strip" role="region" aria-label="Fahrzeug-Tasten" aria-hidden="true">
+            <span class="hud-key-item"><span class="hud-key-cap">C/V</span><span class="hud-key-lbl">Sicht</span></span>
+            <span class="hud-key-sep" aria-hidden="true"></span>
+            <span class="hud-key-item"><span class="hud-key-cap">L/K</span><span class="hud-key-lbl">Licht</span></span>
+            <span class="hud-key-sep" aria-hidden="true"></span>
+            <span class="hud-key-item"><span class="hud-key-cap">I</span><span class="hud-key-lbl">Innen</span></span>
+            <span class="hud-key-sep" aria-hidden="true"></span>
+            <span class="hud-key-item"><span class="hud-key-cap">J/U</span><span class="hud-key-lbl">Wischer</span></span>
+          </div>
+        </div>
       </div>
 
       <div class="hud-crescent">
@@ -252,7 +277,28 @@ export class PlaygroundHud {
       highBeam: this.root.querySelector('[data-lamp="highBeam"]')!,
       hazard: this.root.querySelector('[data-lamp="hazard"]')!,
     };
+    this.keysEl = this.root.querySelector('.hud-keys')!;
+    this.keysBtn = this.root.querySelector('.hud-keys-btn')!;
+    this.keysStrip = this.root.querySelector('.hud-keys-strip')!;
+    this.keysBtn.addEventListener('click', () => {
+      this.setKeysOpen(!this._keysOpen);
+      this.keysBtn.blur(); // keep Space bound to handbrake instead of re-clicking button
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code !== 'Tab' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || pause.on) return;
+      e.preventDefault();
+      this.setKeysOpen(!this._keysOpen);
+    });
     this.waterNeedle.value = 62;
+  }
+
+  get keysOpen(): boolean { return this._keysOpen; }
+
+  setKeysOpen(open: boolean): void {
+    this._keysOpen = open;
+    this.keysEl.classList.toggle('is-open', open);
+    this.keysBtn.setAttribute('aria-expanded', String(open));
+    this.keysStrip.setAttribute('aria-hidden', String(!open));
   }
 
   /** Trigger subtle vertical inertia on the cluster after jump landings or impacts. */
