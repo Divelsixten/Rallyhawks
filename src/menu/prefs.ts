@@ -3,13 +3,13 @@ import type { CarData } from '../data';
 import type { Room } from '../net/peer';
 import type { WeatherKind } from '../world/weather';
 
-export type CarId = 'vaz2108' | 'fulvia';
+export type CarId = 'vaz2108' | 'fulvia' | 'falcon';
 export const QUALITY_PREFS = ['auto', 'minimal', 'low', 'medium', 'high'] as const;
 export type QualityPref = typeof QUALITY_PREFS[number];
 export const QUALITY_LABELS: Record<QualityPref, string> = { auto: 'Auto', minimal: 'Sehr niedrig', low: 'Niedrig', medium: 'Mittel', high: 'Hoch' };
 export type TransmissionPref = 'auto' | 'manual';
 
-export const AVAILABLE_CARS: readonly CarId[] = ['vaz2108', 'fulvia'];
+export const AVAILABLE_CARS: readonly CarId[] = ['vaz2108', 'fulvia', 'falcon'];
 
 export interface MenuPrefs {
   carId: CarId;
@@ -185,6 +185,7 @@ export const CREDITS: readonly CreditGroup[] = [
     items: [
       { title: 'VAZ-2108 Rally (3D-Modell)', author: 'matthew0451 (Sketchfab)', license: 'CC BY-NC 4.0' },
       { title: 'Lancia Fulvia Rallye (3D-Modell, Cockpit ergänzt)', author: 'Floppy (Sketchfab)', license: 'CC BY-NC 4.0' },
+      { title: 'Ford Falcon XB GT Safari (Basis: Max’s Interceptor)', author: 'Chris Kuhn & Sven Neubert (BlendSwap #79776)', license: 'CC BY 3.0' },
       { title: 'Halle „Garage / Warehouse“', author: 'Dogus ß ô â (Sketchfab)', license: 'CC BY 4.0' },
       { title: 'Werkzeugwagen und Reifen „Realistic Car Garage – Cinematic Automotive“', author: 'Sagar Modi (Sketchfab)', license: 'CC BY 4.0' },
       { title: 'Kabinen-Oberflächen (9 Scans)', author: 'Rob Tuytel, Rohit Seervi, Charlotte Baglioni, Dario Barresi, Dimitrios Savva, colormass, Rico Cilliers (Poly Haven)', license: 'CC0' },
