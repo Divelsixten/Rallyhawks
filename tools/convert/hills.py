@@ -299,7 +299,7 @@ def main():
     glow = c3(1.95, 1.50, 1.0) * sunlit[..., None] + c3(.40, .46, .55) * (open_ * side)[..., None] + c3(.05, .05, .03) * (1 - ny)[..., None]
     out = out * glow * GAIN
     # the haze of the game lies over all this: what is to be seen through it needs stronger contrasts
-    hazy = (1.3 * smooth(950, 2200, r))[..., None]
+    hazy = (1.3 * smooth(950, 2200, r) - .7 * smooth(2400, 4200, r))[..., None]
     light = out @ c3(.25, .6, .15)
     out = out * np.maximum(1 + (1 - .115 / np.maximum(light, .02)) * hazy[..., 0], .42)[..., None]
     # water mirrors the sky, brightest towards the sun
