@@ -128,11 +128,26 @@ const FRAMES = TREES.map(frame);
 const FLOATS = { aAt: 4, aHow: 4, aKind: 4 } as const;
 type Slots = Record<keyof typeof FLOATS, THREE.InstancedBufferAttribute>;
 
+/** Changed places as near to each other as this are sent in one go. */
+const GAP = 48;
+
+/** `trees` in an order that moves as few as possible: newcomers take the places of those who left, then the last ones do. */
+export function settled<T>(before: readonly T[], trees: readonly T[]): T[] {
+  const fresh = new Set(trees), next: (T | undefined)[] = before.map((t) => fresh.delete(t) ? t : undefined), news = [...fresh];
+  for (let i = 0; i < trees.length; i++) if (next[i] === undefined) {
+    let t = news.pop();
+    while (t === undefined) t = next.pop();
+    next[i] = t;
+  }
+  next.length = trees.length;
+  return next as T[];
+}
+
 class Copies {
   readonly mesh: THREE.Mesh;
   private readonly slots: Slots;
   private readonly geometry = new THREE.InstancedBufferGeometry();
-  private readonly shown: Tree[] = [];
+  private shown: Tree[] = [];
 
   constructor(name: string, shape: THREE.BufferGeometry, material: THREE.Material, room: number) {
     this.geometry.setIndex(shape.index);
@@ -149,25 +164,34 @@ class Copies {
     this.mesh.visible = false;
   }
 
-  /** `anew`: some of them have moved. */
-  fill(trees: readonly Tree[], anew = false): void {
-    const { aAt, aHow, aKind } = this.slots, { shown } = this;
-    if (!anew && trees.length === shown.length && trees.every((t, i) => t === shown[i])) return;
-    shown.length = trees.length;
-    trees.forEach((t, i) => {
-      const f = FRAMES[t.variant];
-      shown[i] = t;
+  /**
+   * `anew`: some of them have moved. `sorted`: in this order; else whoever is there already keeps his place. Only places
+   * that changed are sent. What was not sent yet because nothing drew it stays noted.
+   */
+  fill(trees: readonly Tree[], anew = false, sorted = true): void {
+    const { aAt, aHow, aKind } = this.slots, before = this.shown, next = sorted ? trees : settled(before, trees), ranges: [number, number][] = [];
+    for (let i = 0; i < next.length; i++) {
+      const t = next[i], bent = t.fall ?? t.lean;
+      if (before[i] === t && !(anew && aHow.getW(i) !== Math.fround(bent))) continue;
+      const f = FRAMES[t.variant], last = ranges[ranges.length - 1];
       aAt.setXYZW(i, t.x, t.y, t.z, t.yaw);
-      aHow.setXYZW(i, t.scale, t.scale * t.stretch, t.tone, t.fall ?? t.lean);
+      aHow.setXYZW(i, t.scale, t.scale * t.stretch, t.tone, bent);
       aKind.setXYZW(i, TREES[t.variant].kind, t.variant, f.half, f.tall);
-    });
-    for (const a of [aAt, aHow, aKind]) {
-      a.clearUpdateRanges();
-      a.addUpdateRange(0, trees.length * 4);
-      a.needsUpdate = trees.length > 0;
+      if (last && i - last[1] < GAP) last[1] = i + 1; else ranges.push([i, i + 1]);
     }
-    this.geometry.instanceCount = trees.length;
-    this.mesh.visible = trees.length > 0;
+    if (!ranges.length && next.length === before.length) return;
+    this.shown = next.slice();
+    for (const a of ranges.length ? [aAt, aHow, aKind] : []) {
+      for (const [from, to] of ranges) a.addUpdateRange(from * 4, (to - from) * 4);
+      if (a.updateRanges.length > 12) {
+        const from = Math.min(...a.updateRanges.map((u) => u.start)), to = Math.max(...a.updateRanges.map((u) => u.start + u.count));
+        a.clearUpdateRanges();
+        a.addUpdateRange(from, to - from);
+      }
+      a.needsUpdate = true;
+    }
+    this.geometry.instanceCount = next.length;
+    this.mesh.visible = next.length > 0;
   }
 
   dispose(): void {
@@ -344,6 +368,7 @@ export class Forest {
   private readonly ball = new THREE.Sphere();
   /** Trees around the camera, chosen anew every few metres. */
   private around: Tree[] = [];
+  private behind: Tree[] = [];
   /** In view by kind, as models and as coarse models. */
   private readonly nearby: Tree[][] = TREES.map(() => []);
   private readonly beyond: Tree[][] = TREES.map(() => []);
@@ -389,16 +414,20 @@ export class Forest {
     const eye = camera.position, SLACK = 5, { reach } = this, moved = !!this.felling && this.felling.stamp !== this.stamp;
     const from = (t: Tree) => Math.sqrt((t.x - eye.x) ** 2 + (t.z - eye.z) ** 2);
     if (moved) this.stamp = this.felling!.stamp;
-    if (moved || !(Math.hypot(this.settled.x - eye.x, this.settled.z - eye.z) < SLACK)) {
+    const far = !(Math.hypot(this.settled.x - eye.x, this.settled.z - eye.z) < SLACK);
+    if (far) {
       this.settled.copy(eye);
       const wide = (Math.max(reach.mid, reach.shade + THROW) + SLACK) ** 2, near = this.trees.filter((t) => (t.x - eye.x) ** 2 + (t.z - eye.z) ** 2 < wide);
       const sun = fogU.toSun.value, k = THROW / Math.hypot(sun.x, sun.z), shadow = (t: Tree) => Math.hypot(t.x - sun.x * k - eye.x, t.z - sun.z * k - eye.z);
       this.around = near;
-      if (moved || !this.far.mesh.visible) this.far.fill(this.trees, moved);
-      this.back.fill(near.filter((t) => from(t) < reach.mid + SLACK), moved);
+      this.behind = near.filter((t) => from(t) < reach.mid + SLACK);
       for (const list of this.dark) list.length = 0;
       for (const t of near) if (shadow(t) < (TREES[t.variant].tall * t.scale < 3 ? Math.min(45, reach.shade) : reach.shade) + SLACK) this.dark[t.variant].push(t);
-      this.shade.forEach((c, v) => c.fill(this.dark[v], moved));
+    }
+    if (far || moved) {
+      if (moved || !this.far.mesh.visible) this.far.fill(this.trees, moved);
+      this.back.fill(this.behind, moved, false);
+      this.shade.forEach((c, v) => c.fill(this.dark[v], moved, false));
     }
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
@@ -414,7 +443,7 @@ export class Forest {
       if (d > reach.near * .74) mid[t.variant].push(t);
     }
     const order = (a: Tree, b: Tree) => from(a) - from(b); // near trees hide the ones behind them before those are shaded
-    near.forEach((list, v) => this.near[v].fill(list.sort(order), moved));
-    mid.forEach((list, v) => this.mid[v].fill(list.sort(order), moved));
+    // that order is renewed every few metres; in between only those who come and go are sent
+    for (const [lists, copies] of [[near, this.near], [mid, this.mid]] as const) lists.forEach((list, v) => copies[v].fill(far ? list.sort(order) : list, moved, far));
   }
 }
