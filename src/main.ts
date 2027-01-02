@@ -74,6 +74,7 @@ import { BootScreen } from './menu/bootScreen';
 import { MainMenu } from './menu/mainMenu';
 import { AVAILABLE_CARS, buildCarSummary, buildRouteSvg, isCarId, loadPrefs, readOdoMeters, STAGES, type CarId, type LaunchConfig, type RouteSvgData } from './menu/prefs';
 import { WorkshopScene } from './menu/workshop';
+import { Field, gridPlace } from './net/field';
 import { buildPacenotes, PacenoteCaller } from './game/pacenotes';
 
 const params = new URLSearchParams(location.search);
@@ -111,7 +112,7 @@ async function main() {
 
   const directPlay = params.has('play') || params.has('debug') || params.has('damage') || params.get('hud') === '0';
   if (directPlay) {
-    await runStage(renderer, backend, { stageId: 'altai', weather: initialWeather, prefs }, tuningJson, carMap[prefs.carId], boot, routeSvg);
+    await runStage(renderer, backend, { stageId: 'altai', weather: initialWeather, prefs }, tuningJson, carMap, boot, routeSvg);
     return;
   }
 
@@ -155,7 +156,7 @@ async function main() {
         menu.dispose();
         resolve(cfg);
       },
-    });
+    }, params.get('room'));
     boot.hide(false);
     // Hold frontal VAZ-2108 headlight Match-Cut still for 3 seconds before gliding to the main angle
     setTimeout(() => workshop.orbit.releaseIntro(), 3000);
@@ -166,7 +167,7 @@ async function main() {
 
   workshop.dispose();
   document.body.classList.remove('in-menu');
-  await runStage(renderer, backend, launch, tuningJson, carMap[launch.prefs.carId], boot, routeSvg);
+  await runStage(renderer, backend, launch, tuningJson, carMap, boot, routeSvg);
 }
 
 async function runStage(
@@ -174,11 +175,11 @@ async function runStage(
   backend: 'webgpu' | 'webgl2',
   cfg: LaunchConfig,
   tuningJson: Record<string, unknown>,
-  car: CarData,
+  cars: Record<CarId, CarData>,
   boot: BootScreen,
   routeSvg: RouteSvgData,
 ) {
-  const carId = cfg.prefs.carId;
+  const carId = cfg.prefs.carId, car = cars[carId], { room } = cfg;
   const stage = STAGES.find((s) => s.id === cfg.stageId) ?? STAGES[0];
   boot.showDossier({
     stage,
@@ -237,6 +238,12 @@ async function runStage(
   const tyres = new Tyres(tuning.massKg * 9.81 / 4), wheelDamage = new WheelDamage((['fl', 'fr', 'rl', 'rr'] as const).map((k) => { const [x, z, y] = car.wheel_pos_cm[k]; return { x: x / 100, y: y / 100, z: z / 100 }; }));
   vehicle.arcade = arcade;
   const sim = new Simulation(world, vehicle);
+  const field = room ? new Field({ room, rapier, world, vehicle, scene, cars, tuning: tuningJson, road: playground.road, ground: playground.heightAt }) : null;
+  if (room) {
+    weather.set(room.session.weather, true);
+    room.session.onWeather = (kind) => weather.set(kind);
+  }
+  await field?.meet();
 
   let lastDeflectSpark = 0;
   sim.onDeflect = (e) => {
@@ -257,6 +264,7 @@ async function runStage(
     const at = dents.skin(mark.at, mark.dir);
     if (mark.depth > 0) dents.hit(at, mark.dir, mark.depth, mark.wide);
     dents.scrape(at, mark.dir, mark.scrape, mark.wide + .15, .3 + Math.min(mark.along / 90, 1), mark.by === 'wood' ? 1 : 0);
+    field?.knock({ at: at.toArray(), dir: mark.dir.toArray(), depth: mark.depth, wide: mark.wide, scrape: mark.scrape });
     if (mark.by === 'earth' && mark.depth > 0) dirt.body.mud = Math.min(1, dirt.body.mud + mark.depth);
     return true;
   };
@@ -285,6 +293,7 @@ async function runStage(
     glazing?.reset();
     dirt.rust = 0;
     windows?.clear();
+    field?.whole();
   };
 
   const chase = new ChaseCamera(camCfg, innerWidth / innerHeight);
@@ -310,7 +319,8 @@ async function runStage(
     wheelDamage.snap();
     carEvents.snap();
     panels?.snap();
-  });
+    field?.jumped();
+  }, field ? gridPlace(playground.road, playground.road.project(playground.spawn().position).s, field.id) : undefined);
   const feel = new GroundFeel(), watch = sim.onStep;
   sim.onStep = (dt) => {
     watch?.(dt);
@@ -429,7 +439,8 @@ async function runStage(
       h.sys.volumes.master = cfg.prefs.masterVolume;
       h.sys.applyVolumes(false, false);
       h.pacenotes.enabled = coDriverOn;
-      h.sys.setPaused(pause.on);
+      h.sys.setPaused(pause.on && !field);
+      field?.sound(h.sys);
     }
   }).catch(() => {});
 
@@ -446,7 +457,13 @@ async function runStage(
       stageDistM = 0;
     },
     onRepair: () => repair(),
-    onWeather: chooseWeather,
+    onWeather: (kind) => {
+      if (room && !room.session.over) {
+        if (!room.session.hosting) return; // in a room the weather is the host's
+        room.session.setWeather(kind);
+      }
+      chooseWeather(kind);
+    },
     onToggleMute: () => {
       if (!audioHandle) return true;
       audioHandle.sys.volumes.muted = !audioHandle.sys.volumes.muted;
@@ -481,14 +498,14 @@ async function runStage(
   let windAt = 0;
   pause.attach(window);
   pause.watch((on) => {
-    audioHandle?.sys.setPaused(on);
+    audioHandle?.sys.setPaused(on && !field);
     if (on) audioHandle?.pacenotes.clear();
     if (on && document.pointerLockElement) document.exitPointerLock();
     if (on) mouse.on = false;
     hands?.update(0, chase.camera, model.root, false); // no click may reach the switch last looked at
     // three's own clock runs on: the wind goes on where it stopped
     const clockOf = (renderer as unknown as { _nodes?: { nodeFrame?: { time: number } } })._nodes?.nodeFrame;
-    if (clockOf && on) windAt = clockOf.time;
+    if (field) { /* the others drive on, and so does the world */ } else if (clockOf && on) windAt = clockOf.time;
     else if (clockOf) clockOf.time = windAt;
     if (!on) return pauseMenu.close();
     pauseMenu.show({
@@ -535,6 +552,7 @@ async function runStage(
     auto?.play();
     boot.setProgress(1, 'Startlinie bereit', 1);
     boot.hide(true);
+    field?.ready(clock);
   };
   if (!auto) lift();
 
@@ -562,11 +580,13 @@ async function runStage(
     const workStart = performance.now();
     const polled = controls.poll();
     // nobody drives what they cannot see yet
-    const input = curtain ? { ...noInput(), handbrake: true } : polled.input;
+    const waiting = curtain || !!field && (field.held || pause.on), input = waiting ? { ...noInput(), handbrake: true } : polled.input;
     if (curtain) polled.actions.clear();
     const { actions } = polled;
     if (actions.has('pause')) pause.toggle();
-    if (pause.on) {
+    // in a race with others the world goes on behind the pause menu
+    if (field && (pause.on || field.held)) actions.clear();
+    if (pause.on && !field) {
       recorder.skip();
       if (stale) {
         chase.update(0, camState);
@@ -593,6 +613,7 @@ async function runStage(
     vehicle.rain(weather.wet, weather.puddles > 0 ? standing : null);
     sim.advance(dt, input, (stepDt, inp) => {
       playground.collide(vehicle, stepDt);
+      field?.step(stepDt);
       carEvents.step(vehicle, stepDt);
       panels?.step(vehicle, stepDt);
       wheelDamage.step(vehicle, stepDt);
@@ -678,6 +699,7 @@ async function runStage(
     look.update(dt, sim.renderPos, innerWidth, innerHeight, chase.lens);
     fx.update(dt, vehicle, sim.renderPos, sim.renderRot, { sun: look.sun, sky: look.sky, cond: look.cond, eye: chase.camera.position });
 
+    field?.update(dt, chase.camera, stageDistM, !!switches?.board.on.lights, Math.min(1, Math.max(0, look.cond.mpc.nightGlow, gloom(weather.air))));
     rain.update(dt, weather.air, chase.camera.position, sim.renderPos, camState.forward);
 
     const paddles = vehicle.wheels.flatMap((w, i): Paddle[] => !w.inContact || w.surface !== 'water' ? [] : [{

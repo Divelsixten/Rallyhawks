@@ -97,7 +97,7 @@ export function outsideTerrain(position: Vector3): boolean {
 }
 
 /** Share the same timing and recovery logic between the live game and the Rapier test. */
-export function attachCircuit(sim: Simulation, arcade: Arcade, pg: Playground, onSnap: () => void) {
+export function attachCircuit(sim: Simulation, arcade: Arcade, pg: Playground, onSnap: () => void, spawn = pg.spawn()) {
   const { vehicle } = sim;
   const { road } = pg;
   const clock = new CircuitClock(road);
@@ -112,7 +112,6 @@ export function attachCircuit(sim: Simulation, arcade: Arcade, pg: Playground, o
     vehicle.teleport(pose.position, pose.yawDeg);
     snap();
   };
-  const spawn = pg.spawn();
   const restart = () => {
     vehicle.teleport(spawn.position, spawn.yawDeg);
     sim.snap();

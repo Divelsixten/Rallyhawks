@@ -12,6 +12,7 @@ import {
   type QualityPref,
   type RouteSvgData,
 } from './prefs';
+import { Lobby } from './lobby';
 import type { MenuView, WorkshopLightsState } from './workshop';
 
 export interface MainMenuCallbacks {
@@ -69,6 +70,8 @@ export class MainMenu {
   private weather: WeatherKind;
   private prefs: MenuPrefs;
   private busyCar = false;
+  private gone = false;
+  private readonly lobby: Lobby;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
 
   constructor(
@@ -79,9 +82,21 @@ export class MainMenu {
     private readonly odoMeters: number,
     private readonly route: RouteSvgData | null,
     private readonly cb: MainMenuCallbacks,
+    invited: string | null = null,
   ) {
     this.prefs = { ...initialPrefs };
     this.weather = initialWeather;
+    this.lobby = new Lobby({
+      me: () => ({ car: this.prefs.carId, livery: this.prefs.liveryIndex }),
+      weather: () => this.weather,
+      carName: (id) => this.cars.find((c) => c.id === id)?.name ?? id,
+      changed: () => {
+        if (this.gone) return;
+        this.renderChrome();
+        if (this.view === 'multi') this.renderBody();
+      },
+      launch: (room) => this.cb.onLaunch({ stageId: 'altai', weather: room.session.weather, prefs: { ...this.prefs }, room }),
+    }, invited);
 
     this.root = document.createElement('div');
     this.root.id = 'rh-menu';
@@ -124,12 +139,17 @@ export class MainMenu {
 
     this.root.addEventListener('input', (e) => {
       const el = e.target as HTMLInputElement;
-      if (el.dataset.act !== 'volume') return;
+      if (this.lobby.typed(el) || el.dataset.act !== 'volume') return;
       this.prefs.masterVolume = Math.min(1, Math.max(0, Number(el.value) / 100));
       if (this.prefs.masterVolume > 0 && this.prefs.muted) this.prefs.muted = false;
       savePrefs(this.prefs);
       const out = this.bodyEl.querySelector<HTMLElement>('[data-vol-out]');
       if (out) out.textContent = `${Math.round(this.prefs.masterVolume * 100)} %`;
+    });
+
+    this.root.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.lobby.act('mp-join');
     });
 
     this.onKeyDownBound = (e: KeyboardEvent) => {
@@ -142,6 +162,7 @@ export class MainMenu {
 
     this.renderChrome();
     this.renderBody();
+    if (invited) this.setView('multi');
   }
 
   private activeCar(): CarSummary {
@@ -173,6 +194,14 @@ export class MainMenu {
       btn.setAttribute('aria-current', id === this.view ? 'page' : 'false');
     }
 
+    const { room } = this.lobby, waits = this.view === 'multi' && !!room && !this.lobby.starts;
+    (this.ctaLabelEl.parentElement as HTMLButtonElement).disabled = waits;
+    if (room) {
+      const n = room.session.players.length;
+      this.ctaLabelEl.textContent = this.view !== 'multi' ? 'Zurück zum Raum →' : waits ? 'Warte auf Start …' : 'Rennen starten →';
+      this.ctaSubEl.textContent = `Raum ${room.code} · ${n} Spieler · ${WEATHER_NAMES[room.session.weather]}`;
+      return;
+    }
     switch (this.view) {
       case 'main':
         this.ctaLabelEl.textContent = 'Letzte Etappe →';
@@ -241,21 +270,10 @@ export class MainMenu {
   }
 
   private renderMulti(): void {
-    this.bodyEl.innerHTML = `
-      <section class="rh-panel rh-panel-left" aria-label="Mehrspieler">
-        <span class="rh-kicker">MEHRSPIELER · ZEITFAHREN</span>
-        <h1 class="rh-heading">Lobby</h1>
-        <p class="rh-copy">Gemeinsame Etappen-Sessions und Rundenzeiten-Vergleich sind für ein kommendes Update vorgesehen.</p>
-        <div class="rh-block">
-          <span class="rh-label">Sitzung</span>
-          <div class="rh-choice-row">
-            <button type="button" class="rh-choice" disabled>Raum erstellen</button>
-            <button type="button" class="rh-choice" disabled>Per Code beitreten</button>
-          </div>
-        </div>
-        <p class="rh-footnote">Derzeit lokal im Einzelspieler fahrbar — Online-Server folgt.</p>
-      </section>
-    `;
+    // what is being typed or is under the keyboard stays so
+    const had = document.activeElement as HTMLElement | null, act = had && this.bodyEl.contains(had) ? had.dataset.act : undefined, kind = had?.dataset.kind;
+    this.bodyEl.innerHTML = this.lobby.html();
+    if (act) this.bodyEl.querySelector<HTMLElement>(`[data-act="${act}"]${kind ? `[data-kind="${kind}"]` : ''}`)?.focus();
   }
 
   private renderGarage(): void {
@@ -434,8 +452,14 @@ export class MainMenu {
         this.setView(this.view === target ? 'main' : target);
         return;
       }
+      case 'mp-open': case 'mp-leave': case 'mp-copy':
+        this.lobby.act(act);
+        return;
       case 'cta':
-        if (this.view === 'main' || this.view === 'single' || this.view === 'garage') {
+        if (this.lobby.room) {
+          if (this.view !== 'multi') this.setView('multi');
+          else if (this.lobby.starts) this.lobby.room.session.launch();
+        } else if (this.view === 'main' || this.view === 'single' || this.view === 'garage') {
           this.cb.onLaunch({
             stageId: 'altai',
             weather: this.weather,
@@ -449,8 +473,9 @@ export class MainMenu {
         const kind = el.dataset.kind as WeatherKind;
         this.weather = kind;
         chooseWeather(kind);
+        this.lobby.room?.session.setWeather(kind);
         this.renderChrome();
-        this.renderSingle();
+        this.renderBody();
         return;
       }
       case 'car': {
@@ -459,6 +484,7 @@ export class MainMenu {
         this.prefs.carId = id;
         this.prefs.liveryIndex = 0;
         savePrefs(this.prefs);
+        this.lobby.room?.session.setCar(id, 0);
         this.busyCar = true;
         this.renderChrome();
         this.renderGarage();
@@ -518,6 +544,7 @@ export class MainMenu {
   }
 
   dispose(): void {
+    this.gone = true;
     removeEventListener('keydown', this.onKeyDownBound);
     this.root.remove();
   }

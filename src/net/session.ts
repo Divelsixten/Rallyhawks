@@ -15,8 +15,11 @@ export interface Me { name: string; car: string; livery: number }
 
 /** Without a word for this long a player is gone (s). Hidden tabs still speak once a second. */
 const SILENCE = 12;
-/** The start waits this long for whoever is still loading (s), and then counts down. */
+/** The start waits this long for whoever is still loading (s), and then counts down. Who builds the stage may be silent
+ * as long: on a slow computer that stops everything else. */
 const PATIENCE = 75;
+/** My own page stood still if it looks after the links later than this (s): what the others said meanwhile is still to be read. */
+const SLEPT = 3;
 export const COUNTDOWN = 4;
 
 interface Guest { link: Link; player: Player | null; heard: number }
@@ -45,10 +48,11 @@ export class Session {
   private ahead = 0;
   private quickest = Infinity;
   private launched: number | null = null;
+  private looked: number;
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(readonly hosting: boolean, private readonly mine: Me, public weather: WeatherKind, private readonly clock: () => number = () => (performance.timeOrigin + performance.now()) / 1000) {
-    this.heard = clock();
+    this.heard = this.looked = clock();
     this.mine = { ...mine, name: cleanName(mine.name) };
     if (hosting) {
       this.me = 0;
@@ -69,16 +73,19 @@ export class Session {
   }
 
   tick(): void {
-    const now = this.clock();
+    const now = this.clock(), slept = now - this.looked > SLEPT, most = (p?: Player | null) => this.racing && p && !p.loaded ? PATIENCE : SILENCE;
+    this.looked = now;
+    if (slept) { this.heard = now; for (const g of this.guests) g.heard = now; }
     if (this.hosting) {
-      for (const g of [...this.guests]) if (now - g.heard > SILENCE) { g.link.close(); this.drop(g); }
+      for (const g of [...this.guests]) if (now - g.heard > most(g.player)) { g.link.close(); this.drop(g); }
       if (this.launched !== null && this.startsAt === null && (this.players.every((p) => p.loaded) || now - this.launched > PATIENCE && this.players[0].loaded)) {
         this.startsAt = now + COUNTDOWN;
         this.tell({ t: 'go', at: this.startsAt });
       }
       return;
     }
-    if (now - this.heard > SILENCE) return this.end('lost');
+    if (now - this.heard > most(this.players.find((p) => p.id === 0))) return this.end('lost');
+    if (this.me < 0) this.greet(); // the host may not have been listening yet
     this.host?.send(JSON.stringify({ t: 'ping', at: now } satisfies Word));
   }
 
@@ -128,6 +135,7 @@ export class Session {
       return;
     }
     if (!guest.player) return;
+    if (w.t === 'car' && !this.racing) { Object.assign(guest.player, { car: w.car, livery: w.livery }); this.announce(); }
     if (w.t === 'loaded') { guest.player.loaded = true; this.announce(); this.tick(); }
     if (w.t === 'knock') this.passOn(guest, { ...w, id: guest.player.id });
     if (w.t === 'whole') this.passOn(guest, { ...w, id: guest.player.id });
@@ -162,6 +170,15 @@ export class Session {
     this.announce();
   }
 
+  /** I have taken another car in the garage. */
+  setCar(car: string, livery: number): void {
+    if (this.racing || (car === this.mine.car && livery === this.mine.livery)) return;
+    Object.assign(this.mine, { car, livery });
+    if (!this.hosting) { this.say({ t: 'car', car, livery }); return; }
+    Object.assign(this.players[0], { car, livery });
+    this.announce();
+  }
+
   /** The host sends everybody to the stage. */
   launch(): void {
     if (!this.hosting || this.racing) return;
@@ -178,9 +195,10 @@ export class Session {
     this.host = host;
     host.onClose = () => this.end('lost');
     host.onData = (data) => this.fromHost(data);
-    host.send(JSON.stringify({ t: 'hello', v: PROTOCOL, ...this.mine } satisfies Word));
     this.tick();
   }
+
+  private greet(): void { this.host?.send(JSON.stringify({ t: 'hello', v: PROTOCOL, ...this.mine } satisfies Word)); }
 
   private fromHost(data: unknown): void {
     const now = this.clock();

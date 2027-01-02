@@ -249,6 +249,12 @@ export let SHAPE: CarShape = VAZ;
 const heard: ((s: CarShape) => void)[] = [];
 /** Told at once, and whenever another car is taken. */
 export function onShape(tell: (s: CarShape) => void): void { heard.push(tell); tell(SHAPE); }
+/** What `make` builds is measured by another car's shape; the car that is driven stays what it is. */
+export function inShapeOf<T>(id: string, make: () => T): T {
+  const own = Object.keys(SHAPES).find((k) => SHAPES[k] === SHAPE)!;
+  setShape(id);
+  try { return make(); } finally { setShape(own); }
+}
 /** Before the model of another car is taken apart. */
 export function setShape(id: string): void {
   const s = SHAPES[id];

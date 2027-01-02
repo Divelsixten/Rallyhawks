@@ -156,6 +156,19 @@ A herd of eight horses and a foal lives beside the lap. `src/world/herd.ts` deci
 - `src/world/fences.ts`: panels of 2 m, gates and firewood piles. Whatever the car touches breaks at any speed, costs up to 4.5 % of it and stands again when the car is 160 m away. It breaks into rigid lumps of pales and rail with the weight of pine or iron (`timber`), which fall, slide and lie still; at most 110 pieces and 384 boxes per material. Posts leave stumps and the next panels are pulled askew. Houses, sheds and the bridge's railing do not break. The sounds are made in code (`src/audio/fenceModel.ts`).
 - `src/world/rails.ts`: guard rails, placed by themselves where the outside of a bend falls away by more than 2.2 m or any edge by more than 4.5 m; not in the village, the woods, the ford or on the bridge. They don't break: a car that touches one is led along it, loses speed by how squarely it came and has its nose turned back.
 
+## Multiplayer
+
+Up to four players drive the lap together. The page has no server: one player opens a room in the menu and is its host, the others join with its five-character code or with a link (`?room=<code>`). PeerJS' public broker only introduces the browsers under the code; after that they are linked directly (WebRTC), each guest to the host, who passes on what the others say. Players in a room can see each other's network address, and the page says so. `?broker=host:port` uses another broker, such as `npx peerjs --port 9123 --path /` for a test on one computer. Some company and mobile networks block direct links; there is no relay.
+
+- `src/net/wire.ts` holds what is said: a car's state in 64 bytes, 20 times a second, and a few words as text. Everything that arrives is checked and cut to size. Raise `PROTOCOL` with every change that older pages would not understand.
+- `src/net/session.ts` is the room: who is there, the host's clock, the common start. The race starts 4 s after the last player has loaded, or 75 s after the host's click. Whoever comes later drives off at once. Who is silent for 12 s is out, but not while loading. If the host leaves, the others drive on alone.
+- `src/net/peer.ts` makes the links, and is loaded only for a room.
+- `src/net/rival.ts` is another car in this world's physics. Each browser works out its own car alone. The others' cars are drawn to where their drivers say they are, carried on by up to 0.35 s, and give way when they are pushed. So each side feels the crash in its own world.
+- `src/net/otherCar.ts` is what is seen of it: the model with plain materials, rolling and steering wheels that follow the ground, a driver, lamps, and the dents its own browser has told about. It has no panels that open, no dirt and no broken glass. It must not change `SHAPE`, which belongs to the own car.
+- `src/net/field.ts` ties them to the race: the grid (`GRID`), the countdown, names over the cars, their engines and the order on the road.
+
+Each player has their own fences, stones, trees, horses and ruts: what one knocks over still stands for the others. The weather is the host's. The pause menu does not stop the race; the car brakes by itself meanwhile. R puts the car back on the road; cars that are put into each other pass through until they are apart. Lap times come from each player's own clock, and nobody checks them.
+
 ## Clock and recovery
 
 The local clock starts above 5 km/h in the horizontal plane. It uses the 120 Hz simulation clock. A slow client can run behind wall time. Do not use these times as an online race authority.

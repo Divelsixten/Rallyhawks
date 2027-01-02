@@ -77,6 +77,25 @@ describe('the room', () => {
     late.join(b);
     expect(why).toBe('full');
   });
+  it('a guest who greets before the host listens is let in all the same', () => {
+    const { host } = room(0), s = new Session(false, { name: 'Ben', car: 'vaz2108', livery: 0 }, 'clear', () => clock.t), [a, b] = wire();
+    s.join(b);
+    expect(s.me).toBe(-1);
+    host.admit(a);
+    s.tick();
+    expect(s.me).toBe(1);
+    s.tick();
+    expect(host.players.map((p) => p.name)).toEqual(['Mia', 'Ben']);
+  });
+  it('another car can be taken in the lobby, but not in the race', () => {
+    const { host, all: [a, b] } = room(2);
+    a.setCar('fulvia', 0);
+    host.setCar('fulvia', 1);
+    expect(b.players.map((p) => p.car)).toEqual(['fulvia', 'fulvia', 'vaz2108']);
+    host.launch();
+    b.setCar('fulvia', 0);
+    expect(host.players[2].car).toBe('vaz2108');
+  });
   it('starts for all at once, when the last one is ready', () => {
     const { host, all } = room(2);
     let launched = 0;
@@ -106,10 +125,31 @@ describe('the room', () => {
     all[1].onEnd = (w) => { why = w; };
     all[0].leave();
     expect(host.players.map((p) => p.id)).toEqual([0, 2]);
-    clock.t += 13;
-    host.tick();
+    for (let i = 0; i < 13; i++) { clock.t++; host.tick(); }
     expect(host.players.map((p) => p.id)).toEqual([0]);
     expect(why).toBe('lost');
+  });
+  it('waits for a slow computer that builds the stage in silence, and no longer once it drives', () => {
+    const { host, all: [a, b] } = room(2), wait = (s: number) => { for (let i = 0; i < s; i++) { clock.t++; host.tick(); b.tick(); } };
+    b.onLaunch = () => b.loaded();
+    host.launch();
+    host.loaded();
+    wait(40);
+    expect(host.players.map((p) => p.id)).toEqual([0, 1, 2]);
+    a.loaded();
+    expect(host.startsAt).toBe(clock.t + COUNTDOWN);
+    wait(13);
+    expect(host.players.map((p) => p.id)).toEqual([0, 2]);
+  });
+  it('whose own page stood still throws nobody out and does not leave', () => {
+    const { host, all: [a] } = room(1);
+    let why = '';
+    a.onEnd = (w) => { why = w; };
+    clock.t += 30;
+    host.tick();
+    a.tick();
+    expect(host.players).toHaveLength(2);
+    expect(why).toBe('');
   });
 });
 

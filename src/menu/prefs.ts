@@ -1,5 +1,6 @@
 // Persisted menu preferences, car catalog helpers, stages, and credits data.
 import type { CarData } from '../data';
+import type { Room } from '../net/peer';
 import type { WeatherKind } from '../world/weather';
 
 export type CarId = 'vaz2108' | 'fulvia';
@@ -166,6 +167,8 @@ export interface LaunchConfig {
   stageId: 'altai';
   weather: WeatherKind;
   prefs: MenuPrefs;
+  /** The race is driven with those in this room. */
+  room?: Room;
 }
 
 export interface CreditGroup {

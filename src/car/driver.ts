@@ -6,7 +6,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { loadGlb } from '../data';
 import { Cutout } from './cutout';
 import { Wobble } from './passenger';
-import { onShape } from './shape';
+import { inShapeOf, onShape } from './shape';
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /** His size against the model's 1.85 m, and where his hips are in the car (m). */
@@ -69,9 +69,10 @@ export class Driver {
   private readonly seat = new THREE.Vector3();
   private readonly collar: Cutout;
 
-  static async load(): Promise<Driver> {
+  /** `car`: he sits in another player's car and never moves. */
+  static async load(car?: string): Promise<Driver> {
     const gltf = await loadGlb(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), 'assets/driver.glb');
-    return new Driver(gltf.scene);
+    return car ? inShapeOf(car, () => new Driver(gltf.scene)) : new Driver(gltf.scene);
   }
 
   constructor(figure: THREE.Object3D) {

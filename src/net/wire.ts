@@ -79,6 +79,8 @@ export interface Knock { at: [number, number, number]; dir: [number, number, num
 
 export type Word =
   | { t: 'hello'; v: number; name: string; car: string; livery: number }
+  /** Another car from the garage, while still in the lobby. */
+  | { t: 'car'; car: string; livery: number }
   | { t: 'no'; why: 'full' | 'version' }
   | { t: 'welcome'; you: number }
   | { t: 'room'; players: Player[]; weather: WeatherKind; racing: boolean }
@@ -108,6 +110,7 @@ export function readWord(raw: unknown): Word | null {
   const id = number(o.id, 0, MOST_PLAYERS - 1) | 0;
   switch (o.t) {
     case 'hello': return { t: 'hello', v: number(o.v, 0, 1e6), name: cleanName(o.name), car: text(o.car, 24), livery: number(o.livery, 0, 31) | 0 };
+    case 'car': return { t: 'car', car: text(o.car, 24), livery: number(o.livery, 0, 31) | 0 };
     case 'no': return { t: 'no', why: o.why === 'full' ? 'full' : 'version' };
     case 'welcome': return { t: 'welcome', you: number(o.you, 0, MOST_PLAYERS - 1) | 0 };
     case 'room': return { t: 'room', players: (Array.isArray(o.players) ? o.players : []).slice(0, MOST_PLAYERS).map(player), weather: WEATHERS.find((w) => w === o.weather) ?? 'clear', racing: o.racing === true };
