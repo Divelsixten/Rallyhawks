@@ -1,8 +1,11 @@
 // Entwurf 2 (Bottom Cinema Strip) Main Menu, Garage, Singleplayer, Multiplayer, Settings, and Credits UI.
+import { keepFocus } from './focus';
 import { fmtOdo } from '../hud/playgroundHud';
 import { chooseWeather, WEATHER_NAMES, WEATHERS, type WeatherKind } from '../world/weather';
 import {
   CREDITS,
+  QUALITY_LABELS,
+  QUALITY_PREFS,
   savePrefs,
   STAGES,
   type CarId,
@@ -21,6 +24,7 @@ export interface MainMenuCallbacks {
   onSelectLivery: (id: CarId, liveryIndex: number) => void;
   onToggleLamp: (which: 'lights' | 'spots' | 'hazard') => WorkshopLightsState;
   onToggleDim: () => WorkshopLightsState;
+  onQuality?: (q: QualityPref) => void;
   onResetOrbit: () => void;
   getLightsState: () => WorkshopLightsState;
   onLaunch: (cfg: LaunchConfig) => void;
@@ -34,16 +38,7 @@ const NAV_ITEMS: readonly { id: Exclude<MenuView, 'main'>; label: string }[] = [
   { id: 'credits', label: 'Credits' },
 ];
 
-const QUALITY_LABELS: Record<QualityPref, string> = {
-  auto: 'Auto',
-  low: 'Niedrig',
-  medium: 'Mittel',
-  high: 'Hoch',
-};
-
-const QUALITY_ORDER: readonly QualityPref[] = ['auto', 'low', 'medium', 'high'];
-
-const CAMERA_NAMES = ['Chase', 'Cockpit'] as const;
+const CAMERA_NAMES = ['Verfolger', 'Cockpit'] as const;
 
 function renderRouteSvg(route: RouteSvgData | null): string {
   if (!route?.path) return '';
@@ -134,7 +129,7 @@ export class MainMenu {
     this.root.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
       if (!btn) return;
-      this.handleAction(btn);
+      keepFocus(this.bodyEl, () => this.handleAction(btn));
     });
 
     this.root.addEventListener('input', (e) => {
@@ -204,7 +199,7 @@ export class MainMenu {
     }
     switch (this.view) {
       case 'main':
-        this.ctaLabelEl.textContent = 'Letzte Etappe →';
+        this.ctaLabelEl.textContent = this.odoMeters > 0 ? 'Letzte Etappe →' : 'Etappe starten →';
         this.ctaSubEl.textContent = `${stage.name} · ${stage.lengthKm.toFixed(1)} km · ${WEATHER_NAMES[this.weather]}`;
         break;
       case 'single':
@@ -356,7 +351,7 @@ export class MainMenu {
         <div class="rh-set-row">
           <span class="rh-set-name">Grafikqualität</span>
           <div class="rh-choice-row">
-            ${QUALITY_ORDER.map((q) => `<button type="button" class="rh-choice" data-act="quality" data-val="${q}" aria-pressed="${p.quality === q}">${QUALITY_LABELS[q]}</button>`).join('')}
+            ${QUALITY_PREFS.map((q) => `<button type="button" class="rh-choice" data-act="quality" data-val="${q}" aria-pressed="${p.quality === q}">${QUALITY_LABELS[q]}</button>`).join('')}
           </div>
         </div>
         <div class="rh-set-row">
@@ -521,6 +516,7 @@ export class MainMenu {
       case 'quality':
         this.prefs.quality = el.dataset.val as QualityPref;
         savePrefs(this.prefs);
+        this.cb.onQuality?.(this.prefs.quality);
         this.renderSettings();
         return;
       case 'transmission':

@@ -77,7 +77,7 @@ describe('broken glass', () => {
     glazing.lose('windscreen');
     expect([drawn(glass), drawn(overlay)]).toEqual([6, before - 2]);
     expect(drawn(glazing.cracks)).toBeGreaterThan(webbed);
-    const p = glazing.cracks.geometry.getAttribute('position'), index = glazing.cracks.geometry.index!, rim = new THREE.Box3(at(.4, .98, -.35), at(.7, 1.28, .35)), v = new THREE.Vector3();
+    const p = glazing.cracks.geometry.getAttribute('position'), index = glazing.cracks.geometry.index!, rim = new THREE.Box3(at(.4, 1.06, -.3), at(.7, 1.2, .3)), v = new THREE.Vector3();
     for (let i = 0; i < 3 * drawn(glazing.cracks); i++) expect(rim.containsPoint(v.fromBufferAttribute(p, index.getX(i)))).toBe(false);
     glazing.hit('windscreen', at(.6, 1.1, .3), 1); // nothing left to crack
     glazing.step();

@@ -218,7 +218,7 @@ look('inner_glass_REAR').setBaseColorFactor([1, 1, 1, .9]).setMetallicFactor(0).
 look('glass').setBaseColorFactor([.8, .86, .84, .22]).setMetallicFactor(1).setRoughnessFactor(.08).setMetallicRoughnessTexture(null);
 // lacquer over dark blue; the model has it as a metal under a clear coat, which would be black here
 look('carcass_2108R').setMetallicFactor(.3).setRoughnessFactor(.36);
-look('stickers').setAlphaMode('MASK').setAlphaCutoff(.5);
+look('stickers').setAlphaMode('MASK').setAlphaCutoff(.5).setDoubleSided(false); // from inside an open door only the metal they are on is seen
 extra.textures?.();
 
 await doc.transform(prune(), weld(), meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeNormal: 10, quantizeTexcoord: 16 }));

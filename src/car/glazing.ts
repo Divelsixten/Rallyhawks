@@ -177,11 +177,10 @@ const chance = (p: THREE.Vector3, salt: number): number => {
   const s = Math.sin(Math.round(p.x * 2000) * 12.9898 + Math.round(p.y * 2000) * 78.233 + Math.round(p.z * 2000) * 37.719 + salt) * 43758.5453;
   return s - Math.floor(s);
 };
-/** How far the glass still stands out of the seal (m; below 0: nothing left). It comes and goes along the frame. */
-const stump = (p: THREE.Vector3, screen: boolean): number => {
-  const wave = .5 + .3 * Math.sin(p.x * 17 + p.y * 11 + p.z * 23) + .2 * Math.sin(p.x * 41 - p.y * 29 + p.z * 57 + 2), c = chance(p, 1);
-  return screen ? .024 * (wave - .36) + .013 * c + (c > .86 ? .014 * wave : 0) : .014 * (wave - .62) + .007 * c;
-};
+/** What stays in the frame: how wide a splinter is at its foot, how far its point stands out of the seal (least, most; m), and how often there is none. */
+const LEFT = { screen: { wide: .1, high: [.035, .17], none: .14 }, other: { wide: .088, high: [.03, .145], none: .24 } } as const;
+/** In the driver's view they stay low (m). */
+const LOW_SHARD = .042;
 
 /**
  * The windscreen once more for the webs, and the splinters that stay in the seal round every window: `uv` of those says how
@@ -223,31 +222,60 @@ function brokenGeometry(glass: THREE.Mesh): { geometry: THREE.BufferGeometry; of
     }
     of.push(whose);
   };
-  for (const { a, b, n, mid, pane, times } of edges.values()) {
-    const long = along.subVectors(b, a).length();
-    if (times > 1 || long < .002) continue;
-    along.divideScalar(long);
-    inward.subVectors(mid, a);
-    inward.addScaledVector(along, -inward.dot(along)).addScaledVector(n, -inward.dot(n)).normalize();
-    // laminated glass breaks into longer splinters, safety glass into crumbs as wide as it is thick
-    const screen = pane === 'windscreen', count = Math.max(1, Math.round(long / (screen ? .013 : .0065)));
-    const foot = (k: number) => a.clone().lerp(b, k / count), whose = screen ? 'rim' : pane;
-    const tip = (f: THREE.Vector3) => {
-      const high = stump(f, screen);
-      return high <= 0 ? null : f.clone().addScaledVector(inward, SEAL + high).addScaledVector(along, (chance(f, 2) - .5) * (screen ? .009 : .003)).addScaledVector(n, (chance(f, 3) - .5) * .003);
+  // the edges of a pane one after the other, as far as they run on
+  interface Edge { a: THREE.Vector3; b: THREE.Vector3; n: THREE.Vector3; mid: THREE.Vector3; pane: Pane }
+  const open = new Set<Edge>(), starts = new Map<string, Edge[]>();
+  for (const e of edges.values()) {
+    if (e.times > 1 || e.a.distanceTo(e.b) < .002) continue;
+    // some edges inside a pane have no partner either, there is no frame to hold anything
+    along.subVectors(e.b, e.a).normalize();
+    inward.subVectors(e.mid, e.a);
+    inward.addScaledVector(along, -inward.dot(along)).addScaledVector(e.n, -inward.dot(e.n)).normalize();
+    if (on(probe.copy(e.a).lerp(e.b, .5).addScaledVector(inward, -.006)) === e.pane) continue;
+    open.add(e);
+    for (const end of [e.a, e.b]) { const k = `${e.pane} ${name(end)}`, list = starts.get(k); if (list) list.push(e); else starts.set(k, [e]); }
+  }
+  const next = (pane: Pane, end: THREE.Vector3) => starts.get(`${pane} ${name(end)}`)?.find((e) => open.has(e));
+  while (open.size) {
+    const [first] = open, { pane } = first, screen = pane === 'windscreen', left = screen ? LEFT.screen : LEFT.other, whose = screen ? 'rim' : pane;
+    const chain: Edge[] = [];
+    for (let e: Edge | undefined = first, end = first.b; e; e = next(pane, end)) {
+      open.delete(e);
+      if (chain.length && name(e.a) !== name(end)) [e.a, e.b] = [e.b, e.a];
+      end = e.b;
+      chain.push(e);
+    }
+    /** So far along the chain: where that is, which way the pane lies from there, and its normal. */
+    const long = chain.map((e) => e.a.distanceTo(e.b)), total = long.reduce((s, l) => s + l, 0);
+    const foot = (s: number) => {
+      let i = 0;
+      while (i < chain.length - 1 && s > long[i]) s -= long[i++];
+      const { a, b, n, mid } = chain[i], f = a.clone().lerp(b, Math.min(1, s / long[i])), run = b.clone().sub(a).normalize(), into = mid.clone().sub(a);
+      return { f, run, n, into: into.addScaledVector(run, -into.dot(run)).addScaledVector(n, -into.dot(n)).normalize() };
     };
+    const count = Math.max(1, Math.round(total / left.wide)), feet: number[] = [0];
+    for (let k = 1; k < count; k++) feet.push((k + (chance(foot(k / count * total).f, 1) - .5) * .8) / count * total);
+    feet.push(total);
     for (let k = 0; k < count; k++) {
-      const f0 = foot(k), f1 = foot(k + 1), t0 = tip(f0), t1 = tip(f1);
-      // some edges inside a pane have no partner either, there is no frame to hold anything
-      if (!t0 && !t1 || on(probe.copy(f0).lerp(f1, .5).addScaledVector(inward, -.006)) === pane) continue;
+      const s0 = feet[k], s1 = feet[k + 1], f0 = foot(s0 + .0001), f1 = foot(s1 - .0001), luck = (salt: number) => chance(f0.f, salt), lot = luck(2);
+      if (lot < left.none) continue;
+      const m = foot(s0 + (s1 - s0) * (.2 + .6 * luck(3))), wide = s1 - s0;
+      along.copy(m.run);
+      inward.copy(m.into);
+      // mostly middling ones, now and then a long dagger; never higher than it is firm at its foot
+      let high = Math.min(left.high[0] + (left.high[1] - left.high[0]) * ((lot - left.none) / (1 - left.none)) ** 1.35, wide * 1.7);
+      const u = m.f.z, up = probe.copy(m.f).sub(LOW).dot(UP);
+      if (screen && inSight(u, up + high) + inSight(u, up) > 0) high = Math.min(high, LOW_SHARD);
+      const out = (p: ReturnType<typeof foot>, far: number, aside: number) => p.f.clone().addScaledVector(p.into, SEAL + far).addScaledVector(p.run, aside);
+      const top = out(m, high, (luck(4) - .5) * .5 * high), low = high * .45, t0 = out(f0, low * chance(f0.f, 5), 0), t1 = out(f1, low * chance(f1.f, 5), 0);
       // the seal hides where they begin
-      for (const f of [f0, f1]) f.addScaledVector(inward, SEAL * .6);
-      const tone = chance(f0, 4), lean = n.clone().addScaledVector(along, (chance(f0, 5) - .5) * .7).addScaledVector(inward, (chance(f0, 6) - .5) * .7).normalize();
-      if (!t0 || !t1) { const t = (t0 ?? t1)!; piece([f0, f1, t], [[f0, t], [f1, t]], lean, tone, whose); continue; }
-      piece([f0, t1, t0], [[f0, t0], [t0, t1]], lean, tone, whose);
-      // now and then a crack runs across, and the other half leans another way
-      const split = chance(f1, 7) < .45;
-      piece([f0, f1, t1], [[f1, t1], split ? [f0, t1] : null], split ? lean.clone().addScaledVector(along, .3).normalize() : lean, split ? chance(f1, 8) : tone, whose);
+      const a = f0.f.clone().addScaledVector(f0.into, SEAL * .6), b = f1.f.clone().addScaledVector(f1.into, SEAL * .6), c = m.f.clone().addScaledVector(m.into, SEAL * .6);
+      const tilted = (salt: number) => m.n.clone().addScaledVector(along, (luck(salt) - .5) * .5).addScaledVector(inward, (luck(salt + 1) - .5) * .5).normalize();
+      const tone = luck(6), lean = tilted(7), split = luck(9) < .5, other = split ? tilted(10) : lean, tone2 = split ? luck(12) : tone;
+      piece([a, c, t0], [[a, t0], null], lean, tone, whose);
+      piece([c, top, t0], [[top, t0], split ? [c, top] : null], lean, tone, whose);
+      piece([c, t1, top], [[t1, top], split ? [c, top] : null], other, tone2, whose);
+      piece([c, b, t1], [[b, t1], null], other, tone2, whose);
     }
   }
   const geometry = new THREE.BufferGeometry();

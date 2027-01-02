@@ -167,7 +167,7 @@ export class Reeds {
   /** What the eye sees. The mirror has a plain stand of its own: its picture is small and the waves break it up. */
   readonly models = new THREE.Group();
   private mirrored?: Stand;
-  private readonly cells: { x: number; z: number; top: number; clumps: Clump[]; seen: boolean; from: THREE.Vector3 }[] = [];
+  private readonly cells: { x: number; z: number; top: number; clumps: Clump[]; /** Every second and every fourth, but wider: for far away. */ thin: Clump[][]; seen: boolean; from: THREE.Vector3 }[] = [];
   private readonly shapes = ([0, 1, 2] as const).map((d) => reedGeometry(d, 7741));
   private stands: Stand[] = [];
   private reach = [0, 0];
@@ -183,7 +183,7 @@ export class Reeds {
       const key = Math.floor(q.x / CELL) + ',' + Math.floor(q.z / CELL), list = cells.get(key);
       if (list) list.push(q); else cells.set(key, [q]);
     }
-    for (const [key, list] of cells) { const [i, j] = key.split(',').map(Number); this.cells.push({ x: (i + .5) * CELL, z: (j + .5) * CELL, top: Math.max(...list.map((q) => q.y + 3.2 * q.tall)), clumps: list, seen: true, from: new THREE.Vector3(Infinity, 0, 0) }); }
+    for (const [key, list] of cells) { const [i, j] = key.split(',').map(Number); this.cells.push({ x: (i + .5) * CELL, z: (j + .5) * CELL, top: Math.max(...list.map((q) => q.y + 3.2 * q.tall)), clumps: list, thin: [list, ...[2, 4].map((n) => list.filter((_, k) => k % n === 0).map((q) => ({ ...q, wide: q.wide * n ** .6 })))], seen: true, from: new THREE.Vector3(Infinity, 0, 0) }); }
     this.setQuality({ spacing: 1, reach: 1 });
   }
 
@@ -214,9 +214,9 @@ export class Reeds {
         cell.seen = inSight(this.height, eye, cell.x, cell.z, CELL * .71, cell.top);
       }
       if (!cell.seen) continue;
-      for (const q of cell.clumps) all.push(q);
-      const far = Math.hypot(cell.x - eye.x, cell.z - eye.z) - CELL * .71;
-      if (far > mid) { for (const q of cell.clumps) lists[2].push(q); continue; }
+      const far = Math.hypot(cell.x - eye.x, cell.z - eye.z) - CELL * .71, some = cell.thin[far > 4 * mid ? 2 : far > 2 * mid ? 1 : 0];
+      for (const q of some) all.push(q);
+      if (far > mid) { for (const q of some) lists[2].push(q); continue; }
       for (const q of cell.clumps) {
         const d = Math.hypot(q.x - eye.x, q.z - eye.z);
         if (d < near) lists[0].push(q);

@@ -1,5 +1,7 @@
 // Atmospheric native <dialog> Pause Menu overlay matching the Altai / Direction D rally UI.
 import { WEATHER_NAMES, WEATHERS, type WeatherKind } from '../world/weather';
+import { QUALITY_LABELS, QUALITY_PREFS, type QualityPref } from '../menu/prefs';
+import { keepFocus } from '../menu/focus';
 import { fmtDelta, fmtTime } from './playgroundHud';
 
 export interface PauseSnapshot {
@@ -13,7 +15,10 @@ export interface PauseSnapshot {
   cameraName: string;
   assistOn: boolean;
   weather: WeatherKind;
+  /** In a room the weather is the host's; the others only see it. */
+  weatherFixed?: boolean;
   coDriverOn?: boolean;
+  quality?: QualityPref;
 }
 
 export interface PauseActions {
@@ -24,20 +29,28 @@ export interface PauseActions {
   onCycleCamera: () => string;
   onToggleAssist: () => boolean;
   onWeather: (kind: WeatherKind) => void;
+  onQuality?: (q: QualityPref) => void;
   onToggleCoDriver?: () => boolean;
   onMainMenu?: () => void;
 }
+
+/** What the views are called. */
+const CAMERAS: Record<string, string> = { chase: 'Verfolger', cockpit: 'Cockpit' };
 
 const CONTROLS_LIST: readonly [string, string][] = [
   ['W / S', 'Gas / Bremse'],
   ['A / D', 'Lenken'],
   ['Leertaste', 'Handbremse'],
+  ['Umschalt / K', 'Kupplung treten'],
+  ['E / Q', 'Hoch- / herunterschalten (Getriebe manuell)'],
   ['C', 'Kamera wechseln'],
   ['R', 'Auf Strecke zurücksetzen'],
   ['F', 'Fahrzeug reparieren'],
   ['1 / 2', 'Abblendlicht / Zusatzscheinwerfer'],
   ['3 / 4', 'Scheibenwischer / Waschanlage'],
   ['5  ·  , / .', 'Warnblinker · Blinker links / rechts'],
+  ['T', 'Traktionshilfe ein / aus'],
+  ['L', 'Lackierung wechseln'],
   ['M', 'Ton ein / aus'],
   ['P / Esc', 'Pause'],
 ];
@@ -97,7 +110,7 @@ export class PauseMenu {
     this.dialog.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
       if (!btn) return;
-      this.handleAction(btn.dataset.act!, btn.dataset.kind);
+      keepFocus(this.dialog, () => this.handleAction(btn.dataset.act!, btn.dataset.kind));
     });
 
     this.dialog.addEventListener('keydown', (e) => {
@@ -138,6 +151,13 @@ export class PauseMenu {
     this.buttons[0].focus();
   }
 
+  /** The weather has changed while the menu is open (the host's choice). */
+  setWeather(kind: WeatherKind): void {
+    if (!this.snapshot) return;
+    this.snapshot.weather = kind;
+    if (this.open) keepFocus(this.dialog, () => this.renderDetail());
+  }
+
   close(): void {
     if (this.dialog.open) this.dialog.close();
   }
@@ -145,9 +165,12 @@ export class PauseMenu {
   private handleAction(act: string, kind?: string): void {
     switch (act) {
       case 'weather':
-        if (this.snapshot) this.actions.onWeather(this.snapshot.weather = kind as WeatherKind);
+        if (this.snapshot && !this.snapshot.weatherFixed) this.actions.onWeather(this.snapshot.weather = kind as WeatherKind);
         this.renderDetail();
-        this.detailEl.querySelector<HTMLButtonElement>(`[data-kind="${kind}"]`)?.focus();
+        break;
+      case 'quality':
+        if (this.snapshot) this.actions.onQuality?.(this.snapshot.quality = kind as QualityPref);
+        this.renderDetail();
         break;
       case 'resume':
         this.close();
@@ -216,12 +239,16 @@ export class PauseMenu {
       <div class="pause-opts">
         <button type="button" class="pause-opt" data-act="toggle-mute"><span>Ton</span><strong>${s.muted ? 'Aus' : 'Ein'}</strong></button>
         ${this.actions.onToggleCoDriver ? `<button type="button" class="pause-opt" data-act="toggle-codriver"><span>Beifahrer</span><strong>${s.coDriverOn !== false ? 'Ein' : 'Aus'}</strong></button>` : ''}
-        <button type="button" class="pause-opt" data-act="cycle-camera"><span>Kamera</span><strong>${s.cameraName}</strong></button>
+        <button type="button" class="pause-opt" data-act="cycle-camera"><span>Kamera</span><strong>${CAMERAS[s.cameraName] ?? s.cameraName}</strong></button>
         <button type="button" class="pause-opt" data-act="toggle-assist"><span>Traktionshilfe</span><strong>${s.assistOn ? 'Ein' : 'Aus'}</strong></button>
       </div>
-      <h2 class="pause-detail-title pause-weather-title">Wetter</h2>
+      ${this.actions.onQuality ? `<h2 class="pause-detail-title pause-weather-title">Grafikqualität</h2>
+      <div class="pause-weather" role="group" aria-label="Grafikqualität">
+        ${QUALITY_PREFS.map((q) => `<button type="button" class="pause-opt" data-act="quality" data-kind="${q}" aria-pressed="${q === s.quality}"><span>${QUALITY_LABELS[q]}</span></button>`).join('')}
+      </div>` : ''}
+      <h2 class="pause-detail-title pause-weather-title">Wetter${s.weatherFixed ? ' · bestimmt der Gastgeber' : ''}</h2>
       <div class="pause-weather" role="group" aria-label="Wetter">
-        ${WEATHERS.map((k) => `<button type="button" class="pause-opt" data-act="weather" data-kind="${k}" aria-pressed="${k === s.weather}"><span>${WEATHER_NAMES[k]}</span></button>`).join('')}
+        ${WEATHERS.map((k) => `<button type="button" class="pause-opt" data-act="weather" data-kind="${k}" aria-pressed="${k === s.weather}"${s.weatherFixed ? ' disabled' : ''}><span>${WEATHER_NAMES[k]}</span></button>`).join('')}
       </div>
     `;
   }

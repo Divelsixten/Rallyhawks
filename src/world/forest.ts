@@ -8,7 +8,7 @@ import {
   atan, attribute, cameraPosition, cameraViewMatrix, cos, cross, dFdx, dFdy, dot, float, floor, fwidth, hash, interleavedGradientNoise, length, mix, mod, normalLocal, normalize, positionGeometry,
   pow, saturate, screenCoordinate, select, sin, smoothstep, step, texture, time, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
-import { WORLD_ONLY } from '../look/shadows';
+import { REAR_LAYER, WORLD_ONLY } from '../look/shadows';
 import { outsideCar, toCar } from '../look/carSpace';
 import { airU } from '../look/airLight';
 import { fogU } from '../look/fog';
@@ -302,10 +302,14 @@ function pictureMaterial(strip: THREE.DataTexture, from: [number, number]): THRE
 
 export class Forest {
   readonly group = new THREE.Group();
+  /** The models, which are only there where the camera looks. */
+  readonly models = new THREE.Group();
   private near: Copies[] = [];
   private mid: Copies[] = [];
   private shade: Copies[] = [];
   private far!: Copies;
+  /** All trees nearby as pictures, for what looks back (rearMirrors.ts): the models are only there where the camera looks. */
+  private back!: Copies;
   private readonly atlas = pictureTexture(foliageAtlas());
   private readonly strip = pictureTexture(mipChain(portraits(), TREES.length, VIEWS));
   private readonly shapes = TREES.map((o) => ([0, 1, 2] as const).map((d) => treeGeometry(o, d)));
@@ -325,20 +329,21 @@ export class Forest {
   /** `felling` tells when trees fall. */
   constructor(private readonly trees: Tree[], quality: PlantQuality, private readonly felling?: Felling) {
     this.group.name = 'forest';
+    this.group.add(this.models);
     this.setQuality(quality);
   }
 
   setQuality(q: PlantQuality): void {
-    for (const c of [...this.near, ...this.mid, ...this.shade, this.far]) if (c) { this.group.remove(c.mesh); c.dispose(); }
+    for (const c of [...this.near, ...this.mid, ...this.shade, this.far, this.back]) if (c) { c.mesh.removeFromParent(); c.dispose(); }
     const near: [number, number] = [36 * q.reach, 52 * q.reach], mid: [number, number] = [104 * q.reach, 136 * q.reach];
-    this.reach = { near: near[1], mid: mid[1], shade: 135 * Math.max(q.reach, .9) }; // as far as the widest shadow map: a shadow must not appear inside it
+    this.reach = { near: near[1], mid: mid[1], shade: 135 * (q.shade ?? Math.max(q.reach, .9)) }; // as far as the widest shadow map: a shadow must not appear inside it
     const count = TREES.map((_, v) => this.trees.filter((t) => t.variant === v).length);
     const layer = (name: string, d: Detail, material: THREE.Material) => TREES.map((_, v) => {
       const c = new Copies(name, this.shapes[v][d], material, count[v]);
       c.mesh.receiveShadow = d < 2;
       c.mesh.castShadow = d === 2;
       if (d === 2) c.mesh.layers.set(WORLD_ONLY); // the eye need not even look at them
-      this.group.add(c.mesh);
+      (d < 2 ? this.models : this.group).add(c.mesh);
       return c;
     });
     this.near = layer('trees-near', 0, modelMaterial(this.atlas, 0, null, near));
@@ -348,6 +353,9 @@ export class Forest {
     this.far = new Copies('trees-far', card, pictureMaterial(this.strip, mid), this.trees.length);
     this.far.mesh.receiveShadow = true; // like the models they follow
     this.group.add(this.far.mesh);
+    this.back = new Copies('trees-back', card, pictureMaterial(this.strip, [0, .1]), this.trees.length);
+    this.back.mesh.layers.set(REAR_LAYER);
+    this.group.add(this.back.mesh);
     this.settled.x = Infinity;
   }
 
@@ -362,6 +370,7 @@ export class Forest {
       const sun = fogU.toSun.value, k = THROW / Math.hypot(sun.x, sun.z), shadow = (t: Tree) => Math.hypot(t.x - sun.x * k - eye.x, t.z - sun.z * k - eye.z);
       this.around = near;
       this.far.fill(this.trees.filter((t) => from(t) > reach.mid * .8 - SLACK), moved);
+      this.back.fill(near.filter((t) => from(t) < reach.mid + SLACK), moved);
       this.shade.forEach((c, v) => c.fill(near.filter((t) => t.variant === v && shadow(t) < reach.shade + SLACK), moved));
     }
     camera.updateMatrixWorld();

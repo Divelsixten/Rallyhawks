@@ -794,6 +794,11 @@ html, body {
   }
 }
 
+@media (max-height: 560px) {
+  .pause-nav { gap: 6px; }
+  .pause-item { font-size: 19px; }
+}
+
 .pause-item:hover,
 .pause-item:focus-visible,
 .pause-item.is-open {
@@ -816,10 +821,26 @@ html, body {
   color: rgba(226, 223, 214, 0.54);
 }
 
+.pause-left,
+.pause-right {
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(246, 244, 238, 0.3) transparent;
+}
+
+.pause-right > :first-child { margin-top: auto; }
+.pause-right > [hidden] + * { margin-top: auto; }
+
+@media (max-height: 740px) {
+  .pause-shell { padding-block: 24px; }
+  .pause-rule { margin: 14px 0 16px; }
+  .pause-right { gap: 18px; }
+}
+
 .pause-right {
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   align-items: flex-end;
   gap: 36px;
   text-align: right;
@@ -952,7 +973,7 @@ body.no-hud #pg-hud, body.no-hud #frame-hud { display: none; }
 /* Stutter recorder (temporary): src/hud/recorder.ts */
 #recorder {
   position: fixed;
-  top: 88px;
+  top: 122px; /* below the clock and the distance */
   right: 24px;
   display: flex;
   flex-direction: column;
@@ -1074,7 +1095,11 @@ body.garage-dragging #app canvas { cursor: grabbing; }
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: center;
+  /* what does not fit into a low window is scrolled to, and never runs over the name or the navigation */
+  align-items: safe center;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(246, 244, 238, 0.3) transparent;
   padding: 18px clamp(28px, 5vw, 64px);
   pointer-events: none;
 }
@@ -1089,6 +1114,11 @@ body.garage-dragging #app canvas { cursor: grabbing; }
 
 .rh-panel-left {
   max-width: 460px;
+}
+
+@media (max-height: 740px) {
+  .rh-panel { gap: 9px; }
+  .rh-stage { padding-block: 8px; }
 }
 
 .rh-panel-wide {
@@ -1134,6 +1164,9 @@ body.garage-dragging #app canvas { cursor: grabbing; }
 
 .rh-route-svg {
   display: block;
+  width: auto;
+  height: clamp(84px, 21vh, 170px);
+  align-self: flex-start;
   margin: 4px 0;
   overflow: visible;
 }
@@ -1217,6 +1250,10 @@ body.garage-dragging #app canvas { cursor: grabbing; }
   margin: 6px 0 0;
   font-size: 12px;
   color: rgba(235, 232, 224, 0.5);
+}
+
+@media (max-height: 560px) {
+  .rh-copy, .rh-footnote { display: none; }
 }
 
 /* Garage layout: slim left/right edges, open center canvas for 360° pointer drag */
@@ -1507,6 +1544,10 @@ body.garage-dragging #app canvas { cursor: grabbing; }
   height: 1px;
   background: rgba(255, 255, 255, 0.16);
   margin-bottom: 18px;
+}
+
+@media (max-height: 740px) {
+  .rh-rule { margin-bottom: 10px; }
 }
 
 .rh-strip-row {

@@ -4,6 +4,7 @@
 // once a frame after the physics, and setQuality() when the look's tier changes.
 //
 //   ?fx=0     no effect drawing at all (events still fire): for measuring what the effects cost
+import { modest } from '../look/quality';
 import { weather } from '../world/weather';
 import * as THREE from 'three/webgpu';
 import type { Vehicle } from '../sim/vehicle';
@@ -109,6 +110,9 @@ export class Fx {
         // laminated glass holds together: only a few splinters come off it
         if (this.enabled && this.veh) this.car.crumbs(this.veh, e.pos, e.at, e.gone ? 90 : Math.round(3 + 9 * e.force), e.gone ? (e.pane === 'windscreen' ? .55 : .32) : .05);
       }),
+      events.on('mirror', (e) => {
+        if (this.enabled && this.veh) this.car.crumbs(this.veh, e.pos, e.at, 7, .04);
+      }),
       events.on('lamp', (e) => {
         if (this.enabled && this.veh) this.car.crumbs(this.veh, e.pos, e.at, Math.round(3 + 27 * e.force), .08);
       }),
@@ -125,7 +129,7 @@ export class Fx {
     this.qualityName = name;
     const q = (this.quality = FX_QUALITY[name] ?? FX_QUALITY.high);
     this.car.spray = q.spray;
-    const cheap = name === 'low';
+    const cheap = modest(name);
     const old = new Set([this.pools.chip.mesh.material, this.pools.puff.mesh.material, this.skids.mesh.material]);
     const solid = solidMaterial(cheap);
     this.pools.puff.mesh.material = this.scrap.mesh.material = solid;

@@ -24,6 +24,10 @@ const DRY_FROM = .3;
 const TILE = ROWS * NL;
 /** The changed columns of a tile: height in 0.05 mm, the three states in 1/255. */
 interface Saved { from: number; wide: number; h: Int16Array; rest: Uint8Array }
+/** What a tyre did between two places on the road (road coordinates, m and m/s): `share` of the load at rest. */
+export interface Pass { s: number; l: number; ds: number; dl: number; hs: number; hl: number; lat: number; long: number; share: number; dt: number; odo: number }
+/** So many passes of others are kept for a tile that is not in memory. */
+const KEPT = 72;
 interface Patch { i0: number; i1: number; j0: number; j1: number }
 
 export class Soil implements SoilContact, Layers {
@@ -49,6 +53,8 @@ export class Soil implements SoilContact, Layers {
   private readonly held: Int32Array;
   private readonly size: number;
   private readonly last: (Spot & { odo: number } | null)[] = [null, null, null, null];
+  /** Passes of others' cars over tiles that are not in memory. */
+  private readonly missed = new Map<number, Pass[]>();
   private readonly dirty = new Map<number, Patch>();
   private readonly touched = new Map<number, [number, number]>();
   private readonly saved = new Map<number, Saved>();
@@ -136,6 +142,21 @@ export class Soil implements SoilContact, Layers {
     if (tile.texels && !old) this.made.set(tile.tile, tile.texels);
     this.dirty.set(tile.tile, { i0: 0, i1: NL, j0: 0, j1: ROWS });
     for (const f of this.onTile) f(tile, before);
+    if (this.missed.size) for (let t = tile.tile - 1; t <= tile.tile + 1; t++) this.catchUp(this.track.tile(t));
+  }
+
+  /** All rows a pass over this tile may touch are in memory. */
+  private whole(t: number): boolean {
+    for (let k = -1; k <= 1; k++) if (!this.has(this.track.tile(t + k))) return false;
+    return true;
+  }
+
+  /** Others have driven here while I was elsewhere. */
+  private catchUp(t: number): void {
+    const list = this.missed.get(t);
+    if (!list || !this.whole(t)) return;
+    this.missed.delete(t);
+    for (const p of list) this.pass(p);
   }
 
   private save(tile: number, at: number): void {
@@ -283,18 +304,51 @@ export class Soil implements SoilContact, Layers {
       this.last[i] = { ...at, odo: 0 };
       return;
     }
-    const steps = Math.max(1, Math.ceil(moved / (PATCH * .8))), speed = moved / dt, soft = blend(EARTH.gravel, 1, track.earth(at.s));
+    this.pass({ s: last.s, l: last.l, ds, dl, hs: hs / n, hl: hl / n, lat, long, share: loadShare, dt, odo: last.odo });
+    if (moved > .02 || slip > 1) this.onWork?.(at.s, at.l, ds, dl, slip);
+    this.last[i] = { ...at, odo: (last.odo + moved) % 1e4 };
+  }
+
+  /**
+   * A wheel of somebody else's car, number `i` from 4 on, stands at x, z and looks along `fx`, `fz`; it slips `lat` to its right and
+   * `long` ahead (m/s). Nowhere (Infinity) lifts it off. On ground that is not in memory it is noted, and done when I get there.
+   */
+  other(i: number, x: number, z: number, fx: number, fz: number, lat: number, long: number, dt: number): void {
+    const { track } = this, last = this.last[i] ?? null;
+    this.last[i] = null;
+    if (!Number.isFinite(x + z)) return;
+    const at = (last && track.refine(x, z, last.s)) ?? track.locate(x, z);
+    if (!at || (!track.closed && track.margin(at.s, at.l) < 0)) return;
+    const t = track.tile(Math.floor(at.s / track.step / ROWS));
+    if (track.bare(t) || track.slabs && track.slabs.top(at.s, at.l) > -.02) return;
+    const ds = last ? track.way(last.s, at.s) : 0, dl = last ? at.l - last.l : 0, moved = Math.hypot(ds, dl);
+    this.last[i] = { ...at, odo: last ? (last.odo + moved) % 1e4 : 0 };
+    if (!last || moved > 4 || moved < .005 && Math.abs(long) < 1) return;
+    const f = track.frame(at.s, this.f), hs = fx * f.tx + fz * f.tz, hl = fz * f.tx - fx * f.tz, n = Math.hypot(hs, hl) || 1;
+    const p: Pass = { s: last.s, l: last.l, ds, dl, hs: hs / n, hl: hl / n, lat, long, share: 1, dt, odo: last.odo };
+    if (this.whole(t)) {
+      this.pass(p);
+      this.onWork?.(at.s, at.l, ds, dl, Math.hypot(lat, long));
+      return;
+    }
+    const list = this.missed.get(t) ?? [];
+    if (!list.length) this.missed.set(t, list);
+    list.push(p);
+    if (list.length > KEPT) list.shift();
+  }
+
+  private pass({ s, l, ds, dl, hs, hl, lat, long, share: loadShare, dt, odo }: Pass): void {
+    const { track } = this, moved = Math.hypot(ds, dl), slip = Math.hypot(lat, long);
+    const steps = Math.max(1, Math.ceil(moved / (PATCH * .8))), speed = moved / dt, soft = blend(EARTH.gravel, 1, track.earth(s + ds));
     // share of the contact patch's passage in one of these stamps
     const share = moved / steps / (2 * PATCH);
     const sliding = sat((slip - .8) / (speed * .45 + 2.5)), load = Math.min(1.7, .35 + .65 * loadShare) * (1 + WET.press * this.wet);
     const dig = load * (1 + WET.dig * this.wet) * (EARTH.slide * sliding * share + EARTH.spin * sat((slip - 1) / 6) * dt / steps);
     for (let k = 1; k <= steps; k++) {
       const t = k / steps;
-      this.stamp(last.s + ds * t, last.l + dl * t, hs / n, hl / n, load * share, dig, soft, sat(Math.abs(lat) / 2) * Math.sign(lat), sat(long / 4), last.odo + moved * t);
+      this.stamp(s + ds * t, l + dl * t, hs, hl, load * share, dig, soft, sat(Math.abs(lat) / 2) * Math.sign(lat), sat(long / 4), odo + moved * t);
     }
-    if (speed < 3) this.sit(at.s, at.l, hs / n, hl / n, loadShare * soft * soft, dt * (1 - speed / 3));
-    if (moved > .02 || slip > 1) this.onWork?.(at.s, at.l, ds, dl, slip);
-    this.last[i] = { ...at, odo: (last.odo + moved) % 1e4 };
+    if (speed < 3) this.sit(s + ds, l + dl, hs, hl, loadShare * soft * soft, dt * (1 - speed / 3));
   }
 
   /**
@@ -455,6 +509,11 @@ export class Soils implements SoilContact {
 
   work(i: number, w: WheelState, forward: THREE.Vector3, loadShare: number, dt: number): void {
     for (const m of this.maps) m.work(i, w, forward, loadShare, dt);
+  }
+
+  /** See Soil.other. */
+  other(i: number, x: number, z: number, fx: number, fz: number, lat: number, long: number, dt: number): void {
+    for (const m of this.maps) m.other(i, x, z, fx, fz, lat, long, dt);
   }
 
   /** Depth of a puddle (m), see puddles.ts. */

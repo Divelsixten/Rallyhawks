@@ -145,9 +145,14 @@ export async function furnish({ doc, cabin, into, append, sharp, io, other }) {
   // dashboard: the model's own shape, a wooden fascia laid onto it, padded lip above
   const dash = of('INTER.001'), face = (y, z) => -.3 + ray(dash, [-.3, y, z], [1, 0, 0]);
   put('salon_1', dash, 'vinyl', PLASTIC, .6);
-  const wood = (y, z, out = .003) => [face(y, z) - out * Math.cos(LEAN), y + out * Math.sin(LEAN), z], LOW = .782, HIGH = .884, END = .535;
-  const grain = ([, y, z]) => [.5 + z / 1.15, (8 + (WOOD - 16) * (HIGH - y) / (HIGH - LOW)) / SIDE, 1];
-  const fascia = (i, j, out) => { const z = (i * 2 - 1) * END, round = Math.max(0, Math.abs(z) - END + .03) / .03, h = (HIGH - LOW) / 2 * (1 - .55 * (1 - Math.sqrt(Math.max(0, 1 - round * round)))); return wood((LOW + HIGH) / 2 + (1 - 2 * j) * h, z, out); };
+  const wood = (y, z, out = .003) => [face(y, z) - out * Math.cos(LEAN), y + out * Math.sin(LEAN), z], LOW = .782, HIGH = .884, END = .607;
+  const grain = ([, y, z]) => [.5 + z / 1.24, (8 + (WOOD - 16) * (HIGH - y) / (HIGH - LOW)) / SIDE, 1];
+  // from door to door; its upper edge comes down at both ends, where the dashboard bends away towards the pillars
+  const fascia = (i, j, out) => {
+    const z = END * Math.sin((i - .5) * Math.PI), ease = Math.min(Math.max((Math.abs(z) - .515) / (END - .515), 0), 1), top = HIGH - .042 * ease * ease * (3 - 2 * ease);
+    const round = Math.max(0, Math.abs(z) - END + .014) / .014, cut = .012 * (1 - Math.sqrt(Math.max(0, 1 - round * round)));
+    return wood(top - cut + (LOW - top + 2 * cut) * j, z, out);
+  };
   put('salon_1', sheet((i, j) => fascia(i, j, .0045), 44, 8), grain, PLASTIC, .9);
   const edge = (out) => [...Array.from({ length: 45 }, (_, i) => fascia(i / 44, 0, out)), ...Array.from({ length: 8 }, (_, j) => fascia(1, (j + 1) / 8, out)), ...Array.from({ length: 44 }, (_, i) => fascia(1 - (i + 1) / 44, 1, out)), ...Array.from({ length: 8 }, (_, j) => fascia(0, 1 - (j + 1) / 8, out))];
   const inner = edge(.0045), outer = edge(-.002);

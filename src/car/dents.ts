@@ -263,7 +263,7 @@ export class Dents {
   /** Once per frame. Spreads the work of a crash over a few frames. */
   step(budget = BUDGET): void {
     if (!this.jobs.length) return;
-    const start = performance.now(), { list } = this, e = .018;
+    const start = performance.now(), { list } = this, e = SHAPE.sheet.slope;
     while (this.jobs.length) {
       const job = this.jobs[0], { part, near } = job, { at, facing, own, ownFacing, turn, size } = part, m = turn.elements, count = at.length / 3;
       const pos = part.g.attributes.position.array as Float32Array, nor = part.g.attributes.normal?.array as Float32Array | undefined, harm = part.harm?.array as Uint8Array | undefined;

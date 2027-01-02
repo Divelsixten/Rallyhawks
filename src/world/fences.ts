@@ -9,6 +9,7 @@ import * as THREE from 'three/webgpu';
 import { events } from '../game/events';
 import { CABIN, HULL, keepOutside } from '../look/carSpace';
 import type { Vehicle } from '../sim/vehicle';
+import type { Breaks, Broken } from './broken';
 import { Mesher, PAINT, TIN, WOOD, type Rgb } from './mesher';
 import { mulberry32, noise } from './relief';
 import { Copies, forCopies } from '../look/instances';
@@ -275,7 +276,9 @@ function land(b: Piece, dt: number): number {
   return touch;
 }
 
-export class Fences {
+export class Fences implements Breaks {
+  stay = false;
+  onBroken: ((b: Broken) => void) | null = null;
   private readonly panels: Panel[] = [];
   private readonly drawn = new Map<string, Copies[]>();
   private readonly material: THREE.Material;
@@ -369,8 +372,9 @@ export class Fences {
     }
     const speed = v.length(), ahead = Math.min(speed * dt * 1.6, 1.2) + .06;
     for (const p of this.close) {
+      if (p.down && this.stay) continue;
       const dx = p.x - c.x, dz = p.z - c.z, far = dx * dx + dz * dz;
-      if ((p.down || p.bent) && far > AGAIN * AGAIN) this.show(p, true);
+      if (!this.stay && (p.down || p.bent) && far > AGAIN * AGAIN) this.show(p, true);
       if (p.down) continue;
       if (far > 25 || c.y - p.y > HEIGHT[p.kind] || p.y - c.y > 1.8) continue;
       let hit = false;
@@ -384,18 +388,35 @@ export class Fences {
       const across = Math.abs(v.x * -p.uz + v.z * p.ux) / Math.max(speed, .1), kept = 1 - COST * (.33 + .67 * across), slow = car.body.linvel();
       car.body.setLinvel({ x: slow.x * kept, y: slow.y, z: slow.z * kept }, true);
       this.burst(p, was, car);
-      events.emit('breakable', { pos: this.near.set(p.x, p.y + .5, p.z).clone(), mesh: p.kind, category: 'fence', reaction: 'fly', speed: car.speedKmh, sound: p.kind === 'iron' ? 'iron' : 'wood', volume: Math.min(1, .3 + speed / 18), pitch: PITCH[p.kind] });
+      this.tell(p, speed, false);
+      this.onBroken?.({ what: 'fence', x: p.x, z: p.z, at: [c.x, c.y, c.z], v: [v.x, v.y, v.z] });
     }
     this.fly(car, dt);
+  }
+
+  private tell(p: Panel, speed: number, other: boolean): void {
+    events.emit('breakable', { pos: this.near.set(p.x, p.y + .5, p.z).clone(), mesh: p.kind, category: 'fence', reaction: 'fly', speed: speed * 3.6, sound: p.kind === 'iron' ? 'iron' : 'wood', volume: Math.min(1, .3 + speed / 18), pitch: PITCH[p.kind], other });
+  }
+
+  breakAt({ x, z, at, v }: Broken): void {
+    const p = this.panels.find((o) => (o.x - x) ** 2 + (o.z - z) ** 2 < .04);
+    if (!p || p.down) return;
+    const was = p.bent ?? p.matrix, near = (p.x - this.round.x) ** 2 + (p.z - this.round.z) ** 2;
+    this.show(p, false);
+    // too far away to see: when I come there is a gap, as where I broke one myself a lap ago
+    if (!(near < AGAIN * AGAIN)) return;
+    const velocity = V(...v);
+    this.burst(p, was, { position: V(...at), velocity });
+    this.tell(p, velocity.length(), true);
   }
 
   /** The panel that goes on at this end of `p`. */
   private beside(p: Panel, end: number): Panel | undefined {
     const x = p.x + p.ux * p.half * end, z = p.z + p.uz * p.half * end;
-    return this.close.find((o) => o !== p && o.kind === p.kind && Math.min(Math.hypot(o.x + o.ux * o.half - x, o.z + o.uz * o.half - z), Math.hypot(o.x - o.ux * o.half - x, o.z - o.uz * o.half - z)) < .5);
+    return this.panels.find((o) => o !== p && o.kind === p.kind && Math.min(Math.hypot(o.x + o.ux * o.half - x, o.z + o.uz * o.half - z), Math.hypot(o.x - o.ux * o.half - x, o.z - o.uz * o.half - z)) < .5);
   }
 
-  private burst(p: Panel, matrix: THREE.Matrix4, car: Vehicle): void {
+  private burst(p: Panel, matrix: THREE.Matrix4, car: Pick<Vehicle, 'position' | 'velocity'>): void {
     const { velocity: v } = car, { half, kind, paint } = p, rnd = () => Math.random() - .5, speed = v.length(), fast = Math.min(1, speed / 25), m = matrix.elements;
     const { posts, rails, pales } = timber(kind, half, paint);
     // where the car goes through, along the panel

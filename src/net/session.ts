@@ -1,6 +1,7 @@
 // A room of up to four players. One of them is the host: all others are linked to the host alone, who passes on what each
 // has to say. Everybody works out their own car and tells the others where it is. How the links are made is peer.ts.
-import { cleanName, MOST_PLAYERS, packState, PROTOCOL, readWord, STATE_BYTES, unpackState, type CarState, type Knock, type Player, type Word } from './wire';
+import { AT_ONCE, cleanName, shortBroken, MOST_PLAYERS, packState, PROTOCOL, readWord, STATE_BYTES, unpackState, type CarState, type Knock, type Player, type Word } from './wire';
+import type { Broken } from '../world/broken';
 import type { WeatherKind } from '../world/weather';
 
 /** A connection to one other browser. Text and bytes arrive at `onData`. */
@@ -20,9 +21,13 @@ const SILENCE = 12;
 const PATIENCE = 75;
 /** My own page stood still if it looks after the links later than this (s): what the others said meanwhile is still to be read. */
 const SLEPT = 3;
+/** More than this cannot lie about. */
+const MOST_BROKEN = 4000;
 export const COUNTDOWN = 4;
 
 interface Guest { link: Link; player: Player | null; heard: number }
+
+const broke = (id: number, list: Broken[]): string => JSON.stringify({ t: 'broke', id, list: list.map(shortBroken) });
 
 export class Session {
   /** My number; 0 is the host. -1 = the host has not answered yet. */
@@ -37,6 +42,9 @@ export class Session {
   onState: ((c: CarState) => void) | null = null;
   onKnock: ((id: number, k: Knock) => void) | null = null;
   onWhole: ((id: number) => void) | null = null;
+  onBroke: ((b: Broken) => void) | null = null;
+  /** All that lies about, for whoever comes later or is still loading. */
+  readonly broken = new Map<string, Broken>();
   onWeather: ((w: WeatherKind) => void) | null = null;
   /** The room is gone, or never let me in. */
   onEnd: ((why: 'full' | 'version' | 'lost') => void) | null = null;
@@ -131,6 +139,8 @@ export class Session {
       say({ t: 'welcome', you: id });
       this.announce();
       if (this.racing) say({ t: 'launch' });
+      const all = [...this.broken.values()];
+      for (let i = 0; i < all.length; i += AT_ONCE) guest.link.send(broke(0, all.slice(i, i + AT_ONCE)));
       if (this.startsAt !== null) say({ t: 'go', at: this.startsAt });
       return;
     }
@@ -138,6 +148,7 @@ export class Session {
     if (w.t === 'car' && !this.racing) { Object.assign(guest.player, { car: w.car, livery: w.livery }); this.announce(); }
     if (w.t === 'loaded') { guest.player.loaded = true; this.announce(); this.tick(); }
     if (w.t === 'knock') this.passOn(guest, { ...w, id: guest.player.id });
+    if (w.t === 'broke') { this.tell(broke(guest.player.id, w.list), guest); this.note(w.list); }
     if (w.t === 'whole') this.passOn(guest, { ...w, id: guest.player.id });
   }
 
@@ -154,8 +165,8 @@ export class Session {
     this.tick();
   }
 
-  private tell(w: Word, but?: Guest): void {
-    const line = JSON.stringify(w);
+  private tell(w: Word | string, but?: Guest): void {
+    const line = typeof w === 'string' ? w : JSON.stringify(w);
     for (const g of this.guests) if (g !== but && g.player) g.link.send(line);
   }
 
@@ -228,6 +239,7 @@ export class Session {
       case 'launch': this.onLaunch?.(); return;
       case 'go': this.startsAt = w.at; return;
       case 'knock': if (w.id !== this.me) this.onKnock?.(w.id, w.knock); return;
+      case 'broke': this.note(w.list); return;
       case 'whole': if (w.id !== this.me) this.onWhole?.(w.id); return;
     }
   }
@@ -249,6 +261,21 @@ export class Session {
   }
 
   knock(knock: Knock): void { this.say({ t: 'knock', id: Math.max(0, this.me), knock }); }
+  /** My car has knocked this over. */
+  broke(b: Broken): void {
+    const line = broke(Math.max(0, this.me), [b]);
+    this.keepBroken(b);
+    if (this.host) this.host.send(line);
+    else this.tell(line);
+  }
+
+  private keepBroken(b: Broken): void {
+    const k = `${b.what[0]}${Math.round(b.x * 10)},${Math.round(b.z * 10)}`;
+    if (this.broken.size < MOST_BROKEN || this.broken.has(k)) this.broken.set(k, b);
+  }
+
+  private note(list: Broken[]): void { for (const b of list) { this.keepBroken(b); this.onBroke?.(b); } }
+
   whole(): void { this.say({ t: 'whole', id: Math.max(0, this.me) }); }
 
   private say(w: Word): void {

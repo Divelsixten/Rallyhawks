@@ -72,7 +72,7 @@ const SHADED = /^stickers$/, SHADE = .85, SEATS = /^(salon_\d|things)$/, CABIN =
 /** Parts the road throws its dirt on. */
 const OUTSIDE = /^(carcass_2108R|carcass_2|outer|chrome|badges|stickers|lights|frontlights|rearlights|wheels)$/;
 /** Parts with large flat triangles, which are split so that they can bend. */
-const PANELS = /^(carcass_2108R|outer|glass)$/;
+const PANELS = /^(carcass_2108R|outer|glass)$/, TRIM = /^(stickers|chrome|badges)$/;
 /** What may be stuck to a window and goes with it. */
 const DECALS = /^(stickers|outer|salon_2)$/;
 /** What lies inside the bent metal and gives way with it. */
@@ -118,7 +118,11 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
   }
   root.updateMatrixWorld(true);
   const shelled = !!gltf.scene.getObjectByName('hub_fl'), dents = shelled ? new Dents() : null;
-  if (shelled) gltf.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && /^body/.test(m.name) && PANELS.test((m.material as THREE.Material).name)) refine(m.geometry, m.matrixWorld.getMaxScaleOnAxis(), .085); });
+  if (shelled) gltf.scene.traverse((o) => {
+    const m = o as THREE.Mesh, slot = m.isMesh && /^body/.test(m.name) ? (m.material as THREE.Material).name : '';
+    // a sheet that stays stiff behind a bent grille would come out through it
+    if (PANELS.test(slot) || TRIM.test(slot)) refine(m.geometry, m.matrixWorld.getMaxScaleOnAxis(), slot === 'carcass_2108R' ? SHAPE.sheet.edge : .085);
+  });
   const radius = cm(car.wheel_radius_cm), axles = [hubs.fl, hubs.rl].map((h) => root.worldToLocal(h.getWorldPosition(new THREE.Vector3())).x) as [number, number], coats = new Map<string, THREE.Material>();
   gltf.scene.traverse((o) => {
     const mesh = o as THREE.Mesh, old = mesh.material as THREE.MeshStandardMaterial | undefined;

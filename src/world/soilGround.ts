@@ -8,6 +8,7 @@ import type { Tile } from './soilMaker';
 import { CELL, HALF, NL, ROWS } from './soilTrack';
 import { farMaterial, shownU, soilMaterial, type Shown } from './soilLook';
 import type { Boulders } from './boulders';
+import { hidden } from './sight';
 import { RoadFloor } from './roadFloor';
 
 const LEVELS = [2, 5, 25]; // cells per quad along; across as fine as that allows
@@ -18,6 +19,8 @@ const AHEAD = 14, FORGET = 100; // m: when a finer level is built before it is n
 const BEHIND = 18; // tiles of the ring kept behind the camera; the rest lies ahead
 const NEAR = 260; // m: a road further away needs no height map
 const GROUP = 40; // tiles per plain mesh
+const CLOSE = 150; // m: parts of the plain ribbon as near as this are always drawn
+const ROUGH = 300; // m: and from here on with a third of the triangles
 
 interface Chunk { x: number; y: number; z: number; levels: (THREE.Mesh | null)[] }
 type Height = (x: number, z: number) => number;
@@ -30,16 +33,27 @@ export class SoilGround {
   private readonly index: THREE.BufferAttribute[] = [];
   private readonly shown: Shown = shownU();
   private ranges = RANGES;
+  /** The plain ribbon in parts, with places along it, and which part is looked at next. */
+  private readonly plain: { mesh: THREE.Mesh; /** For far away. */ rough: THREE.Mesh; spots: THREE.Vector3[] }[] = [];
+  private next = 0;
+  private readonly looked = new THREE.Vector3(Infinity, 0, 0);
 
   constructor(private readonly soil: Soil, private readonly base: Height, plain: THREE.Node<'vec3'>, detail: THREE.DataTexture, boulders: Boulders) {
     this.group.name = 'living-soil';
     this.material = soilMaterial(soil, detail, plain, this.shown);
     const far = farMaterial(soil, detail, plain, this.shown), { track } = soil;
     for (let t = 0; t < track.tiles; t += GROUP) {
-      const parts = Array.from({ length: Math.min(GROUP, track.tiles - t) }, (_, i) => t + i).filter((i) => !track.bare(i)).map((i) => ribbon(soil, base, i, 25, 20, undefined, track.slabs && (i + 1) * ROWS * track.step > track.slabs.from && i * ROWS * track.step < track.slabs.to ? .06 : 0));
-      const mesh = new THREE.Mesh(mergeGeometries(parts), far);
-      mesh.receiveShadow = true;
-      this.group.add(mesh);
+      const tiles = Array.from({ length: Math.min(GROUP, track.tiles - t) }, (_, i) => t + i).filter((i) => !track.bare(i)), ribbons = (step: number, wide: number) => tiles.map((i) => ribbon(soil, base, i, step, wide, undefined, track.slabs && (i + 1) * ROWS * track.step > track.slabs.from && i * ROWS * track.step < track.slabs.to ? .06 : 0));
+      const [mesh, rough] = [ribbons(25, 20), ribbons(ROWS, 40)].map((parts) => {
+        const m = new THREE.Mesh(mergeGeometries(parts), far);
+        m.receiveShadow = true;
+        this.group.add(m);
+        return m;
+      });
+      rough.visible = false;
+      const spots: THREE.Vector3[] = [];
+      for (let i = t; i < Math.min(t + GROUP, track.tiles); i += 4) for (const l of [-HALF, HALF]) { const [x, z] = track.world((i + .5) * ROWS * track.step, l); spots.push(new THREE.Vector3(x, base(x, z) + .5, z)); }
+      this.plain.push({ mesh, rough, spots });
     }
     this.floor = new RoadFloor(soil, base, boulders);
     this.group.add(this.floor.group);
@@ -58,6 +72,18 @@ export class SoilGround {
     this.chunks.delete(replaced);
     const { track } = this.soil, [x, z] = track.world((tile.tile + .5) * ROWS * track.step, 0);
     this.chunks.set(tile.tile, { x, y: this.base(x, z), z, levels: LEVELS.map(() => null) });
+  }
+
+  /** Of the plain ribbon only what no hill hides is drawn. Looks at so many parts. */
+  private cull(eye: THREE.Vector3, many: number): void {
+    if (this.looked.distanceToSquared(eye) > 2500) many = this.plain.length; // it was put somewhere else
+    this.looked.copy(eye);
+    for (let i = 0; i < Math.min(many, this.plain.length); i++) {
+      const { mesh, rough, spots } = this.plain[this.next = (this.next + 1) % this.plain.length];
+      const near = Math.sqrt(spots.reduce((d, p) => Math.min(d, p.distanceToSquared(eye)), Infinity)), seen = near < CLOSE || spots.some((p) => !hidden(this.base, eye, p.x, p.y, p.z));
+      mesh.visible = seen && near < ROUGH;
+      rough.visible = seen && near >= ROUGH;
+    }
   }
 
   private drop(mesh: THREE.Mesh): void {
@@ -117,6 +143,7 @@ export class SoilGround {
       for (let i = 0; i < c.levels.length; i++) { const m = c.levels[i]; if (m) m.visible = visible && i === level; }
     }
     this.floor.update(eye, plantReach.value as number, spare);
+    this.cull(eye, 3);
   }
 }
 

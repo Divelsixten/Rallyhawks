@@ -81,6 +81,7 @@ export class CrashAudio {
         }
       }),
       events.on('lamp', (e) => this.play('lamp', .6, 1, this.body, e.pos, .01 + .03 * Math.random())),
+      events.on('mirror', (e) => this.play('lamp', .5, 1.25, this.body, e.pos, .02 + .04 * Math.random())),
       events.on('panel', ({ panel, what }) => {
         if (what !== 'tear' || (panel !== 'doorLeft' && panel !== 'doorRight')) return;
         this.gone.add(panel);
@@ -126,6 +127,11 @@ export class CrashAudio {
   /** Each panel breaks by itself, a little after the one before: more of them make the crash longer, not louder. */
   private fence(e: GameEvents['breakable']): void {
     const now = this.sys.ctx.currentTime, { inside } = this.sys;
+    if (e.other) { // somewhere over there
+      const m = fenceMix(e.mesh, e.speed, 0), bright = m.bright * (inside ? .5 : 1);
+      this.samples.play(e.sound === 'iron' ? 'iron' : 'snap', { level: m.snap * .8 * this.sys.spatial(e.pos, this.sys.mix.attenuation.world).gain, pitch: m.pitch, out: this.bus, pos: e.pos, late: 0, bright });
+      return;
+    }
     if (now - this.broke > SAME_FENCE) this.panels = 0;
     const nth = this.panels++, m = fenceMix(e.mesh, e.speed, nth), bright = m.bright * (inside ? .6 : 1);
     // several fall in the same step of the physics

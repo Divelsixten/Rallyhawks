@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AutoQuality, LADDER, initialRung, type Rung } from '../src/look/autoQuality';
+import { pixelRatio, QUALITY } from '../src/look/quality';
+import { AUTO_DEFAULTS, AutoQuality, LADDER, initialRung, type Rung } from '../src/look/autoQuality';
 
 /** Feed `seconds` of frames of `dt` ms (GPU `gpu` ms); returns every switch made. */
 function run(a: AutoQuality, seconds: number, dt: number | ((a: AutoQuality) => number), gpu = 0): Rung[] {
@@ -96,11 +97,11 @@ describe('auto quality', () => {
 
   it('keeps its pixels when the CPU is what the frame waits for', () => {
     const a = new AutoQuality(1);
-    expect(names(run(a, 8, 54, 28))).toEqual(['low@1']); // a lower tier helps the CPU too, a smaller picture does not
+    expect(names(run(a, 8, 54, 28))).toEqual(['low@1', 'minimal@1']); // a lower tier helps the CPU too, a smaller picture does not
     expect(a.settled).toBe(true);
     a.play();
     expect(run(a, 30, 54, 28)).toEqual([]);
-    expect(names(run(a, 9, 54, 50))).toEqual(['low@0.85']); // now it is the GPU
+    expect(names(run(a, 9, 54, 50))).toEqual(['minimal@0.85']); // now it is the GPU
   });
 
   it('is not settled while it is still stepping', () => {
@@ -147,5 +148,31 @@ describe('auto quality', () => {
     run(c, 2, 16.67);
     c.play();
     expect(run(c, 120, 16.67, 0)).toEqual([]);
+  });
+
+  it('a tier chosen by hand stays, and only gets coarser where the computer is too slow', () => {
+    const a = new AutoQuality(0, AUTO_DEFAULTS, 'low', QUALITY.low.least);
+    expect(a.settled).toBe(true);
+    expect(a.current).toEqual({ tier: 'low', scale: 1 });
+    expect(names(run(a, 60, 40))).toEqual(['low@0.85', 'low@0.7', 'low@0.55']);
+    const b = new AutoQuality(5, AUTO_DEFAULTS, 'high', QUALITY.high.least);
+    expect(run(b, 60, 60)).toEqual([]);
+    expect(b.current).toEqual({ tier: 'high', scale: 1 });
+  });
+
+  it('goes down to the tier for old computers, and straight to it where the pixels are not to blame', () => {
+    const a = new AutoQuality(2);
+    run(a, 20, 60);
+    expect(a.current.tier).toBe('minimal');
+    const b = new AutoQuality(2);
+    expect(names(run(b, 2, 45, 8))).toEqual(['minimal@1']);
+    expect(initialRung('ANGLE (Intel, Intel(R) HD Graphics 4000 Direct3D11 vs_5_0 ps_5_0, D3D11)', 1366 * 768)).toBe(4);
+    expect(initialRung('ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00003EA0) Direct3D11 vs_5_0 ps_5_0, D3D11)', 1920 * 1080)).toBe(2);
+  });
+
+  it('draws fewer pixels the lower the tier that was chosen', () => {
+    expect(['high', 'medium', 'low', 'minimal'].map((t) => pixelRatio(t, false, 2))).toEqual([2, 1.5, 1.25, 1]);
+    expect(['high', 'medium', 'low', 'minimal'].map((t) => pixelRatio(t, true, 2))).toEqual([2, 2, 1.25, 1]);
+    expect([pixelRatio(null, false, 2), pixelRatio(null, true, 2), pixelRatio('high', true, 1)]).toEqual([1.5, 2, 1]);
   });
 });

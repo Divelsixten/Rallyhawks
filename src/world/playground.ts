@@ -13,6 +13,7 @@ import { railed, railRuns, Rails, type RailRun } from './rails';
 import { courseMarks } from './courseMarks';
 import { Deadwood } from './deadwood';
 import { forestAt, plantForest, type Tree } from './forest';
+import type { Breakable, Breaks } from './broken';
 import { Felling } from './felling';
 import { still } from '../look/still';
 import { Bridge } from './bridge';
@@ -297,6 +298,8 @@ export interface Playground {
   nearby: Nearby;
   stones: Stones;
   felling: Felling;
+  /** All that a car can knock over. */
+  things: Record<Breakable, readonly Breaks[]>;
   reeds: Reeds;
   /** The waves the wheels make in the lake. */
   ripples: Ripples;
@@ -423,7 +426,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   setPuddles((x, z) => soils.water(x, z, weather.puddles));
   soak(group);
   return {
-    group, boulders, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, fenced: [...village.fences.line, ...wayside.fences.line], surfaceAt, heightAt,
+    group, boulders, things: { tree: [felling], fence: [village.fences, wayside.fences], stone: [boulders] }, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, fenced: [...village.fences.line, ...wayside.fences.line], surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,

@@ -208,6 +208,12 @@ export class WorkshopScene {
   private lastY = 0;
   private disposed = false;
 
+  /** Share of the pixels it draws on a slow computer, and the frames it is judged by. */
+  private share = 1;
+  private ratio = 1;
+  private spent = 0;
+  private frames = -60;
+
   private readonly onResizeBound: () => void;
   private readonly onPointerDownBound: (e: PointerEvent) => void;
   private readonly onPointerMoveBound: (e: PointerEvent) => void;
@@ -297,6 +303,32 @@ export class WorkshopScene {
     addEventListener('pointerup', this.onPointerUpBound);
     addEventListener('pointercancel', this.onPointerUpBound);
     renderer.domElement.addEventListener('wheel', this.onWheelBound, { passive: false });
+  }
+
+  /** The quality chosen in the settings holds here too. `ratio`: pixels of the picture per pixel of the page. */
+  setQuality(tier: string | null, ratio: number): void {
+    const { shadow } = this.keyLight, size = tier === 'minimal' ? 256 : tier === 'low' ? 512 : 1024;
+    this.ratio = ratio;
+    this.share = 1;
+    this.frames = -60;
+    this.renderer.setPixelRatio(ratio);
+    if (shadow.mapSize.x === size) return;
+    shadow.mapSize.set(size, size);
+    shadow.map?.dispose();
+    shadow.map = null;
+  }
+
+  /** Fewer pixels where the hall would stutter. */
+  private ease(dt: number): void {
+    if (++this.frames <= 0) { this.spent = 0; return; }
+    this.spent += dt;
+    if (this.frames < 40) return;
+    const slow = this.spent / this.frames > .03;
+    this.frames = 0;
+    this.spent = 0;
+    if (!slow || this.share <= .5) return;
+    this.share -= .25;
+    this.renderer.setPixelRatio(this.ratio * this.share);
   }
 
   private track<T extends { dispose(): void }>(x: T): T {
@@ -458,6 +490,7 @@ export class WorkshopScene {
 
   render(dt: number): void {
     if (this.disposed) return;
+    if (dt > 0) this.ease(dt);
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const { pos, look } = this.orbit.step(dt, reduced);
     this.camera.position.set(pos[0], pos[1], pos[2]);

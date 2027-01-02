@@ -5,6 +5,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3 } from 'three';
 import { events } from '../game/events';
 import type { Vehicle } from '../sim/vehicle';
+import type { Breaks, Broken } from './broken';
 import type { Tree } from './forest';
 import { TREES } from './trees';
 
@@ -28,7 +29,9 @@ interface Fall { tree: Tree; /** Which way (rad, in the plane), how far over, an
 export const WAYS = 4096;
 export const packFall = (way: number, angle: number): number => 1 + (Math.round(((way / (2 * Math.PI)) % 1 + 1) % 1 * WAYS) % WAYS) + Math.min(.999, Math.max(0, angle / Math.PI));
 
-export class Felling {
+export class Felling implements Breaks {
+  stay = false;
+  onBroken: ((b: Broken) => void) | null = null;
   /** Goes up whenever a tree has moved: the picture must be filled anew. */
   stamp = 0;
   readonly falling: Fall[] = [];
@@ -45,7 +48,7 @@ export class Felling {
     if (!(this.round.distanceToSquared(c) < 64)) {
       this.round.copy(c);
       this.close = this.trees.filter((t) => t.solid && heightOf(t) < GROWN && (t.x - c.x) ** 2 + (t.z - c.z) ** 2 < 400);
-      for (let i = this.down.length - 1; i >= 0; i--) if ((this.down[i].x - c.x) ** 2 + (this.down[i].z - c.z) ** 2 > AGAIN * AGAIN) this.raise(i);
+      if (!this.stay) for (let i = this.down.length - 1; i >= 0; i--) if ((this.down[i].x - c.x) ** 2 + (this.down[i].z - c.z) ** 2 > AGAIN * AGAIN) this.raise(i);
     }
     const speed = Math.hypot(v.x, v.z);
     if (speed > .5) for (const t of this.close) if (!t.fall) this.strike(t, car, c, f, s, speed, dt);
@@ -65,16 +68,32 @@ export class Felling {
     // off the middle it also turns the car a little
     const spin = car.body.angvel(), arm = end ? aside * Math.sign(along) : -along * Math.sign(aside);
     car.body.setAngvel({ x: spin.x, y: spin.y + Math.max(-.5, Math.min(.5, arm * lost * .12)), z: spin.z }, true);
-    t.solid!.setEnabled(false);
-
     // it goes the way it is pushed and off to the side on which it was struck, out of the car's way
     const side = Math.sign(aside) || 1, veer = end ? side * (.35 + Math.min(.6, r * 3)) * (Math.sign(along) || 1) : 0, way = Math.atan2(n.z, n.x) + veer;
+    this.fell(t, way, into, car.speedKmh);
+    this.onBroken?.({ what: 'tree', x: t.x, z: t.z, at: [t.x, t.y, t.z], v: [Math.cos(way) * into, 0, Math.sin(way) * into] });
+  }
+
+  breakAt({ x, z, v }: Broken): void {
+    let t: Tree | null = null, near = .25;
+    for (const o of this.trees) { const d = (o.x - x) ** 2 + (o.z - z) ** 2; if (d < near && heightOf(o) < GROWN) { near = d; t = o; } }
+    if (!t || t.fall) return;
+    const into = Math.hypot(v[0], v[2]);
+    this.fell(t, Math.atan2(v[2], v[0]), into, into * 3.6, true);
+  }
+
+  /** `way`: where to, `into`: how fast it was struck (m/s). */
+  private fell(t: Tree, way: number, into: number, kmh: number, other = false): void {
+    const r = trunkOf(t);
+    t.solid?.setEnabled(false);
     const tall = heightOf(t), x = Math.cos(way), z = Math.sin(way), slope = Math.atan2(this.height(t.x + x * tall * .6, t.z + z * tall * .6) - this.height(t.x, t.z), tall * .6);
-    this.falling.push({ tree: t, way, angle: .03, speed: Math.min(3.2, .35 + into / tall * .55), end: Math.max(.9, Math.min(1.9, DOWN - slope)), tall });
-    this.down.push(t);
-    t.fall = packFall(way, .03);
-    events.emit('breakable', { pos: new Vector3(t.x, t.y + .6, t.z), mesh: 'tree', category: 'fence', reaction: 'fly', speed: car.speedKmh, sound: 'wood', volume: Math.min(1, .15 + r * 4), pitch: Math.max(.55, 1.25 - r * 2.6) });
+    const end = Math.max(.9, Math.min(1.9, DOWN - slope)), far = (t.x - this.round.x) ** 2 + (t.z - this.round.z) ** 2 > AGAIN * AGAIN;
     this.stamp++;
+    this.down.push(t);
+    t.fall = packFall(way, far ? end : .03);
+    if (far) return;
+    this.falling.push({ tree: t, way, angle: .03, speed: Math.min(3.2, .35 + into / tall * .55), end, tall });
+    events.emit('breakable', { pos: new Vector3(t.x, t.y + .6, t.z), mesh: 'tree', category: 'fence', reaction: 'fly', speed: kmh, sound: 'wood', volume: Math.min(1, .15 + r * 4), pitch: Math.max(.55, 1.25 - r * 2.6), other });
   }
 
   /** A rod on a hinge, held up a little by the air in its crown; it comes to rest with a soft bounce. */

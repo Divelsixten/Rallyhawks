@@ -4,7 +4,9 @@ import type { Room } from '../net/peer';
 import type { WeatherKind } from '../world/weather';
 
 export type CarId = 'vaz2108' | 'fulvia';
-export type QualityPref = 'auto' | 'low' | 'medium' | 'high';
+export const QUALITY_PREFS = ['auto', 'minimal', 'low', 'medium', 'high'] as const;
+export type QualityPref = typeof QUALITY_PREFS[number];
+export const QUALITY_LABELS: Record<QualityPref, string> = { auto: 'Auto', minimal: 'Sehr niedrig', low: 'Niedrig', medium: 'Mittel', high: 'Hoch' };
 export type TransmissionPref = 'auto' | 'manual';
 
 export const AVAILABLE_CARS: readonly CarId[] = ['vaz2108', 'fulvia'];
@@ -43,7 +45,7 @@ export function isCarId(v: unknown): v is CarId {
 }
 
 function isQuality(v: unknown): v is QualityPref {
-  return v === 'auto' || v === 'low' || v === 'medium' || v === 'high';
+  return (QUALITY_PREFS as readonly unknown[]).includes(v);
 }
 
 export function sanitizePrefs(raw: unknown): MenuPrefs {

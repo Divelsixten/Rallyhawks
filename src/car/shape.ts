@@ -4,6 +4,7 @@
 // and whoever needs the numbers keeps a copy by `onShape`.
 import type { Lamp, Pane, Panel } from '../game/events';
 import type { Blade } from './wipers';
+import type { MirrorGlass } from './rearMirrors';
 import type { Kind, SwitchId } from './switches';
 
 type Three = readonly [number, number, number];
@@ -16,6 +17,8 @@ export interface CarShape {
   ride: number; room: { f: number; r: number };
   /** Its paint and chrome are smooth enough to mirror the sky (costs a look at the sky's picture per pixel). */
   gleam: boolean;
+  /** Longest edge (m) of the sheet metal, which is split so that it can bend, and over what length a dent's slope is measured. Shiny paint shows every face. */
+  sheet: { edge: number; slope: number };
   /** The windscreen: the lower middle of the plane its places are measured in, and the way up along it (length 1). `deep`: how far the real glass is from that plane at most. */
   screen: { low: Three; up: Three; deep: number; /** Height of the lower edge in the middle, and how much it rises to the sides (m per m²). */ foot: readonly [number, number]; /** Where a printed sun strip begins, up along the glass; 9 = there is none. */ strip: number };
   /** Lower edges of the side windows and of the rear one, and between which x dirt gets thicker towards the tail. */
@@ -32,6 +35,8 @@ export interface CarShape {
   panes: Record<Pane, Box>;
   /** Where the driver looks through to see the road (on the windscreen). */
   sight: { u: number; v: number; wide: number; high: number };
+  /** Mirrors with what is behind the car in them (rearMirrors.ts). */
+  mirrors?: readonly MirrorGlass[];
   blades: readonly [Blade, Blade];
   /** The pieces of both wipers lie in this box (x, x, y, y); whose one is, by its middle. */
   wipers: { box: readonly [number, number, number, number]; first(x: number, z: number): boolean };
@@ -56,8 +61,9 @@ export interface CarShape {
   signals: Three; display: Three; displayLean: number; dashLean: number;
   /** Middle of each switch, half its size up and across, and how far its sign stands out. */
   switches: Record<SwitchId, { at: Three; size: readonly [number, number] }>; proud: number;
-  /** Driver: hips, steering wheel. Co-driver: front of his seat's back, its top, its middle. */
-  hips: Three; wheel: { at: Three; tilt: number; rim: number };
+  /** Driver: hips, steering wheel, his size against the model's 1.85 m and how far he leans back (rad; + = forward), so that his
+   * helmet stays below the roof. Co-driver: front of his seat's back, its top, its middle. */
+  hips: Three; build: { /** How far his shoulders come forward to the wheel (model units), and how far out from his middle there is room for an elbow at the door (m). */ size: number; lean: number; forward: number; room: number }; /** Of its rim: the middle, the tilt, how far out its core runs and how thick it is (radius). */ wheel: { at: Three; tilt: number; rim: number; thick: number };
   seat: { back: number; top: number; z: number };
   /** What moves with each panel: whole pieces of these materials that lie within the box. */
   panels: Record<Panel, { box: Box; parts: RegExp; pane?: Pane; glued?: { parts: RegExp; box: Box } }>;
@@ -84,7 +90,7 @@ const left = (b: Box): Box => [b[0], b[1], -b[5], b[3], b[4], -b[2]];
 const VAZ_DOOR: Box = [-.535, .27, .5, .765, 1.325, 1], VAZ_DOOR_PARTS = /^(carcass_2108R|outer|salon_[12])$/;
 const VAZ_BOWLS = [[.58, -.195], [.58, .195], [.39, -.295], [.39, .295]] as const;
 const VAZ: CarShape = {
-  gleam: false, ride: .035, room: { f: .115, r: .075 },
+  gleam: false, sheet: { edge: .085, slope: .018 }, ride: .035, room: { f: .115, r: .075 },
   screen: { low: [.822, .941, 0], up: [-.8174, .5761, 0], deep: .075, foot: [.013, .15], strip: .474 },
   glassFoot: [.85, .9], tail: [-1.1, -1.5],
   rear: { low: [-1.9, .825, 0], up: unit([1.56, 1, 0]) },
@@ -138,7 +144,7 @@ const VAZ: CarShape = {
     horn: { at: [.43, .826, -.351], size: [.035, .035] },
   },
   proud: .0165,
-  hips: [-.055, .56, -.351], wheel: { at: [.439, .83, -.351], tilt: -.262, rim: .148 },
+  hips: [-.055, .535, -.351], build: { size: .83, lean: -.08, forward: .05, room: .25 }, wheel: { at: [.439, .83, -.351], tilt: -.262, rim: .1484, thick: .0155 },
   seat: { back: -.165, top: .435, z: .35 },
   panels: {
     // the frames of the sliding windows are glued to them, like the writing to the rear window
@@ -164,7 +170,7 @@ const FULVIA_DOOR: Box = [-.64, .27, .47, .56, 1.3, .9], FULVIA_DOOR_PARTS = /^(
 /** The side windows lean in; this is where their glass is (|z|) at a height. */
 const flankAt = (y: number): number => .634 - .255 * (y - .82);
 const FULVIA: CarShape = {
-  gleam: true, ride: .03, room: { f: .075, r: .06 },
+  gleam: true, sheet: { edge: .05, slope: .034 }, ride: .03, room: { f: .075, r: .06 },
   screen: { low: [.693, .791, 0], up: unit([-.727, .686, 0]), deep: .16, foot: [.0, .27], strip: 9 },
   glassFoot: [.825, .87], tail: [-.7, -1.1],
   rear: { low: [-1.15, .855, 0], up: unit([.387, .36, 0]) },
@@ -183,7 +189,8 @@ const FULVIA: CarShape = {
   },
   sight: { u: -.343, v: .29, wide: .27, high: .14 },
   blades: [
-    { u: -.355, v: -.008, from: .188, to: .568, off: .0975, lie: 1 * DEG, swing: 82 * DEG },
+    // it turns back beside the pillar, or the mud it pushes along would be left right before the driver's eyes
+    { u: -.355, v: -.008, from: .188, to: .568, off: .0975, lie: 1 * DEG, swing: 98 * DEG },
     { u: .094, v: -.03, from: .173, to: .529, off: .0908, lie: 11.9 * DEG, swing: 72 * DEG },
   ],
   // both lie one behind the other: the axles low down, the rubbers higher up, further right
@@ -222,7 +229,12 @@ const FULVIA: CarShape = {
     horn: { at: [.3, .841, -.343], size: [.035, .035] },
   },
   proud: .0085,
-  hips: [-.085, .555, -.343], wheel: { at: [.348, .825, -.343], tilt: -.319, rim: .15 },
+  mirrors: [
+    { name: 'inside', part: /^salon_1$/, at: [.2238, 1.1755, -.0015], faces: [-.9795, -.0014, -.2014], wide: .121, high: .0315, round: .014, bulge: .55, toward: [-1, -.02, 0], view: [58, 21] },
+    { name: 'left', part: /^chrome$/, at: [.8315, .837, -.728], faces: [-.997, .066, 0], wide: .047, high: .047, round: .047, bulge: 2.2, toward: [-1, -.05, -.16], view: [36, 32] },
+    { name: 'right', part: /^chrome$/, at: [.8315, .837, .728], faces: [-.997, .066, 0], wide: .047, high: .047, round: .047, bulge: 2.2, toward: [-1, -.05, .16], view: [36, 32] },
+  ],
+  hips: [-.085, .517, -.343], build: { size: .79, lean: -.12, forward: 0, room: .14 }, wheel: { at: [.2715, .8249, -.343], tilt: -.319, rim: .1492, thick: .0137 },
   seat: { back: -.19, top: .44, z: .343 },
   panels: {
     doorRight: { box: FULVIA_DOOR, parts: FULVIA_DOOR_PARTS, pane: 'doorRight' },

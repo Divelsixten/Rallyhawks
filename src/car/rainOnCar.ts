@@ -8,7 +8,7 @@ import { MOST } from './rainDrops';
 import { rainU } from './rainGlass';
 
 /** Drops that are followed one by one. */
-const ROOM: Record<string, number> = { high: MOST, medium: 800, low: 480 };
+const ROOM: Record<string, number> = { high: MOST, medium: 800, low: 480, minimal: 260 };
 /** A door this far open (rad) has taken its window along. */
 const AJAR = .03;
 

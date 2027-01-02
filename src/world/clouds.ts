@@ -187,7 +187,7 @@ export const underClouds = (ray: V3, clear: V3): V3 => Fn(() => {
 })() as unknown as V3;
 
 /** Edge of the picture, of one square of it (pixels), steps through the clouds and towards the sun. */
-const TIERS: Record<string, [number, number, number, number]> = { low: [512, 64, 28, 3], medium: [768, 64, 34, 4], high: [1024, 96, 40, 5] };
+const TIERS: Record<string, [number, number, number, number]> = { minimal: [384, 64, 20, 2], low: [512, 64, 28, 3], medium: [768, 64, 34, 4], high: [1024, 96, 40, 5] };
 /** Wind aloft (m/s) at the usual breeze, its direction, and how many squares a frame draws while there is nothing to show yet. */
 const ALOFT = 9, WAY = new THREE.Vector2(.83, -.56), HURRY = 4;
 

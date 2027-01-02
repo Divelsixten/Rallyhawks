@@ -4,7 +4,7 @@ import { resolveCondition, whiteBalance, type Condition, type ConditionsJson } f
 import { fogU, heightFog } from './fog';
 import { Post, postU, SEAM_TEST, type DofConfig } from './post';
 import { CAR_LAYER, SunShadows } from './shadows';
-import { QUALITY, type Quality } from './quality';
+import { modest, QUALITY, type Quality } from './quality';
 import { U, TINTED } from './uniforms';
 import { weather } from '../world/weather';
 import { airU } from './airLight';
@@ -62,10 +62,13 @@ export class Look {
     return this.quality.scale;
   }
 
-  /** FSR costs a little on every pixel of the screen. The low tier has it at any scale, because building it in the race would stop the game; the others, whose scale seldom moves, only if they start below 1. */
+  /** FSR costs a little on every pixel of the screen. The low tiers have it at any scale, because building it in the race would stop the game; the others, whose scale seldom moves, only if they start below 1. */
   private wantsFsr(name: string, scale: number): boolean {
-    return this.opts.upscale === 'fsr' && (name === 'low' || (!this.post && scale < 1));
+    return this.opts.upscale === 'fsr' && (modest(name) || (!this.post && scale < 1));
   }
+
+  /** Another number of pixels per pixel of the page. Takes hold with the next change of quality. */
+  set pixels(ratio: number) { this.basePixelRatio = ratio; this.qualityName = ''; }
 
   setQuality(name: string, scale = 1): void {
     if (this.quality && name === this.qualityName && (this.post.upscales || !this.wantsFsr(name, scale))) {

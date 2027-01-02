@@ -3,7 +3,7 @@
 // the car moves. The picture has no transparent part: each ring is cut out along the height of its skyline, which
 // keeps the edge fine at any size. Until the picture is there (or without it) panorama.ts shows plain ranges.
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, dFdx, dFdy, length, mix, positionWorld, saturate, smoothstep, texture, uv, vec2 } from 'three/tsl';
+import { attribute, cameraPosition, dFdx, dFdy, length, min, mix, positionWorld, saturate, smoothstep, texture, uv, vec2 } from 'three/tsl';
 import { publicUrl } from '../data';
 import { fogPixel } from '../look/fog';
 import { inWeather, standsOut } from '../look/airLight';
@@ -72,7 +72,9 @@ function paint(map: THREE.Texture, line: THREE.Texture, bright: number): THREE.M
   // it belongs to the sky: it leaves no depth, so the post chain lays no fog over it, and takes the haze over the ground itself
   const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide });
   const at = attribute('aSkyline', 'vec2') as unknown as V2, over = texture(line, vec2(uv().x, at.x)).level(0 as unknown as N).r.sub(at.y);
-  mat.opacityNode = saturate(over.div(length(vec2(dFdx(over), dFdy(over))).max(1e-5)).add(.5)).mul(standsOut(at.y as unknown as N));
+  // (at a cliff the skyline drops within a pixel: taken for a slope, that would leave a pale line all the way down)
+  const down = dFdy(over).abs() as unknown as N, aside = min(dFdx(over).abs(), down.mul(3));
+  mat.opacityNode = saturate(over.div(length(vec2(aside, down)).max(1e-5)).add(.5)).mul(standsOut(at.y as unknown as N));
   // the air over these distances is in the picture: the game's haze closes the foot, so that it is never darker than the hills in front, and thins out above
   const clear = inWeather((texture(map, uv()).rgb as unknown as V3).mul(bright) as unknown as V3);
   mat.colorNode = mix(clear, fogPixel(clear, positionWorld as unknown as V3, cameraPosition as unknown as V3), smoothstep(1, 4.5, at.y).mul(-.75).add(1));

@@ -9,6 +9,8 @@ import { fmtTime } from '../hud/playgroundHud';
 import { loadCarTuning } from '../sim/tuning';
 import { centreOf, hullOf, inertiaOf, type Vehicle } from '../sim/vehicle';
 import type { Road } from '../sim/road';
+import type { Soils } from '../world/soil';
+import { Ruts, shareWorld, type Things } from './common';
 import { OtherCar } from './otherCar';
 import type { Room } from './peer';
 import { groundOnly, Rival } from './rival';
@@ -31,11 +33,12 @@ export function gridPlace(road: Road, s0: number, id: number): { position: THREE
 /** The order on the road: whole laps first, then the way on this one. */
 export const ranking = <T extends { lap: number; s: number }>(all: readonly T[]): T[] => [...all].sort((a, b) => b.lap - a.lap || b.s - a.s);
 
-interface Foe { player: Player; rival: Rival; look: OtherCar | null; tag: HTMLDivElement; voice: { loop: Loop; pan: StereoPannerNode | null } | null; gone: boolean }
+interface Foe { player: Player; rival: Rival; ruts: Ruts; look: OtherCar | null; tag: HTMLDivElement; voice: { loop: Loop; pan: StereoPannerNode | null } | null; gone: boolean }
 
 export interface FieldParts {
   room: Room; rapier: typeof RAPIER; world: RAPIER.World; vehicle: Vehicle; scene: THREE.Scene;
   cars: Record<string, CarData>; tuning: Record<string, unknown>; road: Road; ground: (x: number, z: number) => number;
+  soils: Soils; things: Things;
 }
 
 export class Field {
@@ -69,6 +72,7 @@ export class Field {
     session.onState = (c) => this.hear(c);
     session.onKnock = (id, k) => this.foes.get(id)?.look?.knock(k);
     session.onWhole = (id) => this.foes.get(id)?.look?.repair();
+    shareWorld(session, o.things);
     session.onRoom = () => void this.meet();
     session.onEnd = () => {
       for (const id of [...this.foes.keys()]) this.drop(id);
@@ -96,7 +100,8 @@ export class Field {
     tag.textContent = player.name;
     tag.hidden = true;
     this.panel.append(tag);
-    const foe: Foe = { player, tag, look: null, voice: null, gone: false, rival: new Rival(o.rapier, o.world, o.vehicle, hullOf(o.rapier, t, car.wheel_pos_cm), t.massKg, centreOf(t), inertiaOf(t)) };
+    const wheels = (['fl', 'fr', 'rl', 'rr'] as const).map((k) => { const [x, z] = car.wheel_pos_cm[k]; return [x / 100, 0, z / 100] as const; });
+    const foe: Foe = { player, tag, ruts: new Ruts(o.soils, o.ground, player.id, wheels, t.wheelRadius), look: null, voice: null, gone: false, rival: new Rival(o.rapier, o.world, o.vehicle, hullOf(o.rapier, t, car.wheel_pos_cm), t.massKg, centreOf(t), inertiaOf(t)) };
     this.foes.set(player.id, foe);
     const look = await OtherCar.load(car).catch((e) => (console.warn('other car', e), null));
     if (!look) return;
@@ -135,7 +140,10 @@ export class Field {
   /** Before each step of the world. */
   step(dt: number): void {
     const now = this.o.room.session.now();
-    for (const f of this.foes.values()) f.rival.step(dt, now);
+    for (const { rival: r, ruts } of this.foes.values()) {
+      r.step(dt, now);
+      if (r.state) ruts.step(dt, r.state, r.body.translation(), r.body.rotation(), r.age < 1);
+    }
   }
 
   private send(still = false): void {

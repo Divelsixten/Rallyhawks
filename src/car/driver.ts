@@ -9,21 +9,36 @@ import { Wobble } from './passenger';
 import { inShapeOf, onShape } from './shape';
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-/** His size against the model's 1.85 m, and where his hips are in the car (m). */
-const SIZE = .84, HIPS = v(0, 0, 0);
-/** The steering wheel: its middle, its tilt, and the middle of its rim. */
-const WHEEL = { at: v(0, 0, 0), tilt: 0, rim: 0 };
-onShape(({ hips, wheel }) => { HIPS.set(...hips); WHEEL.at.set(...wheel.at); WHEEL.tilt = wheel.tilt; WHEEL.rim = wheel.rim; });
-/** So far the hands go with the wheel (rad); beyond, the rim slides through them. */
-const HOLD = 1.45;
-/** Back against the seat (rad), and how far the shoulders come forward to the wheel (model units). */
-const RECLINE = -.05, FORWARD = .05;
+/** His size, how far he leans back (rad), and where his hips are in the car (m): shape.ts. */
+let SIZE = 1, RECLINE = 0, FORWARD = 0, ROOM = 1;
+const HIPS = v(0, 0, 0);
+/** The steering wheel: its middle, its tilt, the core of its rim and the rim's thickness. */
+const WHEEL = { at: v(0, 0, 0), tilt: 0, rim: 0, thick: 0 };
+onShape(({ hips, wheel, build }) => { HIPS.set(...hips); SIZE = build.size; RECLINE = build.lean; FORWARD = build.forward; ROOM = build.room; WHEEL.at.set(...wheel.at); WHEEL.tilt = wheel.tilt; WHEEL.rim = wheel.rim; WHEEL.thick = wheel.thick; });
+/** So far the hands go with the wheel at most (rad); beyond, the rim slides through them, or an arm would hide dials and road. */
+const HOLD = .8;
+/** They hold it just above the spokes (rad from the horizontal), the thumbs resting on those. */
+const ABOVE = .36;
+/** From here up (his own coordinates, 0 = the eyes) his trunk is not drawn in his own view. */
+const BREAST = -.52;
+/**
+ * How the fist is rolled round the rim (rad): at 0 the palm lies on the outside of the ring, + brings the wrist to its back, - to
+ * the driver's side. It follows the forearm between these, so that the wrist stays straight when a hand comes up over the wheel.
+ */
+const ROLL = .25, ROLLS = [-1.15, .4] as const;
+/** The rim runs a little aslant through the fist, as the forearm comes from below (rad), and the fist reaches this far over it (model units). */
+const ASLANT = .15, OVER = .005;
+/** Around the rim the fist is shaped to it: nothing of the glove within the rim, unchanged from here on (m). */
+const FIST = .036;
 /** The ankles in his own frame: +x to his left, y up, +z ahead. From the hips, model units. */
 const ANKLE = v(.13, -.24, .76), TOES_UP = .55;
 /** In the model at rest: which way the fingers point and which way the thumb side is, left hand. */
 const FINGERS = v(0, -.98, .2).normalize(), THUMB = v(-.23, .198, .97).normalize();
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+
+/** Where an elbow hangs: out to the side, and below a hand that is up on the wheel. `up`: how far that has gone up with it (rad). */
+const elbowOf = (side: 1 | -1, up: number) => v(side * (1 - .45 * clamp(up / .6, 0, 1)), -.3 - .7 * clamp(up / .6, 0, 1), -.25);
 
 /** Where the elbow (or knee) is between `from` and `to`, bent towards `hint`. Limbs too short for the way are lengthened: returns by how much. */
 export function bend(from: THREE.Vector3, to: THREE.Vector3, a: number, b: number, hint: THREE.Vector3, out: THREE.Vector3): number {
@@ -54,6 +69,10 @@ interface Limb {
 }
 
 export class Driver {
+  private readonly size = SIZE;
+  private readonly lean = RECLINE;
+  /** For his left elbow, in his own frame. */
+  private readonly room = ROOM / SIZE;
   readonly root = new THREE.Group();
   private readonly nod = new Wobble();
   private readonly sway = new Wobble();
@@ -89,9 +108,15 @@ export class Driver {
       ((o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined)?.color.setScalar(.62); // the roof's shade
     });
     this.helmet = find('helmet');
-    // the collar would stand right under the eyes
-    const suit = (find('driver') as THREE.Mesh).geometry, at = suit.attributes.position, neck = (i: number) => at.getY(i) > -.25 && Math.hypot(at.getX(i), at.getZ(i) + .03) < .15;
-    this.collar = Cutout.of(suit).mark('collar', (a, b, c) => neck(a) && neck(b) && neck(c));
+    // collar and chest stand right under the eyes: when he leans into a bend they would cut into the view. Only his arms stay
+    const body = find('driver') as THREE.SkinnedMesh, suit = body.geometry, { position: at, skinIndex: bone, skinWeight: weight } = suit.attributes, arm = body.skeleton.bones.map((b) => /Arm|Hand|Finger|Thumb/i.test(b.name));
+    const near = (i: number) => {
+      if (at.getY(i) < BREAST) return false;
+      let arms = 0;
+      for (let k = 0; k < 4; k++) if (arm[bone.getComponent(i, k)]) arms += weight.getComponent(i, k);
+      return arms < .9;
+    };
+    this.collar = Cutout.of(suit).mark('collar', (a, b, c) => near(a) && near(b) && near(c));
     this.chest = find('Chest');
     this.head = find('Head');
     const limb = (names: [string, string, string]): Limb => {
@@ -108,7 +133,7 @@ export class Driver {
       l.normal.set(-1, 0, 0); // an elbow bends the forearm forwards
     }
     const hips = find('Hips'), middle = new THREE.Vector3().setFromMatrixPosition(this.inHim(legs[0].limb.upper)).setX(0);
-    hips.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(v(1, 0, 0), RECLINE));
+    hips.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(v(1, 0, 0), this.lean));
     for (const { limb: l } of this.arms) l.upper.position.add(v(0, 0, FORWARD).applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(this.inHim(this.chest)).invert()));
     for (const o of [this.chest, this.head]) this.rest.set(o, o.quaternion.clone());
     for (const { side, limb: l } of legs) {
@@ -117,11 +142,34 @@ export class Driver {
       this.reach(l, ANKLE.clone().multiply(v(side, 1, 1)).add(middle), v(side * .12, 1, .25), foot);
       this.feet.push({ foot: l.end, rest: l.end.quaternion.clone() });
     }
-    root.scale.setScalar(SIZE);
+    root.scale.setScalar(this.size);
     root.rotation.y = Math.PI / 2; // he faces +z, the car +x
-    root.position.copy(HIPS).sub(middle.clone().multiplyScalar(SIZE).applyQuaternion(root.quaternion));
+    root.position.copy(HIPS).sub(middle.clone().multiplyScalar(this.size).applyQuaternion(root.quaternion));
     this.seat.copy(root.position);
     this.update(0, 0, 0, 0, 0, 0, false);
+    this.close(find('driver') as THREE.SkinnedMesh);
+  }
+
+  /** Lays the gloves round the rim: what of them would be inside it is pushed out, and the rest of the fist makes room. */
+  private close(suit: THREE.SkinnedMesh): void {
+    const g = suit.geometry, old = g.attributes.position, joint = g.attributes.skinIndex, weight = g.attributes.skinWeight, at = new Float32Array(3 * old.count), p = new THREE.Vector3();
+    for (let i = 0; i < old.count; i++) p.fromBufferAttribute(old, i).toArray(at, 3 * i);
+    this.root.updateMatrixWorld(true);
+    suit.updateMatrixWorld(true);
+    // from the model at rest to the wheel lying flat: x along its axis
+    const flat = new THREE.Matrix4().compose(WHEEL.at, new THREE.Quaternion().setFromAxisAngle(v(0, 0, 1), WHEEL.tilt), v(1, 1, 1)).invert();
+    for (const { limb } of this.arms) {
+      const bone = suit.skeleton.bones.indexOf(limb.end as THREE.Bone), go = flat.clone().multiply(limb.end.matrixWorld).multiply(suit.skeleton.boneInverses[bone]).multiply(suit.bindMatrix), back = go.clone().invert();
+      for (let i = 0; i < old.count; i++) {
+        if (joint.getX(i) !== bone || weight.getX(i) < .99) continue;
+        p.fromArray(at, 3 * i).applyMatrix4(go);
+        const out = Math.hypot(p.y, p.z), a = out - WHEEL.rim, d = Math.hypot(a, p.x);
+        if (d >= FIST) continue;
+        const k = (WHEEL.thick + .0008 + d * (FIST - WHEEL.thick - .0008) / FIST) / Math.max(d, 1e-5), far = (WHEEL.rim + a * k) / out;
+        p.set(p.x * k, p.y * far, p.z * far).applyMatrix4(back).toArray(at, 3 * i);
+      }
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(at, 3));
   }
 
   /** The bone in his own frame (model units). */
@@ -158,27 +206,55 @@ export class Driver {
     this.collar.hide('collar', inside);
     const nod = this.nod.step(dt, -ahead * 2, .2), sway = this.sway.step(dt, -right * 1.8, .2), e = new THREE.Euler(), q = new THREE.Quaternion();
     this.chest.quaternion.copy(this.rest.get(this.chest)!).multiply(q.setFromEuler(e.set(nod * .3, 0, sway * .35)));
-    this.head.quaternion.copy(this.rest.get(this.head)!).multiply(q.setFromEuler(e.set(nod * .8 - RECLINE, clamp(-wheel * .1, -.35, .35), sway * .8)));
-    this.held = clamp(wheel, -HOLD, HOLD);
+    this.head.quaternion.copy(this.rest.get(this.head)!).multiply(q.setFromEuler(e.set(nod * .8 - this.lean, clamp(-wheel * .1, -.35, .35), sway * .8)));
+    this.held = HOLD * Math.tanh(wheel / HOLD);
     for (const { limb, side, grip } of this.arms) {
       const { to, as } = this.hand(side, grip, limb);
-      this.reach(limb, to, v(side * .55, -1, -.25), as);
+      this.reach(limb, to, this.elbow(limb, side, new THREE.Vector3().setFromMatrixPosition(this.inHim(limb.upper)), to), as);
     }
     this.feet.forEach(({ foot, rest }, i) => foot.quaternion.copy(rest).multiply(q.setFromAxisAngle(v(1, 0, 0), (i ? throttle : brake) * .22)));
   }
 
+  /** Which way an elbow hangs: as it likes, but the left one not through the door. */
+  private elbow(l: Limb, side: 1 | -1, shoulder: THREE.Vector3, wrist: THREE.Vector3): THREE.Vector3 {
+    const free = elbowOf(side, this.held * side), at = v(0, 0, 0);
+    bend(shoulder, wrist, l.a, l.b, free, at);
+    if (side < 0 || at.x <= this.room) return free;
+    const tucked = v(-.6, -1, -.25), hint = v(0, 0, 0);
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 6; k++) {
+      const t = (lo + hi) / 2;
+      bend(shoulder, wrist, l.a, l.b, hint.lerpVectors(free, tucked, t), at);
+      if (at.x > this.room) lo = t; else hi = t;
+    }
+    return hint.lerpVectors(free, tucked, hi);
+  }
+
   /** Where the wrist has to be for the hand to hold the rim, and how the hand is turned. */
   private hand(side: 1 | -1, grip: THREE.Vector3, l: Limb): { to: THREE.Vector3; as: THREE.Quaternion } {
-    const car = new THREE.Quaternion().setFromAxisAngle(v(0, 0, 1), WHEEL.tilt).multiply(new THREE.Quaternion().setFromAxisAngle(v(1, 0, 0), this.held));
-    const rim = v(0, .012, -side * WHEEL.rim).applyQuaternion(car).add(WHEEL.at);
+    const car = new THREE.Quaternion().setFromAxisAngle(v(0, 0, 1), WHEEL.tilt).multiply(new THREE.Quaternion().setFromAxisAngle(v(1, 0, 0), this.held + side * ABOVE));
+    const rim = v(0, 0, -side * WHEEL.rim).applyQuaternion(car).add(WHEEL.at);
     const his = (d: THREE.Vector3) => d.applyQuaternion(car).applyQuaternion(this.toHim);
-    const t = turn(THUMB.clone().multiply(v(side, 1, 1)), FINGERS.clone().multiply(v(side, 1, 1)), his(v(0, 1, 0)), his(v(1, 0, 0)), new THREE.Quaternion());
-    const to = rim.sub(this.seat).applyQuaternion(this.toHim).divideScalar(SIZE).sub(grip.clone().applyQuaternion(t));
+    const thumb = THUMB.clone().multiply(v(side, 1, 1)), fingers = FINGERS.clone().multiply(v(side, 1, 1)), along = his(v(0, 1, 0)), ahead = his(v(1, 0, 0)), inwards = his(v(0, 0, side));
+    const hold = rim.sub(this.seat).applyQuaternion(this.toHim).divideScalar(this.size), shoulder = new THREE.Vector3().setFromMatrixPosition(this.inHim(l.upper)), elbow = v(0, 0, 0), to = v(0, 0, 0), t = new THREE.Quaternion();
+    const roll = (r: number) => {
+      const over = ahead.clone().multiplyScalar(Math.cos(r)).addScaledVector(inwards, Math.sin(r)), c = Math.cos(ASLANT), s = Math.sin(ASLANT);
+      turn(thumb, fingers, along.clone().multiplyScalar(c).addScaledVector(over, -s), over.clone().multiplyScalar(c).addScaledVector(along, s), t);
+      to.copy(hold).addScaledVector(over, OVER).sub(grip.clone().applyQuaternion(t));
+    };
+    let r = ROLL;
+    roll(r);
+    for (let k = 0; k < 4; k++) {
+      bend(shoulder, to, l.a, l.b, this.elbow(l, side, shoulder, to), elbow);
+      const arm = to.clone().sub(elbow);
+      r += (clamp(Math.atan2(arm.dot(inwards), arm.dot(ahead)), ...ROLLS) - r) * .7;
+      roll(r);
+    }
     return { to, as: t.multiply(l.rest[2]) };
   }
 
   /** How far each hand is from the rim it should hold (m), for the tests. */
   get slip(): number[] {
-    return this.arms.map(({ limb, side, grip }) => this.hand(side, grip, limb).to.distanceTo(new THREE.Vector3().setFromMatrixPosition(this.inHim(limb.end))) * SIZE);
+    return this.arms.map(({ limb, side, grip }) => this.hand(side, grip, limb).to.distanceTo(new THREE.Vector3().setFromMatrixPosition(this.inHim(limb.end))) * this.size);
   }
 }

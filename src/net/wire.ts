@@ -1,9 +1,10 @@
 // What a car tells the others about itself, 20 times a second, as 64 bytes; and the few words that travel as text.
 import type { WeatherKind } from '../world/weather';
 import { WEATHERS } from '../world/weather';
+import type { Broken } from '../world/broken';
 
 /** Goes up with every change that older pages would not understand. */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 export const MOST_PLAYERS = 4;
 /** States per second. */
 export const RATE = 20;
@@ -91,7 +92,12 @@ export type Word =
   | { t: 'ping'; at: number }
   | { t: 'pong'; at: number; host: number }
   | { t: 'knock'; id: number; knock: Knock }
-  | { t: 'whole'; id: number };
+  | { t: 'whole'; id: number }
+  /** Trees, fences and stones that are no longer where they were. */
+  | { t: 'broke'; id: number; list: Broken[] };
+
+/** So many fit into one word. */
+export const AT_ONCE = 25;
 
 const text = (v: unknown, most: number): string => (typeof v === 'string' ? v : '').replace(/[\u0000-\u001f\u007f<>&"']/g, '').trim().slice(0, most);
 const number = (v: unknown, lo: number, hi: number): number => typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo;
@@ -101,6 +107,15 @@ const player = (v: unknown): Player => {
   const o = (v ?? {}) as Record<string, unknown>;
   return { id: number(o.id, 0, MOST_PLAYERS - 1) | 0, name: cleanName(o.name), car: text(o.car, 24), livery: number(o.livery, 0, 31) | 0, loaded: o.loaded === true };
 };
+
+const KINDS = ['tree', 'fence', 'stone'] as const;
+/** As short as it goes: one in front of the other. */
+export const shortBroken = ({ what, x, z, at, v }: Broken): number[] => [KINDS.indexOf(what), ...[x, z, ...at, ...v].map((n) => Math.round(n * 1000) / 1000)];
+function broken(v: unknown): Broken | null {
+  if (!Array.isArray(v) || v.length !== 9 || !v.every(Number.isFinite) || !KINDS[v[0]]) return null;
+  const n = v as number[];
+  return { what: KINDS[n[0]], x: number(n[1], -1e4, 1e4), z: number(n[2], -1e4, 1e4), at: three(n.slice(3, 6), 1e4), v: three(n.slice(6, 9), 90) };
+}
 
 /** Everything from outside passes here: what is unknown or out of bounds is dropped or cut to size. */
 export function readWord(raw: unknown): Word | null {
@@ -118,6 +133,7 @@ export function readWord(raw: unknown): Word | null {
     case 'go': return { t: 'go', at: number(o.at, 0, 1e12) };
     case 'ping': return { t: 'ping', at: number(o.at, 0, 1e12) };
     case 'pong': return { t: 'pong', at: number(o.at, 0, 1e12), host: number(o.host, 0, 1e12) };
+    case 'broke': return { t: 'broke', id, list: (Array.isArray(o.list) ? o.list : []).slice(0, AT_ONCE).map(broken).filter((b) => b !== null) };
     case 'whole': return { t: 'whole', id };
     case 'knock': {
       const k = (o.knock ?? {}) as Record<string, unknown>, dir = three(k.dir, 1), l = Math.hypot(...dir);

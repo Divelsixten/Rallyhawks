@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter, map_coordinates
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates, median_filter, minimum_filter1d
 
 ROOT = Path(__file__).parents[2] / "public"
 LAT, LON = 50.20, 87.95
@@ -380,6 +380,27 @@ def view(lat, lon, eye_at, steeper, turned, stands):
     return strips, lines
 
 
+def calm(pixels, parts):
+    """What a range hides of the ones behind has no picture of its own, every column there repeats one colour. In clouds
+    and haze the near ranges let it shine through, as stripes: here it becomes one even slope."""
+    out = pixels.astype(np.float32)
+    for p in parts:
+        if not p["range"]:
+            continue
+        a = out[p["row"]:p["row"] + p["rows"]]
+        line = lambda q: LOW + np.cumsum(q["line"]) / 200
+        before = np.max([line(q) for q in parts if q["half"] == p["half"] and q["range"] < p["range"]], 0)
+        hidden = np.clip((before - p["low"]) * WIDE / 360, 0, len(a) - 1)
+        foot = np.median(a[:4], 0)
+        known = np.abs(a - foot).max(2) > 16
+        known[-1] = True
+        begins = gaussian_filter1d(minimum_filter1d(np.minimum(known.argmax(0), hidden), 5).astype(np.float32), 2)
+        even = gaussian_filter1d(median_filter(foot, (121, 1), mode="nearest"), 45, 0, mode="nearest")
+        share = np.clip((begins[None] - np.arange(len(a))[:, None]) / 8 + .5, 0, 1)[..., None]
+        a[:] = a * (1 - share) + even * share
+    return np.clip(out + rng.random(out.shape) * .6 + .2, 0, 255).astype(np.uint8)
+
+
 def main():
     to, _, _ = sun()
     views = [view(*v) for v in VIEWS]
@@ -428,7 +449,7 @@ def main():
     sheet = np.concatenate([sheet, np.repeat(sheet[-1:], pad, 0)])
     v = np.clip(sheet / BRIGHT, 0, 1)
     v = np.where(v <= .0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - .055)
-    image = Image.fromarray((v * 255 + rng.random(v.shape) * .6 + .2).astype(np.uint8))
+    image = Image.fromarray(calm(v * 255, parts))
     name = Path(sys.argv[sys.argv.index("--draft") + 1]) if DRAFT else ROOT / "assets/mountains"
     image.save(f"{name}.webp", quality=90, method=6)
     meta = {"source": f"AWS Terrarium DEM, Kuray basin, {LAT} N {LON} E", "sun": [round(float(q), 4) for q in to], "sheet": [image.width, image.height], "gutter": GUTTER,

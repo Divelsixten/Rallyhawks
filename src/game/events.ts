@@ -45,7 +45,8 @@ export interface GameEvents {
   puddle: { wheel: number; depth: number; speed: number; strength: number; pos: Vector3 };
   /** The car broke a roadside breakable (src/world/fences.ts): `reaction` burst (a bush: leaves scatter) or fly
    * (a post knocked over); `sound`, `volume`, `pitch` = the original's choice for it (fx.json breakables). */
-  breakable: { pos: Vector3; mesh: string; category: string; reaction: 'burst' | 'fly'; speed: number; sound: string; volume: number; pitch: number };
+  breakable: { pos: Vector3; mesh: string; category: string; reaction: 'burst' | 'fly'; speed: number; sound: string; volume: number; pitch: number;
+    /** Another player's car did it: it is heard, but leaves no mark on mine. */ other?: boolean };
   /** A hit left its mark on the car (src/game/damage.ts). `side` = where, `depth` = how deep the new dent is (m),
    * `scrape` 0..1 = how much paint it cost. `pos` in the world; `at` and `dir` (the way the metal is pushed) in the car's
    * own coordinates at rest: x ahead, y up, z right. */
@@ -54,6 +55,8 @@ export interface GameEvents {
   lightning: { far: number };
   /** A window took a hit of `force` 0..1: the windscreen cracks and stays, the others burst (`gone`). */
   glass: { pane: Pane; gone: boolean; force: number; pos: Vector3; at: Vector3 };
+  /** A mirror of the car broke (src/car/rearMirrors.ts). */
+  mirror: { pos: Vector3; at: Vector3 };
   /** A lamp broke. `at`: where in the car's coordinates, force 0..1. */
   lamp: { lamp: Lamp; pos: Vector3; at: Vector3; force: number };
   /** A hinged part: it springs open, slams shut, is bent past its stop, or is torn off. */

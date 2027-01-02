@@ -22,6 +22,8 @@ export const LADDER: Rung[] = [
   { tier: 'low', scale: 0.85 },
   { tier: 'low', scale: 0.7 },
   { tier: 'low', scale: 0.55 },
+  { tier: 'minimal', scale: 0.7 },
+  { tier: 'minimal', scale: 0.55 },
 ];
 
 /** The render scales play may move between (any tier). */
@@ -82,6 +84,8 @@ export function initialRung(gpu: string, pixels: number): number {
   if (discrete(gpu)) return big ? 1 : 0;
   // Apple's own chips (WebGPU names only the maker; Safari's "Apple GPU" may be anything) are far above other integrated ones
   if (/apple m\d|webgpu apple/i.test(gpu)) return big ? 2 : 1;
+  // what was built into processors before about 2015
+  if (/\bhd graphics( [2-6]\d{3})?( |\)|,|$)|gma |radeon hd|mali-[4t]|adreno \(tm\) [345]/i.test(gpu)) return big ? 6 : 4;
   if (/intel|iris|uhd|apple|mali|adreno|powervr|radeon\(tm\)|vega \d+ graphics/i.test(gpu)) return big ? 4 : 2;
   return big ? 2 : 1;
 }
@@ -114,14 +118,16 @@ export class AutoQuality {
   private held = false; // too slow, but not because of the pixels: nothing left to settle
   private stalled = false; // the last frame took over 250 ms
 
-  constructor(start: number, private o: AutoOptions = AUTO_DEFAULTS) {
+  /** `pinned`: this tier was chosen by hand. It stays, and only the scale moves, no lower than `least`. */
+  constructor(start: number, private o: AutoOptions = AUTO_DEFAULTS, private readonly pinned: string | null = null, private readonly least = SCALES[SCALES.length - 1]) {
     this.rung = Math.min(Math.max(start, 0), LADDER.length - 1);
-    this.scale = LADDER[this.rung].scale;
+    this.scale = pinned ? 1 : LADDER[this.rung].scale;
     this.quietUntil = o.settleQuiet;
+    if (pinned) this.play();
   }
 
   get current(): Rung {
-    return { tier: LADDER[this.rung].tier, scale: this.scale };
+    return { tier: this.pinned ?? LADDER[this.rung].tier, scale: this.scale };
   }
 
   /** Settling has seen a full window at the current rung that held (the curtain may lift). */
@@ -186,17 +192,19 @@ export class AutoQuality {
       const why = `mean ${mean.toFixed(1)} ms, ${(missed * 100).toFixed(0)}% of the time in missed frames${gpuP90 ? `, GPU p90 ${gpuP90.toFixed(1)} ms` : ''}`;
       if (!this.playing) {
         const down = (isBad || this.marginal >= this.o.settleMarginal) && this.rung < LADDER.length - 1;
-        this.held = down && isBad && notPixels && LADDER[this.rung + 1].tier === LADDER[this.rung].tier;
+        // where the pixels are not to blame, only another tier helps
+        const cpu = isBad && notPixels, to = cpu ? LADDER.findIndex((r, i) => i > this.rung && r.tier !== LADDER[this.rung].tier) : this.rung + 1;
+        this.held = down && to < 0;
         if (down && !this.held) {
           this.failed.add(this.rung);
-          next = this.change(this.rung + 1, LADDER[this.rung + 1].scale, why, this.o.settleQuiet);
+          next = this.change(to, cpu ? this.scale : LADDER[to].scale, why, this.o.settleQuiet);
         } else if (this.good >= this.o.settleGood && this.rung > 0 && !this.failed.has(this.rung - 1) && gpuP90 > 0 && gpuP90 < this.o.upGpuMs) {
           // power to spare: try the next better rung, and come back if it fails
           next = this.change(this.rung - 1, LADDER[this.rung - 1].scale, why, this.o.settleQuiet);
         }
       } else if (isBad && !notPixels && this.bad >= this.o.badWindows) {
         const k = SCALES.indexOf(this.scale);
-        if (k >= 0 && k < SCALES.length - 1) {
+        if (k >= 0 && k < SCALES.length - 1 && SCALES[k + 1] >= this.least) {
           this.failedScale.add(this.scale);
           next = this.change(this.rung, SCALES[k + 1], why, this.o.cooldown);
         }

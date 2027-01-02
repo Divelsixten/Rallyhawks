@@ -124,7 +124,7 @@ export class Panels {
       events.on('damage', (e) => this.hinges.hit(e)),
       events.on('glass', (e) => { if (e.gone) this.shatter(e.pane); }),
       // a fence is no body of the physics: it tells by itself that the car ran through it
-      events.on('breakable', (e) => this.fence(e.pos)),
+      events.on('breakable', (e) => { if (!e.other) this.fence(e.pos); }),
       events.on('repair', () => this.repair()),
     ];
   }

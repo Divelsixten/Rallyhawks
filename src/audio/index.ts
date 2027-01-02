@@ -23,6 +23,7 @@ export async function startPlaygroundAudio(vehicle: Vehicle, carId: string, came
   });
   const [manifest, mix] = await Promise.all([get<AudioManifest>('manifest.json'), get<MixJson>('mix.json')]);
   const sys = new AudioSystem(manifest, mix, base);
+  sys.setPaused(true); // until the game says otherwise
   const car = new CarAudio(sys, vehicle, carId), rain = new WeatherAudio(sys, vehicle), pacenotes = new PacenotesAudio(sys);
 
   const unlock = () => {

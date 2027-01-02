@@ -126,4 +126,5 @@ export const FX_QUALITY: Record<string, FxQuality> = {
   high: { chipShadows: true, spray: 1 },
   medium: { chipShadows: false, spray: .8 },
   low: { chipShadows: false, spray: .6 },
+  minimal: { chipShadows: false, spray: .35 },
 };

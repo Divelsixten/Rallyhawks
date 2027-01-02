@@ -14,6 +14,8 @@ const { Fn, If, abs, dot, float, floor, fract, max, min, mix, reference, renderG
 export const CAR_LAYER = 1;
 /** What only the world's maps shall see sits here alone. Set along with layer 0: a shadow camera that sees layer 0 alone would take over the layers of the eye. */
 export const WORLD_ONLY = 2;
+/** What only the mirrors of the car shall see (rearMirrors.ts) sits on this layer alone. */
+export const REAR_LAYER = 4;
 /** The low sun flattens the ground, so a map needs less room upwards than across. */
 const FLAT = .5;
 /** How far towards the sun something can stand and still throw its shadow into the map (m). */

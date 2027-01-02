@@ -190,7 +190,7 @@ export class RallyAudio {
     };
     const off = [events.on('breakable', (e) => {
       // fences: crashAudio.ts
-      if (e.sound !== 'stone' || ctx.currentTime - this.broke < .07) return;
+      if (e.sound !== 'stone' || e.other || ctx.currentTime - this.broke < .07) return;
       this.broke = ctx.currentTime;
       knock(this.thuds, e.volume * .8, e.pitch);
     }), events.on('thump', (e) => e.from === 'joint' ? knock(this.thuds, .1 + .3 * e.strength, 1.3) : e.from === 'slab' ? knock(this.thuds, .25 + .6 * e.strength, .48) : knock(this.thuds, .2 + .5 * e.strength, .62))];

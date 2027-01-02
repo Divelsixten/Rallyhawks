@@ -5,7 +5,7 @@ type Point = { x: number; y: number; z: number };
 const NEAR = 60, STEP = 9, SURE = 1; // m: closer things always count as seen; between samples; the ground must stand this far above the line
 
 /** Whether the ground hides the point at height `top` (m) from `eye`. */
-function hidden(height: Height, eye: Point, x: number, top: number, z: number): boolean {
+export function hidden(height: Height, eye: Point, x: number, top: number, z: number): boolean {
   const dx = x - eye.x, dy = top - eye.y, dz = z - eye.z, n = Math.ceil(Math.hypot(dx, dz) / STEP);
   for (let i = 1; i < n; i++) {
     const t = i / n;

@@ -15,7 +15,7 @@ import type { N, V2, V3, V4 } from '../world/vegetation';
 import { weatherU, type Air } from '../world/weather';
 
 /** Streaks in a cloudburst, per tier. */
-const MANY: Record<string, number> = { high: 22000, medium: 16000, low: 11000 }, MOST = MANY.high;
+const MANY: Record<string, number> = { high: 22000, medium: 16000, low: 11000, minimal: 6000 }, MOST = MANY.high;
 /** Edge of the two boxes (m); the large one is a multiple of the small one, so that one clock serves both. */
 const NEAR = 12, FAR = 48, SPLASHES = 140;
 /** Seconds a splash lasts, and how long the eye gathers the light of a streak. */

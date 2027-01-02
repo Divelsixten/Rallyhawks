@@ -25,7 +25,7 @@ import { Look } from './look/look';
 import type { ConditionsJson } from './look/conditions';
 import { lampU } from './look/lamps';
 import { postU } from './look/post';
-import { QUALITY } from './look/quality';
+import { modest, pixelRatio, QUALITY } from './look/quality';
 import { AUTO_DEFAULTS, AutoQuality, discrete, initialRung } from './look/autoQuality';
 import { Fx } from './fx/fx';
 import type { FxJson } from './fx/config';
@@ -41,6 +41,7 @@ import { Glance } from './look/glance';
 import { Mirror } from './look/mirror';
 import { steady } from './look/steady';
 import { Horses } from './world/horses';
+import { buildAhead } from './look/ahead';
 import { showEverything } from './look/warm';
 import { soak, spareMirrors } from './look/wetLook';
 import { stirredBy } from './look/wetLight';
@@ -57,6 +58,8 @@ import { Tyres } from './car/tyres';
 import { WheelDamage } from './game/wheelDamage';
 import { carAxis } from './world/meadow';
 import { Forest } from './world/forest';
+import { RearMirrors } from './car/rearMirrors';
+import { SHAPE } from './car/shape';
 import { HerbField } from './world/herbs';
 import { GrassField } from './world/grass';
 import { PoppyField } from './world/poppies';
@@ -72,7 +75,7 @@ import { gloom } from './look/weatherLight';
 import { startPlaygroundAudio, type AudioHandle } from './audio';
 import { BootScreen } from './menu/bootScreen';
 import { MainMenu } from './menu/mainMenu';
-import { AVAILABLE_CARS, buildCarSummary, buildRouteSvg, isCarId, loadPrefs, readOdoMeters, STAGES, type CarId, type LaunchConfig, type RouteSvgData } from './menu/prefs';
+import { AVAILABLE_CARS, buildCarSummary, buildRouteSvg, isCarId, loadPrefs, readOdoMeters, savePrefs, STAGES, type CarId, type LaunchConfig, type QualityPref, type RouteSvgData } from './menu/prefs';
 import { WorkshopScene } from './menu/workshop';
 import { Field, gridPlace } from './net/field';
 import { buildPacenotes, PacenoteCaller } from './game/pacenotes';
@@ -80,14 +83,17 @@ import { buildPacenotes, PacenoteCaller } from './game/pacenotes';
 const params = new URLSearchParams(location.search);
 /** Longest wait behind the boot screen for auto quality to settle (ms). */
 const CURTAIN_MS = 14000;
-/** On an integrated GPU auto quality draws at most this many pixels per CSS pixel; all others get the full 2. */
-const AUTO_PIXEL_RATIO = 1.5;
 
 async function loadUint16(path: string): Promise<Uint16Array> {
   const r = await fetch(publicUrl(path));
   if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
   return new Uint16Array(await r.arrayBuffer());
 }
+
+/** What the stage needs besides the car: fetched while the player is in the menu, or else side by side while it is built. */
+const STAGE = ['data/altai-dem.bin', 'data/altai-horizon.bin', 'assets/village.glb', 'assets/cabin.webp', 'assets/driver.glb', 'assets/passenger.glb', 'assets/an2.glb', 'data/horses.bin',
+  ...['stonesRelief', 'hills', 'grass', 'twigs', 'stones', 'mountains', 'bark', 'sky', 'dust'].map((f) => `assets/${f}.webp`), 'assets/hills.bin'];
+const fetchStage = () => { for (const f of STAGE) prefetch(f); };
 
 async function main() {
   const boot = new BootScreen();
@@ -118,7 +124,9 @@ async function main() {
 
   document.body.classList.add('in-menu');
   boot.setProgress(0.66, 'Zündung · 3D-Werkstatt wird aufgebaut…', 0.94);
-  const workshop = new WorkshopScene(renderer);
+  const workshop = new WorkshopScene(renderer), ownCard = discrete(gpuName(renderer));
+  const show = (q: QualityPref) => workshop.setQuality(q === 'auto' ? null : q, pixelRatio(q === 'auto' ? null : q, ownCard));
+  show(prefs.quality);
   const summaries = AVAILABLE_CARS.map((id) => buildCarSummary(id, carMap[id], tuningJson));
   await Promise.all([workshop.setCar(carMap[prefs.carId], prefs.liveryIndex), workshop.furnish().catch((e) => console.warn('garage', e))]);
   workshop.orbit.snapToIntro();
@@ -149,6 +157,7 @@ async function main() {
         workshop.setDimmed(!cur.dimmed);
         return workshop.getLightsState();
       },
+      onQuality: show,
       onResetOrbit: () => workshop.orbit.resetGarage(),
       getLightsState: () => workshop.getLightsState(),
       onLaunch: (cfg) => {
@@ -161,8 +170,7 @@ async function main() {
     // Hold frontal VAZ-2108 headlight Match-Cut still for 3 seconds before gliding to the main angle
     setTimeout(() => workshop.orbit.releaseIntro(), 3000);
     // Warm browser HTTP cache for the Altai stage while the player browses the workshop
-    prefetch('data/altai-dem.bin');
-    prefetch('data/altai-horizon.bin');
+    fetchStage();
   });
 
   workshop.dispose();
@@ -180,6 +188,7 @@ async function runStage(
   routeSvg: RouteSvgData,
 ) {
   const carId = cfg.prefs.carId, car = cars[carId], { room } = cfg;
+  fetchStage();
   const stage = STAGES.find((s) => s.id === cfg.stageId) ?? STAGES[0];
   boot.showDossier({
     stage,
@@ -192,9 +201,8 @@ async function runStage(
   document.body.classList.toggle('no-debug', !showDebug);
 
   const qParam = params.get('quality');
-  const pinnedQuality = qParam && QUALITY[qParam]
-    ? qParam
-    : (cfg.prefs.quality !== 'auto' && QUALITY[cfg.prefs.quality] ? cfg.prefs.quality : null);
+  /** For checks: this tier and this scale, whatever the computer makes of it. */
+  const pinnedQuality = qParam && QUALITY[qParam] ? qParam : null;
 
   const [camCfg, rapier, conditions, fxCfg, demMeta, valleyDem, horizonDem, courseData] = await Promise.all([
     load<CameraData & { dof: DofJson }>('camera.json'),
@@ -217,7 +225,9 @@ async function runStage(
   scene.add(horses.group);
 
   // a village without its parked cars, a sky without clouds or painted twigs is no reason not to drive
-  const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e)), horses.load().catch((e) => console.warn('horses', e))]);
+  const [model, passenger, driver] = await Promise.all([loadCarModel(car),
+    Passenger.load(playground.course.points).catch((e) => (console.warn('passenger', e), null)), Driver.load().catch((e) => (console.warn('driver', e), null)),
+    playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e)), horses.load().catch((e) => console.warn('horses', e))]);
   boot.setProgress(0.76, 'Vegetation, Wetter & Shader werden vorbereitet…', 0.9);
   if (car.liveries.length > 0) {
     model.setLivery(car.liveries[cfg.prefs.liveryIndex % car.liveries.length]);
@@ -225,8 +235,7 @@ async function runStage(
   scene.add(model.root);
   dirtU.open.value = 1;
   const lean = new BodyLean(), dirt = new Dirt(), wipers = new Wipers();
-  const [passenger, driver] = model.seat ? await Promise.all([Passenger.load(playground.course.points).catch((e) => (console.warn('passenger', e), null)), Driver.load().catch((e) => (console.warn('driver', e), null))]) : [null, null];
-  for (const who of [passenger, driver]) if (who) model.board(who.root);
+  if (model.seat) for (const who of [passenger, driver]) if (who) model.board(who.root);
   const instruments = model.seat ? new Instruments() : null;
   if (instruments) model.board(instruments.root);
   const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, carId);
@@ -238,7 +247,7 @@ async function runStage(
   const tyres = new Tyres(tuning.massKg * 9.81 / 4), wheelDamage = new WheelDamage((['fl', 'fr', 'rl', 'rr'] as const).map((k) => { const [x, z, y] = car.wheel_pos_cm[k]; return { x: x / 100, y: y / 100, z: z / 100 }; }));
   vehicle.arcade = arcade;
   const sim = new Simulation(world, vehicle);
-  const field = room ? new Field({ room, rapier, world, vehicle, scene, cars, tuning: tuningJson, road: playground.road, ground: playground.heightAt }) : null;
+  const field = room ? new Field({ room, rapier, world, vehicle, scene, cars, tuning: tuningJson, road: playground.road, ground: playground.heightAt, soils: playground.soils, things: playground.things }) : null;
   if (room) {
     weather.set(room.session.weather, true);
     room.session.onWeather = (kind) => weather.set(kind);
@@ -272,6 +281,7 @@ async function runStage(
   // fences and stones scratch without denting
   const from = new THREE.Vector3();
   fxEvents.on('breakable', (e) => {
+    if (e.other) return;
     from.copy(vehicle.position).sub(e.pos).setY(0).normalize();
     beat(fromCar(vehicle, 3 + 5 * e.volume, from, { points: [e.pos], by: e.sound === 'stone' || e.sound === 'iron' ? e.sound : 'wood' }, e.pos));
   });
@@ -308,10 +318,13 @@ async function runStage(
   fxEvents.on('impact', (e) => { chase.triggerImpact(Math.min(e.speed / 60, 1.5)); passenger?.jolt(Math.min(e.speed / 60, 1)); driver?.jolt(Math.min(e.speed / 60, 1)); });
 
   fxEvents.on('thump', (e) => { if (!e.from) chase.triggerImpact(.15 + .3 * e.strength); });
-  fxEvents.on('breakable', (e) => { if (e.sound === 'stone' ) chase.triggerImpact(.2); });
+  fxEvents.on('breakable', (e) => { if (e.sound === 'stone' && !e.other) chase.triggerImpact(.2); });
 
   fxEvents.on('puddle', (e) => { if (e.wheel < 2 && e.strength > .2) chase.triggerImpact(.55 * e.strength); });
   const standing = (x: number, z: number): number => puddleAt(x, z);
+
+  // its sounds are fetched and made while the rest is built; it is silent until the boot screen goes
+  const sounds = startPlaygroundAudio(vehicle, car.sounds_like ?? carId, chase.camera, params, () => chase.inside).catch(() => null);
 
   const carEvents = new CarEvents();
   const { clock, recover, restart } = attachCircuit(sim, arcade, playground, () => {
@@ -328,9 +341,14 @@ async function runStage(
   };
 
   const gpu = gpuName(renderer);
-  if (!pinnedQuality && !discrete(gpu)) renderer.setPixelRatio(Math.min(devicePixelRatio, AUTO_PIXEL_RATIO));
-  const pixels = innerWidth * innerHeight * renderer.getPixelRatio() ** 2;
-  const auto = pinnedQuality ? null : new AutoQuality(initialRung(gpu, pixels), AUTO_DEFAULTS);
+  const chosenTier = (): string | null => pinnedQuality ?? (cfg.prefs.quality === 'auto' ? null : cfg.prefs.quality);
+  const ratio = () => pixelRatio(chosenTier(), discrete(gpu));
+  renderer.setPixelRatio(ratio());
+  /** Chosen by hand the tier stays, but on a slow computer its picture gets coarser here too. */
+  const judge = () => new AutoQuality(initialRung(gpu, innerWidth * innerHeight * ratio() ** 2), AUTO_DEFAULTS, chosenTier(), QUALITY[chosenTier() ?? '']?.least);
+  let auto = pinnedQuality ? null : judge();
+  /** The tier is still being looked for, behind the boot screen. */
+  const searching = !!auto && !auto.playing;
   const startTier = pinnedQuality ?? auto!.current.tier;
   const startScale = params.has('scale') ? Math.min(Math.max(Number(params.get('scale')) || 1, 0.25), 1) : (auto ? auto.current.scale : 1);
 
@@ -345,7 +363,8 @@ async function runStage(
   });
   look.setCondition('afternoon');
 
-  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), new Forest(playground.trees, look.quality.plants, playground.felling), playground.reeds, playground.deadwood, playground.village, playground.airfield];
+  const forest = new Forest(playground.trees, look.quality.plants, playground.felling);
+  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), forest, playground.reeds, playground.deadwood, playground.village, playground.airfield];
   scene.add(...plants.map((p) => p.group));
   steady(playground.group, ...plants.map((p) => p.group));
   for (const p of plants) soak(p.group);
@@ -368,6 +387,15 @@ async function runStage(
   // low plants and flying drops are too small to miss in the mirror
   const { heightAt } = playground, mirror = new Mirror(renderer, scene, WATER_Y, (x, z) => heightAt(x, z) < WATER_Y - .05, [...playground.dry, playground.reeds.models, fx.group, ...plants.slice(0, 3).map((p) => p.group)]);
   mirror.scale = look.quality.mirror;
+  // the car's own mirrors. What grows is only laid out where the camera looks; of the trees there are pictures behind it
+  const { seat } = model, behind = seat && SHAPE.mirrors ? new RearMirrors({ root: model.root, board: (o) => model.board(o), seat }, SHAPE.mirrors, [...plants.slice(0, 3).map((p) => p.group), playground.reeds.models, forest.models]) : null;
+  if (behind) {
+    behind.quality = look.quality.behind;
+    // those outside sit on the wings and are pushed in with them
+    for (const g of behind.glasses) if (g.of.name !== 'inside') dents?.add(g.mesh, model.root, false, 1, true);
+    fxEvents.on('impact', ({ hit }) => { if (hit) for (const g of behind.hit(hit.at, hit.kmh)) fxEvents.emit('mirror', { at: g.middle, pos: g.mesh.localToWorld(g.middle.clone()) }); });
+    fxEvents.on('repair', () => behind.repair());
+  }
 
   playground.setQuality(look.quality.plants);
   // these were built before the tier was known
@@ -381,6 +409,7 @@ async function runStage(
     rain.setQuality(name);
     windows?.setQuality(name);
     mirror.scale = q.mirror;
+    if (behind) behind.quality = q.behind;
   };
 
   const camState: CarState = {
@@ -403,10 +432,15 @@ async function runStage(
   glazing?.rehearse();
   spareMirrors(scene);
   stirredBy(playground.ripples);
-  const hideAgain = auto ? null : showEverything(scene); // auto quality has not chosen yet: see `lift`
-  look.render();
-  mirror.render(chase.camera, 1, look.freezeShadows, true);
-  glance.draw(look.post.scenePicture, true, true);
+  const hideAgain = searching ? null : showEverything(scene); // auto quality has not chosen yet: see `lift`
+  const paint = () => {
+    look.render();
+    mirror.render(chase.camera, 1, look.freezeShadows, true);
+    behind?.render(renderer, scene, chase.camera, true, look.freezeShadows, true);
+    glance.draw(look.post.scenePicture, true, true);
+  };
+  await buildAhead(renderer, paint);
+  paint();
   hideAgain?.();
 
   const controls = new Controls();
@@ -429,17 +463,19 @@ async function runStage(
   fxEvents.on('impact', (e) => pgHud.jolt(Math.min(e.speed / 70, 1.1)));
   const debugHud = new FrameHud(document.body, backend);
   const recorder = new Recorder(document.body, () => ({ backend, gpu, tier: look.qualityName, scale: look.scale, width: innerWidth, height: innerHeight, pixelRatio: renderer.getPixelRatio(), car: carId }));
+  let curtain = true;
   let audioHandle: AudioHandle | null = null;
+  const hush = () => audioHandle?.sys.setPaused(curtain || (pause.on && !field));
   let coDriverOn = cfg.prefs.coDriver;
   const pacenotes = new PacenoteCaller(buildPacenotes(playground.course, courseData), playground.course.length);
-  void startPlaygroundAudio(vehicle, car.sounds_like ?? carId, chase.camera, params, () => chase.inside).then((h) => {
+  void sounds.then((h) => {
     audioHandle = h;
     if (h) {
       h.sys.volumes.muted = cfg.prefs.muted;
       h.sys.volumes.master = cfg.prefs.masterVolume;
       h.sys.applyVolumes(false, false);
       h.pacenotes.enabled = coDriverOn;
-      h.sys.setPaused(pause.on && !field);
+      hush();
       field?.sound(h.sys);
     }
   }).catch(() => {});
@@ -470,6 +506,16 @@ async function runStage(
       audioHandle.sys.applyVolumes(false, false);
       return audioHandle.sys.volumes.muted;
     },
+    onQuality: pinnedQuality ? undefined : (q) => {
+      if (q === cfg.prefs.quality) return;
+      cfg.prefs.quality = q;
+      savePrefs(cfg.prefs);
+      auto = judge();
+      auto.play();
+      look.pixels = ratio();
+      look.setQuality(auto.current.tier, auto.current.scale);
+      rebuilt = stale = true;
+    },
     onToggleCoDriver: () => {
       coDriverOn = !coDriverOn;
       if (audioHandle) {
@@ -495,10 +541,11 @@ async function runStage(
     },
   });
 
+  if (room) room.session.onWeather = (kind) => { weather.set(kind); pauseMenu.setWeather(kind); };
   let windAt = 0;
   pause.attach(window);
   pause.watch((on) => {
-    audioHandle?.sys.setPaused(on && !field);
+    hush();
     if (on) audioHandle?.pacenotes.clear();
     if (on && document.pointerLockElement) document.exitPointerLock();
     if (on) mouse.on = false;
@@ -519,7 +566,9 @@ async function runStage(
       cameraName: chase.presetName,
       assistOn: vehicle.tractionAssist,
       weather: weather.kind,
+      weatherFixed: !!room && !room.session.over && !room.session.hosting,
       coDriverOn,
+      quality: cfg.prefs.quality,
     });
   });
 
@@ -545,16 +594,16 @@ async function runStage(
   document.addEventListener('visibilitychange', () => { stale = true; });
 
   // the boot screen stays until auto quality has found its tier: a change of tier builds shaders and stops the picture
-  let curtain = true;
-  if (auto) boot.setProgress(0.92, 'Grafikqualität wird abgestimmt…', 0.98);
+  if (searching) boot.setProgress(0.92, 'Grafikqualität wird abgestimmt…', 0.98);
   const lift = () => {
     curtain = false;
+    hush();
     auto?.play();
     boot.setProgress(1, 'Startlinie bereit', 1);
     boot.hide(true);
     field?.ready(clock);
   };
-  if (!auto) lift();
+  if (!searching) lift();
 
   /** GPU time of a recent frame (ms), 0 = the browser doesn't tell. */
   let gpuMs = 0;
@@ -568,6 +617,8 @@ async function runStage(
   };
   let rebuilt = false;
   let final = false; // the last frame behind the boot screen
+  /** Behind the boot screen shaders are asked for all at once, and nothing is drawn until they are built. */
+  let building = false, asked = false;
 
   let last = performance.now();
   const curtainEnd = last + CURTAIN_MS;
@@ -575,6 +626,7 @@ async function runStage(
     // the first frame may carry a time from before the loading ended: counted backwards, the car would stand still that long
     const frameMs = Math.max(0, now - last), dt = Math.min(frameMs / 1000, 0.05);
     last = now;
+    if (building) { requestAnimationFrame(tick); return; }
 
     recorder.begin(now);
     const workStart = performance.now();
@@ -591,6 +643,15 @@ async function runStage(
       if (stale) {
         chase.update(0, camState);
         look.update(0, sim.renderPos, innerWidth, innerHeight, chase.lens);
+        if (rebuilt) {
+          // another quality: build all of it now, while nobody drives
+          fx.warmup();
+          const hideAgain = showEverything(scene);
+          mirror.render(chase.camera, 0, look.freezeShadows, true);
+          look.render();
+          hideAgain();
+          rebuilt = false;
+        }
         look.render();
       }
       stale = false;
@@ -706,7 +767,7 @@ async function runStage(
       x: w.contactPoint.x, z: w.contactPoint.z, vx: vehicle.velocity.x, vz: vehicle.velocity.z,
       deep: Math.min(1, Math.max(0, (WATER_Y - w.contactPoint.y) / .2)), slip: Math.hypot(w.latSlipCms, w.longSlipCms) / 100, out: i % 2 ? 1 : -1,
     }]);
-    if (look.qualityName !== 'low') for (const [i, w] of vehicle.wheels.entries()) {
+    if (!modest(look.qualityName)) for (const [i, w] of vehicle.wheels.entries()) {
       const deep = w.inContact && w.surface !== 'water' ? puddleAt(w.contactPoint.x, w.contactPoint.z) : 0;
       if (deep > .004) paddles.push({ x: w.contactPoint.x, z: w.contactPoint.z, vx: vehicle.velocity.x, vz: vehicle.velocity.z, deep: Math.min(.3, deep * 5), slip: 0, out: i % 2 ? 1 : -1 });
     }
@@ -716,9 +777,19 @@ async function runStage(
     const renderStart = performance.now();
     lightning.update(dt);
     clouds.update(dt);
+    if (curtain && (rebuilt || final) && !asked) {
+      asked = building = true;
+      const back = final ? (fx.warmup(), showEverything(scene)) : null;
+      void buildAhead(renderer, paint).finally(() => { building = false; });
+      back?.();
+      requestAnimationFrame(tick);
+      return;
+    }
+    asked = false;
     // build every shader of the chosen tier now, not in the race when a thing first comes into view
     const built = rebuilt || final, hideAgain = final || (rebuilt && !curtain) ? (fx.warmup(), showEverything(scene)) : null;
     mirror.render(chase.camera, dt, look.freezeShadows, rebuilt || final);
+    behind?.render(renderer, scene, chase.camera, chase.inside, look.freezeShadows, !!built);
     rebuilt = false;
     recorder.done('mirror');
     look.render();

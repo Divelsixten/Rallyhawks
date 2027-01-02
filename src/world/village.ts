@@ -23,6 +23,9 @@ const LIME: Rgb[] = [[.76, .74, .68], [.72, .71, .67], [.5, .62, .68], [.72, .64
 const BOARDS: Rgb[] = [[.62, .47, .22], [.24, .4, .3], [.27, .42, .5], [.5, .3, .19], [.6, .57, .48]];
 const LOGS: Rgb[] = [[.46, .4, .35], [.55, .5, .46], [.38, .32, .28]];
 
+/** Parked vehicles and fences are drawn this far (m): beyond they are a few pixels in the haze. */
+const SHOWN = 380;
+
 export class Village {
   readonly group = new THREE.Group();
   readonly built: { x: number; z: number; r: number }[] = [];
@@ -34,6 +37,7 @@ export class Village {
   private readonly lots: { near: THREE.Mesh; far: THREE.Mesh; x: number; z: number; wide: number; top: number }[] = [];
   private readonly settled = new THREE.Vector3(Infinity, 0, 0);
   private reach = 80;
+  private readonly props: { mesh: THREE.Object3D; spots: Spot[] }[] = [];
   readonly fences: Fences;
 
   constructor(course: Course, private readonly height: (x: number, z: number) => number, roads: PathIndex[], private readonly detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
@@ -219,7 +223,12 @@ export class Village {
   }
 
   /** Adds the downloaded models; the village drives the same without them. */
-  async furnish(): Promise<void> { this.group.add(await loadProps(this.spots, this.detail)); }
+  async furnish(): Promise<void> {
+    const props = await loadProps(this.spots, this.detail);
+    this.props.push(...props.children.map((mesh) => ({ mesh, spots: this.spots.filter((s) => s.prop === mesh.name) })));
+    this.group.add(props);
+    this.settled.x = Infinity;
+  }
 
   /** Fence panels that lie on the ground. */
   get broken(): number { return this.fences.broken; }
@@ -240,6 +249,8 @@ export class Village {
       l.near.visible = Math.hypot(l.x - eye.x, l.z - eye.z) < this.reach;
       l.far.visible = !l.near.visible && inSight(this.height, eye, l.x, l.z, l.wide, l.top);
     }
+    for (const { mesh, spots } of this.props) mesh.visible = spots.some((s) => Math.hypot(s.x - eye.x, s.z - eye.z) < SHOWN && inSight(this.height, eye, s.x, s.z, 3, s.y + 4));
+    this.fences.hide(eye, SHOWN);
   }
 }
 
