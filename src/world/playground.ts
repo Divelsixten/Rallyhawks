@@ -104,6 +104,8 @@ export function poppyPatchAt(x: number, z: number): number {
 }
 
 interface BakedField {
+  /** Where guard rails stand. */
+  runs: RailRun[];
   /** Height per grid vertex (m). */
   grid: Float32Array;
   /** The same, lowered under the living soil: for the terrain mesh, and (less) for the car's body. */
@@ -138,17 +140,25 @@ function dataTexture(data: Uint8Array, filter: THREE.MagnificationTextureFilter)
 }
 
 /** Carve the roads into the survey and bake the masks: r road, g signed road distance, b dryness, a poppies. */
-function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks: PathIndex, { forks: paths, bridge, square }: Course, { cutting, forest, village, forks: ways }: CourseData): BakedField {
+function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks: PathIndex, course: Course, { cutting, forest, village, forks: ways }: CourseData): BakedField {
+  const { forks: paths, bridge, square } = course;
   // Graders and wheels have worn the open road into the steppe: earth banks of changing height line it. A bend has pushed
   // its earth outwards: a high wall there shows it from afar and catches a car, and the inside stays low.
+  // Where the ground falls away instead, there is no bank but a guard rail (rails.ts): never both.
   const bank = (x: number, z: number, h: number, road: Nearest, fork: Nearest) => {
     const d = road.dist - road.half, shut = (a: number, b: number) => 1 - sat((road.s - a) / 30) * sat((b - road.s) / 30);
     if (d < .9 || d > 13) return 0;
-    const open = shut(forest[0] - 30, forest[1] + 30) * shut(village[0] - 30, village[1] + 30) * sat((fork.dist - fork.half - 1) / 5) * sat((h - WATER_Y - 1) / 1.5) * (1 + .8 * (1 - shut(cutting[0], cutting[1])));
+    const open = shut(forest[0] - 30, forest[1] + 30) * shut(village[0] - 30, village[1] + 30) * sat((fork.dist - fork.half - 1) / 5) * sat((h - WATER_Y - 1) / 1.5) * (1 + .8 * (1 - shut(cutting[0], cutting[1]))) * (1 - behindRail(road.s, road.side));
     const sharp = sat(Math.abs(road.bend) / .045), outer = road.side * road.bend < 0;
-    const high = (.4 + 1.2 * sat(noise(x / 34 + road.side * 7, z / 34) * 2 - .55)) * (outer ? 1 : 1 - .65 * sharp) + (outer ? 1.15 * sharp : 0);
+    const high = (.7 + 1.2 * sat(noise(x / 34 + road.side * 7, z / 34) * 2 - .55)) * (outer ? 1 : 1 - .65 * sharp) + (outer ? 1.15 * sharp : 0);
     return open * ease(sat((d - .9) / 3)) * ease(sat((13 - d) / 8)) * high;
   };
+  // The survey is smooth below 20 m. Hummocks give the open steppe some life under the wheels.
+  const bumpy = (x: number, z: number) => { const h = raw(x, z); return h + ((noise(x / 13, z / 13) - .5) * .45 + (noise(x / 37, z / 37) - .5) * 1.1) * sat(h / 3); };
+  const cut = (x: number, z: number, road: Nearest, fork: Nearest) => carve(carve(bumpy(x, z), fork, 9), road, 16);
+  const runs = railRuns(course, forest, (x, z) => cut(x, z, main.nearest(x, z), forks.nearest(x, z))), { length } = course;
+  /** 0 .. 1 over the 14 m before a rail begins. */
+  const behindRail = (s: number, side: number) => runs.reduce((k, r) => r.side === side ? Math.max(k, ...[s, s + length].map((q) => ease(sat(1 - Math.max(r.from - q, q - r.to) / 14)))) : k, 0);
   const n = HEIGHT_RES, woods = paths.map((p) => new PathIndex([p], false));
   const grid = new Float32Array(n * n), bed = new Float32Array(n * n), body = new Float32Array(n * n), edge = new Float32Array(n * n), inside = new Float32Array(n * n), shaded = new Float32Array(n * n);
   const mask = new Uint8Array(n * n * 4);
@@ -156,12 +166,9 @@ function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = gridToWorld(i), z = gridToWorld(j), k = i + j * n;
     const road = main.nearest(x, z), fork = forks.nearest(x, z);
-    // The survey is smooth below 20 m. Hummocks give the open steppe some life under the wheels.
-    let h = raw(x, z);
-    h += ((noise(x / 13, z / 13) - .5) * .45 + (noise(x / 37, z / 37) - .5) * 1.1) * sat(h / 3);
     // under the bridge the shore falls away to the lake bed
     const open = sat(Math.min(road.s - bridge[0], bridge[1] - road.s) / 2.5), wet = open > 0 && road.dist < 20;
-    h = wet ? blend(carve(h, road, 16), Math.min(h, WATER_Y - .5), open) : carve(carve(h, fork, 9), road, 16);
+    let h = wet ? blend(carve(bumpy(x, z), road, 16), Math.min(bumpy(x, z), WATER_Y - .5), open) : cut(x, z, road, fork);
     h += bank(x, z, h, road, fork);
     grid[k] = h;
     const under = wet ? 0 : sinkAt(Math.min(road.dist, fork.dist));
@@ -203,7 +210,7 @@ function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks
     heights[4 * k + 3] = 255;
   }
   return {
-    grid, bed, body, inside, edge, wood: shaded, normals: gridNormals(grid), minY, maxY,
+    runs, grid, bed, body, inside, edge, wood: shaded, normals: gridNormals(grid), minY, maxY,
     heightTex: dataTexture(heights, THREE.NearestFilter),
     maskTex: dataTexture(mask, THREE.LinearFilter),
   };
@@ -312,6 +319,8 @@ export interface Playground {
   village: Village;
   /** Signs and posts by the road that the car knocks over. */
   marks: Fences;
+  /** Where guard rails stand. */
+  runs: RailRun[];
   airfield: Airfield;
   /** Where fences stand: they have no colliders. */
   fenced: { x: number; z: number }[];
@@ -393,8 +402,8 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const village = new Village(course, heightAt, [main, forks], detail, rapier, world);
   const airfield = new Airfield(soil.track, heightAt, detail, rapier, world);
   tread(baked.maskTex, [...village.worn, ...airfield.worn]);
-  const wayside = new Wayside(course, dem.course, heightAt, [main, forks], detail, rapier, world);
-  const runs = railRuns(course, forest, heightAt), rails = new Rails(course, runs, heightAt, [forks], detail, rapier, world);
+  const wayside = new Wayside(course, dem.course, heightAt, [main, forks], detail, rapier, world, railed(baked.runs, course.length));
+  const { runs } = baked, rails = new Rails(course, runs, heightAt, [forks], detail, rapier, world);
   const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
   for (const t of trees) if (!t.solid) nearby.tree(t);
   whenHills((h) => { trees.push(...hillTrees(h, HALF_WORLD, heightAt)); });
@@ -432,7 +441,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   setPuddles((x, z) => soils.water(x, z, weather.puddles));
   soak(group);
   return {
-    group, boulders, things: { tree: [felling], fence: [village.fences, wayside.fences, scenery.marks], stone: [boulders] }, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, marks: scenery.marks, fenced: [...village.fences.line, ...wayside.fences.line, ...scenery.marks.line], surfaceAt, heightAt,
+    group, boulders, things: { tree: [felling], fence: [village.fences, wayside.fences, scenery.marks], stone: [boulders] }, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, marks: scenery.marks, runs, fenced: [...village.fences.line, ...wayside.fences.line, ...scenery.marks.line], surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
