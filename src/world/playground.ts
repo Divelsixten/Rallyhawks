@@ -185,9 +185,13 @@ function bakeField(raw: (x: number, z: number) => number, main: PathIndex, forks
     let e = edge[k] = Math.min(profile(road), Math.hypot(x - square.x, z - square.z) < 95 ? Math.max(OPEN, Math.min(profile(fork), OPEN + 1.6 * Math.max(0, away))) : profile(fork), 99);
     // where small plants line the forest road the tall grass keeps its distance
     const lined = (from: number, to: number) => ease(sat((from - forest[0] - 15) / 8)) * ease(sat((forest[1] - 15 - to) / 8));
-    if (e > EDGE && road.dist < SOIL_HALF + 4 && e === profile(road)) e = EDGE + Math.max(0, e - EDGE - 1.7 * lined(road.s, road.s));
-    else if (e > EDGE && fork.dist < SOIL_HALF + 4) e = EDGE + Math.max(0, e - EDGE - 1.7 * Math.max(...ways.map((w, i) => woods[i].nearest(x, z).dist === fork.dist ? lined(w.from, w.to) : 0)));
+    let lining = 0;
+    if (e > EDGE && road.dist < SOIL_HALF + 4 && e === profile(road)) lining = lined(road.s, road.s);
+    else if (e > EDGE && fork.dist < SOIL_HALF + 4) lining = Math.max(...ways.map((w, i) => woods[i].nearest(x, z).dist === fork.dist ? lined(w.from, w.to) : 0));
+    if (e > EDGE) e = EDGE + Math.max(0, e - EDGE - 1.7 * lining);
+    // the road there is forest earth: just enough is left for the tall grass to see, and no gravel lies beside the living soil
     let r = ease(1 - sat((e - EDGE) / SHOULDER_WIDTH));
+    r = blend(r, Math.min(r, .08), lining);
     let side = road.side;
     // The shore is bare gravel like the road, without its ruts.
     const beach = 1 - ease(sat((h - WATER_Y - .35 - noise(x / 9, z / 9) * .5) / .7));

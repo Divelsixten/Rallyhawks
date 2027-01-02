@@ -127,6 +127,8 @@ export interface CarTuning {
   length: number;
   width: number;
   height: number;
+  /** Top of the roof of the drawn car above the ground (m): what it lies on when it has rolled over. */
+  roof: number;
 }
 
 type Json = Record<string, unknown>;
@@ -204,6 +206,7 @@ export function loadCarTuning(tuningJson: Json, carJson: Json, id: string): CarT
     length: (carJson.length_cm as number) / 100,
     width: (carJson.width_cm as number) / 100,
     height: (carJson.height_cm as number) / 100,
+    roof: (carJson.roof_cm as number | undefined ?? (carJson.height_cm as number) * .96) / 100,
   };
   if (!(t.finalDrive > 0)) {
     // final drive from the redline top speed (UE ApplyTuningToComponents)

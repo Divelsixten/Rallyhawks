@@ -45,11 +45,13 @@ export function shop(m: Mesher, w: number, d: number, deep: number): void {
   const h = 2.95, blue: Rgb = [.17, .33, .4];
   house(m, { w, d, h, wall: 'plaster', roof: 'slate', tint: [.73, .68, .54], trim: blue, front: 'long', porch: 'back', deep, fine: true });
   m.at(0, 0, d / 2, 0, () => {
-    m.box(0, h + .16, .16, 5.2, .74, .06, PAINT, blue);
+    // before the eaves, which would hide the upper half of it, on two irons over the porch roof
+    m.box(0, h + .17, .6, 5.2, .74, .06, PAINT, blue);
+    for (const x of [-2.3, 2.3]) m.box(x, h - .1, .3, .05, .05, .6, TIN, [.3, .28, .25], 'z');
     [...'МАГАЗИН'].forEach((c, i) => {
       for (const [x0, y0, x1, y1] of LETTERS[c]) {
         const a = .46, b = .54, dx = (x1 - x0) * a, dy = (y1 - y0) * b;
-        m.at((i - 3) * .7 + ((x0 + x1) / 2 - .5) * a, h - .11 + (y0 + y1) / 2 * b, .2, 0, () => m.box(0, 0, 0, Math.hypot(dx, dy) + .08, .1, .03, PAINT, [.9, .87, .77]), 0, Math.atan2(dy, dx));
+        m.at((i - 3) * .7 + ((x0 + x1) / 2 - .5) * a, h - .1 + (y0 + y1) / 2 * b, .64, 0, () => m.box(0, 0, 0, Math.hypot(dx, dy) + .08, .1, .03, PAINT, [.9, .87, .77]), 0, Math.atan2(dy, dx));
       }
     });
     // two steps, as wide as the porch, and its roof on thin posts

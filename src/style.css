@@ -1415,7 +1415,7 @@ body.garage-dragging #app canvas { cursor: grabbing; }
 }
 
 @media (max-height: 560px) {
-  .rh-copy, .rh-footnote { display: none; }
+  .rh-copy, .rh-footnote, .rh-orbit-hint { display: none; }
 }
 
 /* Garage layout: slim left/right edges, open center canvas for 360° pointer drag */
@@ -1975,4 +1975,29 @@ body.garage-dragging #app canvas { cursor: grabbing; }
   font-size: 15px;
   font-weight: 500;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+/* Phones and narrow windows: one column, and nothing beside or on top of anything else */
+@media (max-width: 640px) {
+  .rh-meta, .rh-orbit-hint { display: none; }
+  .rh-stage { align-items: flex-start; }
+  #rh-menu[data-view='garage'] .rh-stage { align-items: safe flex-end; }
+  #rh-menu[data-view='garage'] .rh-scrim { background: linear-gradient(180deg, rgba(12, 13, 12, 0.74), rgba(12, 13, 12, 0.5) 60%, rgba(12, 13, 12, 0.78)); }
+  .rh-garage-layout { flex-direction: column; align-items: stretch; gap: 16px; }
+  .rh-garage-left, .rh-garage-right { width: 100%; }
+  .rh-garage-left .rh-car-list { flex-direction: row; flex-wrap: wrap; gap: 6px 24px; }
+  .rh-garage-left .rh-specs-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rh-garage-right { align-items: stretch; text-align: left; }
+  .rh-garage-right .rh-toggle { justify-content: space-between; width: 100%; }
+
+  .pause-shell { flex-direction: column; justify-content: flex-start; gap: 20px; padding: 24px; overflow: hidden auto; }
+  .pause-left, .pause-right { overflow: visible; max-width: none; flex: none; }
+  .pause-rule { width: 100%; margin: 14px 0; }
+  .pause-hint { display: none; }
+  .pause-right { align-items: stretch; text-align: left; }
+  .pause-right > :first-child, .pause-right > [hidden] + * { margin-top: 0; }
+  .pause-detail { max-width: none; }
+  .pause-opts { align-items: stretch; }
+  .pause-opts .pause-opt { justify-content: space-between; }
+  .pause-weather { justify-content: flex-start; }
 }
