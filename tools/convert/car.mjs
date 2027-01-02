@@ -71,7 +71,7 @@ scene.traverse((node) => {
   }
 });
 
-lightCabin(groups);
+await lightCabin(groups);
 
 const middle = (list) => [0, 1, 2].map((a) => (Math.min(...list.map((p) => p[a])) + Math.max(...list.map((p) => p[a]))) / 2);
 const tag = Object.fromEntries(Object.entries(bounds).map(([k, v]) => [k, middle(v)]));

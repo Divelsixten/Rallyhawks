@@ -1,7 +1,9 @@
 // The instruments in front of the driver: speed, water, revs and oil on faces drawn sharp, with needles that have some
-// weight, and the red display beside them with the gear and the lap time. They sit just in front of the model's own.
+// weight, and the red display beside them with the gear and the lap time. They sit just in front of the model's own. The Lancia has the
+// white figures of 1970, two small needles more, and a speedometer that counts the kilometres.
 import * as THREE from 'three/webgpu';
-import { mix, texture, vec3 } from 'three/tsl';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { attribute, mix, texture, vec3 } from 'three/tsl';
 import { lampU } from '../look/lamps';
 import type { N, V3 } from '../world/vegetation';
 import { SHAPE, type Dial } from './shape';
@@ -10,7 +12,9 @@ export interface CarState { kmh: number; rpm: number; load: number; gear: number
 
 /** Needles start at half past seven and sweep three quarters of the circle. */
 const START = Math.PI * 1.25, SWEEP = Math.PI * 1.5;
-const FACE = 512, CREAM = '#e9e2c8', ORANGE = '#d8401f';
+const FACE = 512, CREAM = '#e9e2c8', ORANGE = '#d8401f', WHITE = '#f1efe6';
+/** The small ones of the Lancia only have the upper quarter of the circle. */
+const sweepOf = (d: Dial): [number, number] => d.marks && d.r < .03 ? [Math.PI * .77, Math.PI * .54] : [START, SWEEP];
 
 /** A needle with some weight: it swings a little past what it shows. */
 export class Needle {
@@ -31,9 +35,12 @@ export class Needle {
 export class Engine {
   water = 62;
   oil = 0;
+  /** The oil warms up later than the water and gets hotter. */
+  oilTemp = 58;
   step(dt: number, s: CarState): void {
     const aim = 84 + 16 * s.load * Math.min(1, s.rpm / 6000) - 6 * Math.min(1, s.kmh / 120);
     this.water += (aim - this.water) * (1 - Math.exp(-dt / 45));
+    this.oilTemp += (this.water + 14 * s.load * Math.min(1, s.rpm / 6000) + 4 - this.oilTemp) * (1 - Math.exp(-dt / 70));
     this.oil = s.rpm < 100 ? 0 : Math.min(6.4, 1.1 + s.rpm / 1000 * .95 - (this.water - 80) * .02);
   }
 }
@@ -55,29 +62,36 @@ export class Instruments {
       m.emissiveNode = (texture(map).rgb as unknown as V3).mul(mix(vec3(glow), vec3(.62, .5, .3), dash));
       return m;
     };
-    const red = new THREE.MeshStandardNodeMaterial({ color: 0xc2210c, roughness: .6, emissive: 0x5a0d02 }), black = new THREE.MeshStandardNodeMaterial({ color: 0x0b0b0b, roughness: .5 });
-    red.emissiveNode = mix(vec3(.1, .004, .0006), vec3(.85, .07, .015), dash) as unknown as V3;
+    // the blades shine, their caps do not (the colour says which)
+    const blades = (colour: number, by: V3) => {
+      const m = new THREE.MeshStandardNodeMaterial({ color: colour, roughness: .55 }), on = (attribute('aBlade', 'float') as unknown as N);
+      m.colorNode = mix(vec3(.0033), vec3(...new THREE.Color(colour).toArray()), on) as unknown as V3;
+      m.emissiveNode = by.mul(on) as unknown as V3;
+      return m;
+    };
+    const red = blades(0xc2210c, mix(vec3(.1, .004, .0006), vec3(.85, .07, .015), dash) as unknown as V3), white = blades(0xefeadb, mix(vec3(.1), vec3(.7, .6, .4), dash) as unknown as V3);
     const { dials, dialLean: LEAN } = SHAPE;
     for (const dial of dials) {
       const g = new THREE.Group(), out = new THREE.Vector3(-Math.cos(LEAN), Math.sin(LEAN), 0), right = new THREE.Vector3(0, 0, 1);
       g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, new THREE.Vector3().crossVectors(out, right), out));
       g.position.fromArray(dial.at);
-      const map = new THREE.CanvasTexture(face(dial));
+      const map = new THREE.CanvasTexture(dial.marks ? face1970(dial) : face(dial));
       map.colorSpace = THREE.SRGBColorSpace;
       map.anisotropy = 8;
       const disc = new THREE.Mesh(new THREE.CircleGeometry(dial.r, 48), lit(map, .16));
       disc.position.z = .0012;
       // flat blade with a ridge, a counterweight and a cap over the axle
-      const long = dial.r * .8, w = dial.r * .035, blade = new THREE.BufferGeometry(), back = -dial.r * .2;
+      const slim = dial.marks ? .8 : 1, long = dial.r * (dial.marks ? .84 : .8), w = dial.r * .035 * slim, blade = new THREE.BufferGeometry(), back = -dial.r * .2;
       blade.setAttribute('position', new THREE.Float32BufferAttribute([-w * 1.4, back, 0, 0, back, w, w * 1.4, back, 0, w * .35, long, 0, 0, long, w * .3, -w * .35, long, 0], 3));
       blade.setIndex([0, 1, 4, 0, 4, 5, 1, 2, 3, 1, 3, 4]);
       blade.computeVertexNormals();
-      const pivot = new THREE.Group(), cap = new THREE.Mesh(new THREE.CylinderGeometry(dial.r * .1, dial.r * .12, .0022, 20).rotateX(Math.PI / 2), black);
+      const says = (g: THREE.BufferGeometry, v: number) => g.setAttribute('aBlade', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(v), 1));
+      const pivot = new THREE.Group(), cap = new THREE.CylinderGeometry(dial.r * .1, dial.r * .12, .0022, 20).rotateX(Math.PI / 2).toNonIndexed().deleteAttribute('uv');
       pivot.position.z = .0034;
-      pivot.add(new THREE.Mesh(blade, red), cap);
+      pivot.add(new THREE.Mesh(mergeGeometries([says(blade.toNonIndexed(), 1), says(cap, 0)]), dial.marks && dial.r > .03 ? white : red));
       g.add(disc, pivot);
       this.root.add(g);
-      this.needles.push({ pivot, dial, needle: dial.name === 'water' ? new Needle(9, 6) : new Needle(420, 27) });
+      this.needles.push({ pivot, dial, needle: /water|fuel|oilTemp/.test(dial.name) ? new Needle(9, 6) : new Needle(420, 27) });
     }
     this.screen.width = 384;
     this.screen.height = 112;
@@ -101,8 +115,8 @@ export class Instruments {
     this.engine.step(dt, s);
     if (!visible) return;
     const { time: t, engine } = this, shake = Math.sin(t * 71) * Math.sin(t * 43 + 1) * (.25 + s.rpm / 9000);
-    const now: Record<string, number> = { speed: Math.abs(s.kmh) + shake * 1.1, water: engine.water, revs: s.rpm / 100 + shake * .7, oil: engine.oil + shake * .06 };
-    for (const { pivot, needle, dial } of this.needles) pivot.rotation.z = START - Math.PI / 2 - SWEEP * needle.step(dt, Math.min(1.02, Math.max(-.01, (now[dial.name] - dial.from) / (dial.to - dial.from))));
+    const now: Record<string, number> = { speed: Math.abs(s.kmh) + shake * 1.1, water: engine.water, revs: s.rpm / 100 + shake * .7, oil: engine.oil + shake * .06, oilTemp: engine.oilTemp, fuel: .72 + .03 * Math.sin(t * .9) * Math.min(1, s.kmh / 40) };
+    for (const { pivot, needle, dial } of this.needles) { const [start, sweep] = sweepOf(dial); pivot.rotation.z = start - Math.PI / 2 - sweep * needle.step(dt, Math.min(1.02, Math.max(-.01, (now[dial.name] - dial.from) / (dial.to - dial.from)))); }
     this.write(s.gear < 0 ? 'R' : s.gear === 0 ? 'N' : String(s.gear), s.lap);
   }
 
@@ -135,6 +149,70 @@ function segments(g: CanvasRenderingContext2D, c: string, x: number, y: number, 
   bar(on.includes('b'), x + w - t, y + t, t, m - 1.5 * t);
   bar(on.includes('e'), x, y + m + t / 2, t, m - 1.5 * t);
   bar(on.includes('c'), x + w - t, y + m + t / 2, t, m - 1.5 * t);
+}
+
+/** White figures on slate, as Veglia made them. */
+function face1970(d: Dial): HTMLCanvasElement {
+  const canvas = document.createElement('canvas'), big = d.r > .03, size = big ? 2 * FACE : FACE, R = size / 2, [start, sweep] = sweepOf(d);
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext('2d')!, angle = (v: number) => -(start - sweep * (v - d.from) / (d.to - d.from));
+  const dark = g.createRadialGradient(R, R * .8, R * .1, R, R, R);
+  dark.addColorStop(0, '#24282b');
+  dark.addColorStop(1, '#141618');
+  g.fillStyle = dark;
+  g.fillRect(0, 0, size, size);
+  g.translate(R, R);
+  const arc = (r: number, from: number, to: number, wide: number, colour: string) => { g.strokeStyle = colour; g.lineWidth = wide * R; g.beginPath(); g.arc(0, 0, r * R, from, to); g.stroke(); };
+  const write = (text: string, x: number, y: number, high: number, colour = WHITE, weight = 600, font = '"Helvetica Neue", Helvetica, Arial, sans-serif', widest?: number) => { g.fillStyle = colour; g.font = `${weight} ${high * R}px ${font}`; g.fillText(text, x * R, y * R, widest && widest * R); };
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  if (d.red) arc(big ? .9 : .84, angle(d.red[0]), angle(d.red[1]), big ? .07 : .13, '#d3261c');
+  if (!big) arc(.9, angle(d.from), angle(d.to), .025, WHITE);
+  const count = Math.round((d.to - d.from) / d.step) * d.minor;
+  for (let i = 0; i <= count; i++) {
+    const main = i % d.minor === 0, a = angle(d.from + i * d.step / d.minor), c = Math.cos(a) * R, s = Math.sin(a) * R, inner = big ? main ? .8 : .87 : main ? .72 : .8;
+    g.strokeStyle = WHITE;
+    g.lineWidth = R * (big ? main ? .024 : .01 : main ? .05 : .025);
+    g.beginPath();
+    g.moveTo(c * .945, s * .945);
+    g.lineTo(c * inner, s * inner);
+    g.stroke();
+    if (main) { const far = big ? .645 : .5; write(d.marks![i / d.minor], Math.cos(a) * far, Math.sin(a) * far, big ? .155 : .24); }
+  }
+  if (!big) {
+    // the needle turns about the middle; its foot is covered, the name stands below
+    write(d.unit, 0, .36, .2, WHITE, 600, undefined, 1.25);
+    write('VEGLIA', 0, .64, .12, '#a9aaa6', 500);
+  } else if (d.name === 'speed') {
+    write('km/h', 0, -.27, .1);
+    write('VEGLIA BORLETTI', 0, .66, .05, '#a9aaa6', 500);
+    // the two counters: all the way, and today's
+    const drums = (figures: string, y: number, high: number, last: boolean) => {
+      const w = high * .66, x0 = -figures.length * w / 2;
+      g.fillStyle = '#050505';
+      g.fillRect((x0 - .02) * R, (y - high / 2 - .02) * R, (figures.length * w + .04) * R, (high + .04) * R);
+      [...figures].forEach((f, i) => {
+        const light = last && i === figures.length - 1, x = x0 + i * w, drum = g.createLinearGradient(0, (y - high / 2) * R, 0, (y + high / 2) * R);
+        for (const [at, c] of light ? [[0, '#8d8a80'], [.5, '#ece8dc'], [1, '#8d8a80']] as const : [[0, '#090909'], [.5, '#2b2c2d'], [1, '#090909']] as const) drum.addColorStop(at, c);
+        g.fillStyle = drum;
+        g.fillRect((x + .006) * R, (y - high / 2) * R, (w - .012) * R, high * R);
+        write(f, x + w / 2, y + .008, high * .82, light ? '#b3201a' : WHITE);
+      });
+    };
+    drums('47312', .3, .15, false);
+    drums('0186', .5, .12, true);
+  } else {
+    write(d.unit, 0, -.3, .1);
+    write('RPM × 100', 0, .3, .075);
+    write('VEGLIA BORLETTI', 0, .66, .05, '#a9aaa6', 500);
+    // the badge at its foot
+    g.fillStyle = '#9c1f5a';
+    g.beginPath();
+    g.roundRect(-.13 * R, .41 * R, .26 * R, .12 * R, .03 * R);
+    g.fill();
+    write('HF', 0, .474, .1, WHITE, 800);
+  }
+  return canvas;
 }
 
 function face(d: Dial): HTMLCanvasElement {
