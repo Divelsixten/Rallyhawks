@@ -470,7 +470,17 @@ function onPane(glass: THREE.Mesh): (p: THREE.Vector3) => Pane | null {
     const [a, b, c] = [0, 1, 2].map((k) => index ? index.getX(i + k) : i + k), v = mid(a, b, c), t = new THREE.Triangle(...[a, b, c].map((k) => new THREE.Vector3().fromBufferAttribute(at, k).applyMatrix4(glass.matrixWorld)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]);
     if (t.getArea() > 1e-7) all.push({ t, plane: t.getPlane(new THREE.Plane()), pane: paneAt(v.x, v.y, v.z) });
   }
-  return (p) => all.find(({ t, plane }) => Math.abs(plane.distanceToPoint(p)) < .03 && t.containsPoint(plane.projectPoint(p, q)))?.pane ?? null;
+  // almost no point of the car is near a pane: a box round each (with its 3 cm and a hair) settles that
+  const boxes = new Float64Array(all.length * 6), reach = .0301;
+  all.forEach(({ t }, i) => { for (const [k, axis] of (['x', 'y', 'z'] as const).entries()) { boxes[6 * i + k] = Math.min(t.a[axis], t.b[axis], t.c[axis]) - reach; boxes[6 * i + 3 + k] = Math.max(t.a[axis], t.b[axis], t.c[axis]) + reach; } });
+  return (p) => {
+    for (let i = 0, o = 0; i < all.length; i++, o += 6) {
+      if (p.x < boxes[o] || p.y < boxes[o + 1] || p.z < boxes[o + 2] || p.x > boxes[o + 3] || p.y > boxes[o + 4] || p.z > boxes[o + 5]) continue;
+      const { t, plane, pane } = all[i];
+      if (Math.abs(plane.distanceToPoint(p)) < .03 && t.containsPoint(plane.projectPoint(p, q))) return pane;
+    }
+    return null;
+  };
 }
 
 /** For every triangle of `mesh` the window it goes with: those of small pieces that lie on one for the most part. A seal runs all round it and stays; a sticker may be as wide as the glass, like the sun strip. */

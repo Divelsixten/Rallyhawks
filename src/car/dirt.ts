@@ -3,10 +3,11 @@
 // paint and tyres is further down, on the windows in windscreen.ts.
 import * as THREE from 'three/webgpu';
 import { attribute, cameraWorldMatrix, cross, dFdx, dFdy, float, Fn, fwidth, If, materialColor, materialMetalness, materialNormal, materialRoughness, max, mix, normalize, positionView, pow, reflect, saturate, select, smoothstep, step, texture, transformNormalToView, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { fill as paint } from '../look/painter';
 import { uniform } from '../look/shared';
 import { U } from '../look/uniforms';
 import { puddleAt } from '../world/puddles';
-import { mulberry32, noise } from '../world/relief';
+import { mulberry32 } from '../world/relief';
 import type { N, V2, V3, V4 } from '../world/vegetation';
 import { skyAt } from '../world/sky';
 import { weather } from '../world/weather';
@@ -156,7 +157,6 @@ function show(d: Dirt): void {
   dirtU.kept.value.set(d.kept.dust, d.kept.mud, d.rust);
 }
 
-const SIZE = 512;
 let picture: THREE.DataTexture | null = null;
 /**
  * Splashes, repeating. red: mud, green: a cloudy film, blue: round drops. Each splash has its own height in red and blue:
@@ -164,37 +164,13 @@ let picture: THREE.DataTexture | null = null;
  */
 export function splashes(): THREE.DataTexture {
   if (picture) return picture;
-  const r = mulberry32(911), px = new Uint8Array(SIZE * SIZE * 4), at = (x: number, y: number) => 4 * ((x & (SIZE - 1)) + (y & (SIZE - 1)) * SIZE);
-  const blob = (channel: number, x: number, y: number, size: number, rank: number, long: number, turn: number, rough: number) => {
-    const reach = Math.ceil(size * long * 1.9), c = Math.cos(turn), s = Math.sin(turn), p1 = r() * 7, p2 = r() * 7, p3 = r() * 7;
-    for (let j = -reach; j <= reach; j++) for (let i = -reach; i <= reach; i++) {
-      const u = (i * c + j * s) / long, v = -i * s + j * c, a = Math.atan2(v, u), edge = 1 + rough * (Math.sin(a * 3 + p1) * .5 + Math.sin(a * 5 + p2) * .35 + Math.sin(a * 9 + p3) * .2), d = Math.hypot(u, v) / (size * edge);
-      if (d > 1.5) continue;
-      const k = at(Math.round(x) + i, Math.round(y) + j) + channel, h = rank * (1 - .55 * d * d * .6);
-      px[k] = Math.max(px[k], Math.round(255 * sat(h)));
-    }
-  };
-  for (let i = 0; i < 3600; i++) {
-    const big = r() ** 6, x = r() * SIZE, y = r() * SIZE, size = .8 + big * 8, rank = .25 + .75 * r();
-    blob(0, x, y, size, rank, 1 + r() * .5, r() * Math.PI, .35);
-    // a big one has thrown small ones about
-    if (big > .25) for (let k = 0; k < 7; k++) { const a = r() * 6.3, far = size * (1.3 + r() * 1.6); blob(0, x + Math.cos(a) * far, y + Math.sin(a) * far, .8 + r() * 1.6, rank * (.8 + r() * .2), 1 + r(), a, .1); }
-  }
-  for (let i = 0; i < 1500; i++) blob(2, r() * SIZE, r() * SIZE, 1 + r() ** 4 * 5.5, .2 + .8 * r(), 1 + r() * .25, Math.PI / 2, .08);
-  // clouds that meet at the border: four copies blended
-  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-    const u = x / SIZE, v = y / SIZE, cloud = (a: number, b: number) => noise(a / 70, b / 70) * .5 + noise(a / 22, b / 22) * .3 + noise(a / 7, b / 7) * .2;
-    const n = (cloud(x, y) * (1 - u) + cloud(x - SIZE, y) * u) * (1 - v) + (cloud(x, y - SIZE) * (1 - u) + cloud(x - SIZE, y - SIZE) * u) * v;
-    px[at(x, y) + 1] = Math.round(255 * sat((n - .5) * 1.7 + .5 + (r() - .5) * .16));
-    px[at(x, y) + 3] = 255;
-  }
-  picture = new THREE.DataTexture(px, SIZE, SIZE);
+  picture = new THREE.DataTexture(null, 512, 512);
   picture.wrapS = picture.wrapT = THREE.RepeatWrapping;
   picture.magFilter = THREE.LinearFilter;
   picture.minFilter = THREE.LinearMipmapLinearFilter;
   picture.generateMipmaps = true;
   picture.anisotropy = 4;
-  picture.needsUpdate = true;
+  paint(picture, 'splashes');
   return picture;
 }
 

@@ -58,6 +58,16 @@ export class SoilGround {
       for (let i = t; i < Math.min(t + GROUP, track.tiles); i += 4) for (const l of [-HALF, HALF]) { const [x, z] = track.world((i + .5) * ROWS * track.step, l); spots.push(new THREE.Vector3(x, base(x, z) + .5, z)); }
       this.plain.push({ mesh, rough, spots });
     }
+    // Nothing wears the near look until somebody is there. A hidden piece has it, so that its shaders are built while loading (showEverything).
+    const first = this.plain[0]?.mesh.geometry, sample = new THREE.BufferGeometry();
+    if (first) {
+      for (const [name, a] of Object.entries(first.attributes)) sample.setAttribute(name, a);
+      sample.setIndex(first.index);
+      const mesh = this.dressed(sample, this.material, 3);
+      mesh.receiveShadow = true;
+      mesh.visible = false;
+      this.group.add(mesh);
+    }
     this.floor = new RoadFloor(soil, base, boulders);
     this.group.add(this.floor.group);
     soil.onTile.push((tile, replaced) => this.swap(tile, replaced));
@@ -111,6 +121,12 @@ export class SoilGround {
     mesh.receiveShadow = true;
     this.group.add(mesh);
     return mesh;
+  }
+
+  /** While the rest of the world is loading: has the first tiles made in the background for who will stand at `at`. */
+  expect(at: THREE.Vector3): void {
+    const { soil } = this, { track } = soil, { tile: here, dist } = track.closest(at.x, at.z), first = track.closed ? here - BEHIND : 0;
+    if (dist < NEAR) soil.follow(first, first + track.ring - 1, here + 2, 0);
   }
 
   /** Bring in the tiles around the camera and choose their levels, building at most one finer level per frame ahead of time. */

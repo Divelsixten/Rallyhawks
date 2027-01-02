@@ -218,3 +218,11 @@ export class Track {
     return { tile, dist: Math.sqrt(best) };
   }
 }
+
+/** The terrain mesh below is lowered by SINK, the body's ground by BODY_SINK, within COVER of the centreline. */
+const SINK = .45, COVER = 5.1;
+export const BODY_SINK = .2;
+/** How far the terrain mesh makes room for the soil, `dist` metres from the centreline. */
+export const sinkAt = (dist: number) => dist < COVER ? SINK : 0;
+/** How deep a point lies inside the map (m), for cutting the terrain away beneath it. */
+export const insideAt = (dist: number) => sat((HALF - dist) / HALF) * HALF;

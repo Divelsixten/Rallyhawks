@@ -10,11 +10,12 @@ import type { Course, Station } from './course';
 import { Mesher, TIN, WOOD, type Rgb } from './mesher';
 import type { PathIndex } from './path';
 import { mulberry32 } from './relief';
-import { WATER_Y } from './terrain';
 import { cornered, markMaterial, REFLECTOR, ringed, STEEL, WHITE } from './markLook';
 
+export { railRuns, type RailRun } from './bake';
+import type { RailRun } from './bake';
+
 type Height = (x: number, z: number) => number;
-export interface RailRun { side: -1 | 1; /** Metres along the lap; `to` may lie past its end. */ from: number; to: number }
 
 /** Metres from the edge of the road to the face of the beam, and between posts. */
 const OUT = .95, GAP = 2;
@@ -25,32 +26,6 @@ const FAR = 420;
 /** How far the colliders reach out of the beam's line, and half the car's length and width (m). */
 const FACE = .06, LONG = 1.98, WIDE = .82;
 interface Panel { x: number; y: number; z: number; ux: number; uz: number; nx: number; nz: number; half: number; of: Make['kind'] }
-
-/** Where the lap needs rails, on ground without its earth banks: where leaving the road ends far below or in the lake. */
-export function railRuns({ loop, length, village, bridge }: Course, forest: [number, number], ground: Height): RailRun[] {
-  const n = loop.length, step = length / n, out: RailRun[] = [];
-  const near = (s: number, [a, b]: readonly [number, number], by: number) => s > a - by && s < b + by;
-  for (const side of [-1, 1] as const) {
-    const need = loop.map((p) => {
-      if (near(p.s, bridge, 6) || near(p.s, village, 15) || near(p.s, forest, 0) || ground(p.x, p.z) < WATER_Y + .35) return 0;
-      const low = (l: number) => p.y - ground(p.x - p.tz * side * (p.half + l), p.z + p.tx * side * (p.half + l));
-      // a positive bend turns right, so the car leaves it to the left
-      const bend = -side * p.curvature, drop = Math.max(low(7), low(12), low(18)), wet = [9, 14, 20].some((l) => p.y - low(l) < WATER_Y - .2);
-      return (bend > .011 && drop > 2.2) || (bend > .006 && wet) || (bend > -.006 && Math.max(low(10), low(16)) > 4.2) ? 2 : drop > -1 ? 1 : 0;
-    });
-    // ahead of a bend and behind it they reach on, and short gaps are closed
-    const on = need.map((v) => v === 2), reach = Math.round(12 / step), close = Math.round(26 / step), want = [...on];
-    for (let i = 0; i < n; i++) if (on[i]) for (let k = -reach; k <= reach; k++) { const j = (i + k + n) % n; if (need[j]) want[j] = true; }
-    for (let i = 0; i < n; i++) if (want[i] && !want[(i + 1) % n]) for (let k = 2; k <= close; k++) if (want[(i + k) % n]) { for (let q = 1; q < k; q++) if (!need[(i + q) % n]) { k = 0; break; } if (k) for (let q = 1; q < k; q++) want[(i + q) % n] = true; break; }
-    const start = want.findIndex((v) => !v);
-    for (let k = 1, from = -1; k <= n; k++) {
-      const i = start + k, v = want[i % n];
-      if (v && from < 0) from = i;
-      if (!v && from >= 0) { if ((i - from) * step > 24) out.push({ side, from: from * step, to: (i - 1) * step }); from = -1; }
-    }
-  }
-  return out;
-}
 
 /** What a rail is made of from end to end, how grey (zinc, or how white the lime), and its posts. */
 interface Make { kind: 'steel' | 'timber' | 'blocks'; zinc: number; bands: [Rgb, Rgb] | null; post: 'steel' | 'wood' | 'concrete' }

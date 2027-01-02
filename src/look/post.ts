@@ -195,7 +195,7 @@ export class Post {
     const coc = (d: N): N => min(postU.cocK.mul(abs(d.sub(postU.focus))).div(max(d, 0.1)), postU.maxCoc) as N;
 
     // ---- car-protected radial motion blur & top-speed chromatic aberration (HDR linear, zero extra RT)
-    const dirtTex = createLensDirtTexture(256);
+    const dirtTex = createLensDirtTexture();
     this.owned.push(dirtTex);
     const worldAt = (at: V2) => postU.camWorld.mul(vec4(getViewPosition(at, depth.sample(at).r, postU.projInverse) as unknown as V3, 1));
     /** 1 where the pixel shows the car (its box, from just above the ground), else 0. */

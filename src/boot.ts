@@ -1,5 +1,6 @@
 // Renderer setup, DOF options, URL look overrides, and frame-rate limiter.
 import * as THREE from 'three/webgpu';
+import { shareBuilds, shareInstancing } from './look/ahead';
 import { easeRenderer } from './look/steady';
 
 export async function createRenderer(params: URLSearchParams, trackTimestamp: boolean): Promise<{ renderer: THREE.WebGPURenderer; backend: 'webgpu' | 'webgl2' }> {
@@ -24,6 +25,8 @@ export async function createRenderer(params: URLSearchParams, trackTimestamp: bo
   renderer.shadowMap.type = THREE.PCFShadowMap;
   await renderer.init();
   easeRenderer(renderer);
+  shareInstancing(renderer);
+  shareBuilds(renderer);
   document.getElementById('app')!.appendChild(renderer.domElement);
   const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl2';
   return { renderer, backend };

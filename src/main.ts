@@ -50,6 +50,8 @@ import { stirredBy } from './look/wetLight';
 import { puddleAt } from './world/puddles';
 import type { Paddle } from './world/ripples';
 import { SURFACE_ROUGHNESS } from './camera/cameraRig';
+import { painted, prepaint } from './look/painter';
+import { lay } from './world/baking';
 import { buildPlayground, WATER_Y, type DemMeta, type SteppeDem } from './world/playground';
 import type { CourseData } from './world/course';
 import { Dirt, dirtU } from './car/dirt';
@@ -215,6 +217,10 @@ async function runStage(
   /** For checks: this tier and this scale, whatever the computer makes of it. */
   const pinnedQuality = qParam && QUALITY[qParam] ? qParam : null;
 
+  prepaint();
+  // the car is the longest part and waits for nobody
+  const carModel = loadCarModel(car);
+  carModel.catch(() => {}); // it is asked for its result further down
   const [camCfg, rapier, conditions, fxCfg, demMeta, valleyDem, horizonDem, courseData] = await Promise.all([
     load<CameraData & { dof: DofJson }>('camera.json'),
     initPhysics(),
@@ -230,13 +236,14 @@ async function runStage(
   const dem: SteppeDem = { meta: demMeta, valley: valleyDem, horizon: horizonDem, course: courseData };
   const scene = new THREE.Scene();
   const world = createWorld(rapier);
-  const playground = buildPlayground(dem, rapier, world);
+  const playground = buildPlayground(dem, rapier, world, await lay(dem));
   scene.add(playground.group);
+  playground.expect(playground.spawn().position);
   const herdOften = params.get('horses'), horses = new Horses(playground, rapier, world, herdOften ? Number(herdOften) : undefined);
   scene.add(horses.group);
 
   // a village without its parked cars, a sky without clouds or painted twigs is no reason not to drive
-  const [model, passenger, driver] = await Promise.all([loadCarModel(car),
+  const [model, passenger, driver] = await Promise.all([carModel,
     Passenger.load(playground.course.points).catch((e) => (console.warn('passenger', e), null)), Driver.load().catch((e) => (console.warn('driver', e), null)),
     playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), playground.understorey.furnish().catch((e) => console.warn('woods', e)), loadWoodFloor().catch((e) => console.warn('wood floor', e)), loadSky().catch((e) => console.warn('sky', e)), loadBirches().catch((e) => console.warn('birches', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e)), horses.load().catch((e) => console.warn('horses', e))]);
   boot.setProgress(0.76, 'Vegetation, Wetter & Shader werden vorbereitet…', 0.9);
@@ -442,11 +449,13 @@ async function runStage(
   };
   const gazing = { yaw: 0, pitch: 0 };
 
+  await painted();
   // Warm shaders once before hiding the boot screen
   camState.forward.set(1, 0, 0).applyQuaternion(sim.renderRot);
   carAxis.value.set(camState.forward.x,camState.forward.z).normalize();
   chase.update(0, camState);
-  playground.update(chase.camera);
+  // first the road is laid, then it gets its stones and plants: all of their looks have to be built here too
+  for (let i = 0; i < 4; i++) playground.update(chase.camera);
   for (const p of plants) p.update(chase.camera);
   look.update(0, sim.renderPos, innerWidth, innerHeight, chase.lens);
   fx.warmup();

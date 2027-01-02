@@ -14,6 +14,7 @@ import { airU } from '../look/airLight';
 import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { U } from '../look/uniforms';
+import { forestAt } from './bake';
 import type { PathIndex, Station } from './course';
 import { barkPhoto, foliageAtlas, mipChain, pictureTexture } from './foliage';
 import { WAYS, type Felling, type Solid } from './felling';
@@ -23,14 +24,9 @@ import { HALF_WORLD } from './terrain';
 import { BIRCH, LARCH, SNAG, TREES, VIEWS, frame, portraits, treeGeometry, type Detail } from './trees';
 import { WIND, gustAt, type N, type V2, type V3, type V4 } from './vegetation';
 
-type Height = (x: number, z: number) => number;
+export { forestAt };
 
-/** 0..1: trees on the mountain foot and around the forest descent. */
-export function forestAt(x: number, z: number, h: number): number {
-  const foot = sat((h - 58) / 10) * sat((x - 230) / 60) * sat((330 - z) / 60);
-  const descent = sat((x - 520) / 50) * sat((z + 250) / 40) * sat((330 - z) / 50) * sat((h - 27) / 8);
-  return sat(Math.max(foot, descent) * 1.5 + noise(x / 47, z / 47) * .9 - .75);
-}
+type Height = (x: number, z: number) => number;
 
 export interface Tree {
   x: number; y: number; z: number;
