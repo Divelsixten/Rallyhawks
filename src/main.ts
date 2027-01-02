@@ -6,6 +6,7 @@ import { load, loadCar, publicUrl, type CameraData } from './data';
 import { BodyLean } from './car/bodyLean';
 import { loadCarModel } from './car/carModel';
 import { Instruments } from './car/instruments';
+import { Driver } from './car/driver';
 import { Passenger } from './car/passenger';
 import { ChaseCamera, type CarState } from './camera/chaseCamera';
 import { Controls } from './input/controls';
@@ -105,8 +106,8 @@ async function main() {
   const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e))]);
   scene.add(model.root);
   const lean = new BodyLean(), dirt = new Dirt(), wipers = new Wipers();
-  const passenger = model.seat ? await Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)) : null;
-  if (passenger) model.board(passenger.root);
+  const [passenger, driver] = model.seat ? await Promise.all([Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)), Driver.load().catch((e) => (console.warn('driver', e), null))]) : [null, null];
+  for (const who of [passenger, driver]) if (who) model.board(who.root);
   const instruments = model.seat ? new Instruments() : null;
   if (instruments) model.board(instruments.root);
   const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, CAR_ID);
@@ -168,8 +169,8 @@ async function main() {
   chase.groundAt = playground.heightAt;
   chase.seat = model.seat;
   weather.onFlash = (far) => fxEvents.emit('lightning', { far });
-  fxEvents.on('landing', (e) => { chase.triggerLanding(e.strength); passenger?.jolt(e.strength); });
-  fxEvents.on('impact', (e) => { chase.triggerImpact(Math.min(e.speed / 60, 1.5)); passenger?.jolt(Math.min(e.speed / 60, 1)); });
+  fxEvents.on('landing', (e) => { chase.triggerLanding(e.strength); passenger?.jolt(e.strength); driver?.jolt(e.strength); });
+  fxEvents.on('impact', (e) => { chase.triggerImpact(Math.min(e.speed / 60, 1.5)); passenger?.jolt(Math.min(e.speed / 60, 1)); driver?.jolt(Math.min(e.speed / 60, 1)); });
 
   fxEvents.on('thump', (e) => { if (!e.from) chase.triggerImpact(.15 + .3 * e.strength); });
   fxEvents.on('breakable', (e) => { if (e.sound === 'stone' ) chase.triggerImpact(.2); });
@@ -444,6 +445,7 @@ async function main() {
     camState.accel!.ahead = vehicle.accelFwd * held;
     camState.accel!.right = sideways * held;
     passenger?.update(dt, vehicle.accelFwd * held, sideways * held, chase.inside && mouse.yaw > .6 && mouse.yaw < 1.9);
+    driver?.update(dt, model.wheelTurn, vehicle.accelFwd * held, sideways * held, vehicle.input.throttle, vehicle.input.brake, chase.inside);
     passenger?.tablet.update(dt, sim.renderPos.x, sim.renderPos.z);
     instruments?.update(dt, { kmh: vehicle.speedKmh, rpm: vehicle.rpm, load: vehicle.input.throttle, gear: vehicle.gear, lap: clock.elapsed }, chase.inside);
     dirt.step(vehicle, dt, playground.woodsAt);

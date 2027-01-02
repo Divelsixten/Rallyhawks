@@ -55,6 +55,8 @@ export interface CarModel {
   engine: EngineBay | null;
   /** Seen from inside, the cabin is shaded by its roof. */
   setInside(on: boolean): void;
+  /** How far the steering wheel is turned (rad, + = right). */
+  wheelTurn: number;
 }
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -263,6 +265,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     wipers,
     jets,
     switches,
+    wheelTurn: 0,
     setInside(on) {
       for (const m of cabin) m.color.setScalar(on ? SHADE : 1);
       if (scratched) scratched.visible = on;
@@ -288,7 +291,8 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
         hub.position.y = hub.userData.restY + state[i].compression;
         squeezed[i] = state[i].compression;
       });
-      if (steeringWheel) steeringWheel.quaternion.copy(lean!).multiply(roll.setFromAxisAngle(AXIS, steer * STEERING_RATIO + tug * .12));
+      model.wheelTurn = steer * STEERING_RATIO + tug * .12;
+      if (steeringWheel) steeringWheel.quaternion.copy(lean!).multiply(roll.setFromAxisAngle(AXIS, model.wheelTurn));
     },
   };
   if (livery) model.setLivery(livery);

@@ -17,7 +17,7 @@ const POSE: [string, string, [number, number, number]][] = [
 ];
 
 /** A weight on a spring, for the parts of him that lag behind the car. */
-class Wobble {
+export class Wobble {
   value = 0;
   private speed = 0;
   step(dt: number, push: number, limit: number): number {
