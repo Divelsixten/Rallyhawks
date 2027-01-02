@@ -289,7 +289,97 @@ const FULVIA: CarShape = {
   outside: { side: [.42, .48], top: [1.19, 1.23], nose: [.6, .68], tail: [-1, -1.08] },
 };
 
-export const SHAPES: Record<string, CarShape> = { vaz2108: VAZ, fulvia: FULVIA };
+// shortcut: cockpit dials/switches/pedals/hinges use approximate Falcon coordinates; refine after visual cabin pass
+const FALCON_DOOR: Box = [-.45, .52, .68, .58, 1.44, 1.0], FALCON_DOOR_PARTS = /^(carcass_2108R|outer|chrome|salon_[12])$/;
+const FALCON: CarShape = {
+  gleam: true, sheet: { edge: .08, slope: .028 }, ride: .02, room: { f: .12, r: .11 },
+  screen: { low: [.64, 1.09, 0], up: unit([-.41, .35, 0]), deep: .14, foot: [.0, .18], strip: 9 },
+  glassFoot: [1.1, 1.15], tail: [-1.1, -1.6],
+  rear: { low: [-1.25, 1.12, 0], up: unit([.45, .34, 0]) },
+  lean: [.93, .36], sideFrom: 1.08,
+  pane(x, y, z) {
+    if (x > .64 - 1.17 * (y - 1.09) - .14 && Math.abs(z) < .8) return 'windscreen';
+    if (x < -1.05 && Math.abs(z) < .65) return 'rear';
+    return x > -.38 ? (z < 0 ? 'doorLeft' : 'doorRight') : z < 0 ? 'quarterLeft' : 'quarterRight';
+  },
+  panes: {
+    windscreen: [.18, 1.09, -.79, .65, 1.45, .79], rear: [-1.25, 1.1, -.65, -.85, 1.42, .65],
+    doorLeft: [-.38, 1.08, -.87, .52, 1.44, -.65], doorRight: [-.38, 1.08, .65, .52, 1.44, .87],
+    quarterLeft: [-.98, 1.1, -.86, -.36, 1.43, -.67], quarterRight: [-.98, 1.1, .67, -.36, 1.43, .86],
+  },
+  sight: { u: -.39, v: .22, wide: .32, high: .15 },
+  blades: [
+    { u: -.54, v: .02, from: .18, to: .62, off: .08, lie: -2 * DEG, swing: 62 * DEG },
+    { u: .02, v: .02, from: .18, to: .58, off: .05, lie: 6 * DEG, swing: 66 * DEG },
+  ],
+  wipers: { box: [.55, .8, 1.05, 1.16], first: (_x, z) => z < -.05 },
+  jets: { from: [.92, 1.07, .38], to: .35 },
+  lamps: {
+    frontLeft: [2.15, .846, -.695], frontRight: [2.15, .846, .695],
+    extraLeftTop: [2.16, .846, -.48], extraRightTop: [2.16, .846, .48],
+    extraLeftLow: [2.23, .618, -.375], extraRightLow: [2.23, .618, .375],
+    rearLeft: [-2.43, .86, -.62], rearRight: [-2.43, .86, .62],
+  },
+  lampAt(x, y, z) {
+    const l = z < 0;
+    if (x < 0) return l ? 'rearLeft' : 'rearRight';
+    if (y < .72) return l ? 'extraLeftLow' : 'extraRightLow';
+    return Math.abs(z) < .58 ? (l ? 'extraLeftTop' : 'extraRightTop') : l ? 'frontLeft' : 'frontRight';
+  },
+  lensAt(mesh, y, z) {
+    if (/outer_glass_FRONT/.test(mesh)) return y < .72 ? 'spotLow' : (y > 1.3 || Math.abs(z) < .58) ? 'spotTop' : 'head';
+    if (/outer_glass_REAR/.test(mesh)) return y < .72 ? 'turnFront' : 'tail';
+    return null;
+  },
+  lensPieces: false,
+  extra: [],
+  bowls: [],
+  beams: [[2.16, .85, -.6], [2.16, .85, .6], [2.24, .62, 0]],
+  dials: [
+    { name: 'speed', at: [.42, 1.03, -.46], r: .046, from: 0, to: 220, step: 20, minor: 4, unit: 'km/h' },
+    { name: 'revs', at: [.42, 1.03, -.33], r: .046, from: 0, to: 80, step: 10, minor: 4, red: [62, 80], unit: '×100' },
+    { name: 'water', at: [.42, 1.03, -.56], r: .025, from: 40, to: 120, step: 20, minor: 2, red: [105, 120], unit: '°C' },
+    { name: 'oil', at: [.42, 1.03, -.23], r: .025, from: 0, to: 8, step: 2, minor: 2, red: [0, 1], unit: 'bar' },
+  ],
+  dialLean: .22, signals: [.42, 1.08, -.16], signalStep: .0165, display: [.41, 1.01, .08], displayLean: .2, dashLean: .22,
+  switches: {
+    lights: { at: [.42, .98, -.18], size: [.014, .009] }, spots: { at: [.42, .98, -.14], size: [.014, .009] },
+    wipers: { at: [.42, .98, -.09], size: [.014, .012] }, washer: { at: [.42, .98, -.05], size: [.014, .012] },
+    hazard: { at: [.42, .98, .0], size: [.016, .015] }, cabin: { at: [.42, .98, .05], size: [.014, .009] },
+    horn: { at: [.241, 1.049, -.397], size: [.035, .035] },
+  },
+  proud: .012,
+  hips: [-.26, .72, -.397], build: { size: .83, lean: -.1, forward: .02, room: .26, legs: 1.1 },
+  wheel: { at: [.2412, 1.0487, -.3966], tilt: -.3, rim: .1539, thick: .016 },
+  seat: { back: -.38, top: .64, z: .397 },
+  controls: {
+    gear: { parts: /^salon_3$/, box: [.06, .72, -.04, .18, .95, .04], pivot: [.12, .65, 0], grip: [.12, .9, 0], along: unit([.1, .45, -.88]), throw: .18 },
+    handbrake: { parts: /^salon_3$/, box: [-.16, .66, -.12, .02, .76, -.02], pivot: [-.2, .65, -.07], grip: [-.04, .72, -.07], along: unit([.9, .36, 0]), throw: .25 },
+    gas: { parts: /^salon_3$/, box: [.55, .54, -.26, .68, .66, -.2], pivot: [.68, .68, -.23], pad: [.58, .58, -.23], throw: .18 },
+    brake: { parts: /^salon_3$/, box: [.55, .54, -.36, .68, .66, -.3], pivot: [.68, .68, -.33], pad: [.58, .58, -.33], throw: .13 },
+    clutch: { parts: /^salon_3$/, box: [.55, .54, -.46, .68, .66, -.4], pivot: [.68, .68, -.43], pad: [.58, .58, -.43], throw: .2 },
+    rest: [.58, .58, -.54], floor: .49,
+  },
+  panels: {
+    doorRight: { box: FALCON_DOOR, parts: FALCON_DOOR_PARTS, pane: 'doorRight' },
+    doorLeft: { box: left(FALCON_DOOR), parts: FALCON_DOOR_PARTS, pane: 'doorLeft' },
+    hatch: { box: [-2.45, .8, -.65, -1.25, 1.15, .65], parts: /^(carcass_2108R|outer)$/ },
+    bonnet: { box: [.72, .96, -.65, 2.08, 1.15, .65], parts: /^(carcass_2108R|outer)$/ },
+  },
+  weld: .001, trimTop: 1.1,
+  hinges: {
+    doorLeft: { pivot: [.54, .82, -.88], arm: [-.56, 0, 0], face: [0, 0, -1], spread: .42 },
+    doorRight: { pivot: [.54, .82, .88], arm: [-.56, 0, 0], face: [0, 0, 1], spread: .42 },
+    hatch: { pivot: [-1.25, 1.12, 0], arm: [-.45, -.05, 0], face: unit([-.1, 1, 0]), spread: .25 },
+    bonnet: { pivot: [.75, 1.08, 0], arm: [.55, -.04, 0], face: [0, 1, 0], spread: .32 },
+  },
+  engine: { from: [0, 0, 0], to: [0, 0, 0], scale: 1 },
+  axles: [1.377, -1.377], hub: .3954, flank: [.72, .98], belt: [1.08, 1.32], roof: [1.35, 1.54],
+  skin: { nose: 2.26, tail: -2.46, wide: 1.03, high: 1.63 },
+  outside: { side: [.76, .82], top: [1.44, 1.49], nose: [.85, .94], tail: [-1.75, -1.85] },
+};
+
+export const SHAPES: Record<string, CarShape> = { vaz2108: VAZ, fulvia: FULVIA, falcon: FALCON };
 /** The car that is driven. */
 export let SHAPE: CarShape = VAZ;
 const heard: ((s: CarShape) => void)[] = [];

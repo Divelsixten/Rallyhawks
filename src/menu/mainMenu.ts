@@ -311,7 +311,7 @@ export class MainMenu {
               </div>
             </div>
           ` : `
-            <p class="rh-footnote">Originale Team-Lackierung #${car.id === 'fulvia' ? 18 : 13}</p>
+            <p class="rh-footnote">${car.id === 'falcon' ? 'GT 351 · Safari Restomod' : `Originale Team-Lackierung #${car.id === 'fulvia' ? 18 : 13}`}</p>
           `}
         </section>
 

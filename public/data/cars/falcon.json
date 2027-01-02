@@ -1,0 +1,67 @@
+{
+ "id": "falcon",
+ "name": "Ford Falcon XB GT Safari",
+ "group": "B",
+ "sounds_like": "lama",
+ "credit": "\"Max's Interceptor\" by Chris Kuhn & Sven Neubert (BlendSwap #79776), CC BY 3.0 / Fan Art (non-commercial), converted to Falcon XB GT Safari Restomod for the web",
+ "length_cm": 461,
+ "width_cm": 197,
+ "height_cm": 162,
+ "wheelbase_cm": 275.4,
+ "track_front_cm": 168,
+ "track_rear_cm": 168,
+ "wheel_radius_cm": 39.5,
+ "wheel_width_cm": 29,
+ "wheel_pos_cm": {
+  "fl": [
+   137.7,
+   -84,
+   39.5
+  ],
+  "fr": [
+   137.7,
+   84,
+   39.5
+  ],
+  "rl": [
+   -137.7,
+   -84,
+   39.5
+  ],
+  "rr": [
+   -137.7,
+   84,
+   39.5
+  ]
+ },
+ "headlight_pos_cm": [
+  [
+   216,
+   -70,
+   85
+  ],
+  [
+   216,
+   70,
+   85
+  ]
+ ],
+ "eye_cm": [
+  -18,
+  -39.7,
+  127
+ ],
+ "exhaust_pos_cm": [
+  [
+   -244,
+   -46,
+   48
+  ],
+  [
+   -244,
+   46,
+   48
+  ]
+ ],
+ "liveries": []
+}
