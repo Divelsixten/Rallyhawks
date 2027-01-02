@@ -105,7 +105,7 @@ async function main() {
   boot.setProgress(0.66, '3D-Werkstatt wird aufgebaut…');
   const workshop = new WorkshopScene(renderer);
   const summaries = AVAILABLE_CARS.map((id) => buildCarSummary(id, carMap[id], tuningJson));
-  await workshop.setCar(carMap[prefs.carId], prefs.liveryIndex);
+  await Promise.all([workshop.setCar(carMap[prefs.carId], prefs.liveryIndex), workshop.furnish().catch((e) => console.warn('garage', e))]);
   workshop.render(0);
   boot.setProgress(1, 'Bereit');
 

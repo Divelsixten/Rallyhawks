@@ -100,6 +100,7 @@ describe('Menu prefs and car summaries', () => {
     const text = CREDITS.flatMap((g) => g.items.map((i) => `${i.title} ${i.author} ${i.license}`)).join('\n');
     expect(text).toContain('matthew0451');
     expect(text).toContain('Animal Animator');
+    expect(text).toContain('Sagar Modi');
     expect(text).toContain('Poly Haven');
     expect(text).toContain('Jose A. Bernat Bacete');
   });

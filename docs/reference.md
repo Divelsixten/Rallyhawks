@@ -107,6 +107,10 @@ A herd of eight horses and a foal lives beside the lap. `src/world/herd.ts` deci
 
 `tools/convert/horse.ts` turns the model (43 MB, not in the repository) into `public/data/horses.bin` (0.5 MB): three levels of detail without textures, and the matrices of the skeleton for grazing, standing, trot and gallop. `src/world/horses.ts` mixes the two nearest of these per horse on the processor, puts slope and lean into the same matrices, and hands them over in one small texture; each level of detail is one draw call, the shadows one more up to 110 m. The coats (`COATS`) are colours per horse; the shape only tells where the coat is brighter, where points and socks are. The game runs without the file, only without horses.
 
+## Garage of the main menu
+
+`src/menu/workshop.ts` shows it; the room itself is `public/assets/garage.glb`, which `tools/convert/garage.mjs` makes from the downloaded model. The tool takes out the car that stood in it (everything inside the box `CAR`), closes the open fourth wall with copies of the model's own wall panels, pillars, panelling and doors (`copies`), turns the room so that the big door is in front of the car, and works out the soft shade in corners once, as vertex colours. The lamps, the light and the shade under the car belong to the game (`LIGHT`, `hangLamps`, `furnish`). What shines in the room is rendered once into a small map, so paint and metal reflect it. If the file is missing, the menu works without the room.
+
 ## Village
 
 - `src/world/village.ts` lays out lots along both sides of the street from one seed: house, gate, fence, shed, privy, garden, small things, trees. A second, plainer row stands behind. `worn` lists where grass is trodden down (`tread` in `playground.ts` draws it into the mask).
