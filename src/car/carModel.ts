@@ -17,6 +17,8 @@ import { dirtU, dirty, place } from './dirt';
 import { EngineBay } from './engineBay';
 import { Glazing } from './glazing';
 import { Panels } from './panels';
+import { RainDrops } from './rainDrops';
+import { DropCards, glassOf } from './rainGlass';
 import { dirtyGlass, scratchedGlass } from './windscreen';
 import { rubber, stand, type Tyres } from './tyres';
 import type { Bent } from '../game/wheelDamage';
@@ -44,6 +46,8 @@ export interface CarModel {
   wipers: WiperArms | null;
   jets: Jets | null;
   switches: Switches | null;
+  /** Rain on its windows. */
+  rain: { drops: RainDrops; cards: DropCards } | null;
   /** Put something into the cabin, placed in the car's own coordinates. */
   board(o: THREE.Object3D): void;
   /** The body's metal, if this car can be dented. */
@@ -146,6 +150,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
   let wipers: WiperArms | null = null;
   let jets: Jets | null = null;
   let switches: Switches | null = null;
+  let rain: CarModel['rain'] = null;
   let scratched: THREE.Mesh | null = null, glazing: Glazing | null = null, panes: THREE.Mesh[] = [];
   /** The driver's own seat would stand in front of the eyes: seen from inside its upper half is left out. */
   const seats: Cutout[] = [];
@@ -192,6 +197,9 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       for (const m of [scratched, dirt, glazing.cracks]) m.position.y -= LOW;
       shell.add(scratched, dirt, glazing.cracks);
       panes = [glass, scratched, dirt];
+      rain = { drops: new RainDrops(glassOf(dirt.geometry)), cards: new DropCards() };
+      rain.cards.mesh.position.y -= LOW;
+      shell.add(rain.cards.mesh);
     }
     // sharper ones take their place (instruments.ts)
     const needles = gltf.scene.getObjectByName('needles');
@@ -266,6 +274,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     jets,
     switches,
     wheelTurn: 0,
+    rain,
     setInside(on) {
       for (const m of cabin) m.color.setScalar(on ? SHADE : 1);
       if (scratched) scratched.visible = on;

@@ -376,6 +376,8 @@ export class Glazing {
   /** `at`: where the blow came from (car coordinates at rest); `force` 0..1, hits add up: below .4 the glass cracks, below .8 pieces are missing, then the lamp is dead. */
   breakLamp(lamp: Lamp, at: THREE.Vector3, force = 1): LampStage { return this.lamps.hit(lamp, at, force); }
 
+  missing(pane: Pane): boolean { return this.gone.has(pane); }
+
   lamp(lamp: Lamp): LampState { return this.lamps.state(lamp); }
 
   /** Call when dents have moved the metal round a broken lamp. */
