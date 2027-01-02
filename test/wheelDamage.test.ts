@@ -21,7 +21,6 @@ describe('bent wheels', () => {
     const { d } = make();
     for (let k = 0; k < 500; k++) jump(d, 10.5, 1.6 * (k % 2) + .25);
     expect(d.bent.every((b) => total(b) === 0)).toBe(true);
-    expect(d.pull).toBe(0);
   });
 
   it('gives after a fall from a roof, a little more the harder it is, and the same on a short hop never', () => {
@@ -53,13 +52,12 @@ describe('bent wheels', () => {
         expect(Math.hypot(b.camber, b.toe)).toBeLessThanOrEqual(MOST_BEND + 1e-9);
         expect(Math.abs(b.back) + Math.abs(b.side)).toBeLessThan(.025);
       }
-      expect(Math.abs(d.pull)).toBeLessThanOrEqual(1);
       expect(d.drag).toBeLessThanOrEqual(1);
       expect(Math.abs(d.tremble([0, 0, 0, 0].map(() => ({ angle: k })), 200))).toBeLessThanOrEqual(1);
     }
     events.emit('repair', {});
     expect(d.bent.every((b) => total(b) === 0 && b.back === 0 && b.side === 0)).toBe(true);
-    expect(d.pull + d.drag).toBe(0);
+    expect(d.drag).toBe(0);
   });
 
   it('is not hurt by being put back on the road', () => {
@@ -70,13 +68,6 @@ describe('bent wheels', () => {
     d.snap();
     d.step({ ...fall, wheels: [0, 1, 2, 3].map(() => wheel(true)) }, 1 / 120);
     expect(d.bent.every((b) => total(b) === 0)).toBe(true);
-  });
-
-  it('pulls towards the side the front wheels are turned to', () => {
-    const { d } = make();
-    d.hit({ x: 1.6, y: .4, z: -.9 }, { x: 0, y: 0, z: 1 }, 100);
-    expect(d.bent[0].toe).toBeGreaterThan(0);
-    expect(d.pull).toBeGreaterThan(0);
   });
 });
 

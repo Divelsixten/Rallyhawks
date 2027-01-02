@@ -2,14 +2,14 @@
 // costs, and how much the car feels it. Others draw it (car/dents.ts, car/glazing.ts) and play it (src/audio).
 //
 // The car can always go on: engine, wheels and cabin survive anything, and however much it is beaten up, it loses no more
-// than a tenth of its power (bent wheels, wheelDamage.ts, included) and pulls a little to one side.
+// than a tenth of its power (bent wheels, wheelDamage.ts, included). It never pulls to one side.
 import { Quaternion, Vector3 } from 'three';
 import type { Struck } from '../sim/vehicle';
 import { SHAPE } from '../car/shape';
 import { events, type Lamp, type Pane, type Side } from './events';
 
-/** The car loses this much power at most, and its steering is never further off than this (share of full lock). */
-export const MOST_POWER_LOST = .07, MOST_PULL = .05;
+/** The car loses this much power at most. */
+export const MOST_POWER_LOST = .07;
 /** Hits below this leave no dent (km/h). */
 const SOFT = 11;
 /** Hits on the same side within this time (s) are one crash. */
@@ -58,12 +58,10 @@ export class Damage {
   private car: Driven | null = null;
   /** How beaten each side is, 0..1. */
   readonly sides: Record<Side, number> = { front: 0, rear: 0, left: 0, right: 0, roof: 0 };
-  /** What is left of the engine's power, and where the steering pulls (share of full lock, + = right). */
+  /** What is left of the engine's power. */
   power = 1;
-  pull = 0;
   /** 0 = off, 1 = full. */
   level = 1;
-  private lean = 0;
   private last = { side: '' as Side | '', ago: 9, kmh: 0, scratched: 9 };
 
   constructor(private readonly random: () => number = Math.random) {}
@@ -143,9 +141,6 @@ export class Damage {
   private feel(h: Hit, depth: number): void {
     const front = sat((h.at.x + .4) / 1.6);
     this.power = Math.max(1 - MOST_POWER_LOST, this.power - depth * .18 * front);
-    // it pulls towards the corner that was hit
-    this.lean += depth * front * Math.max(-1, Math.min(1, h.at.z / .5));
-    this.pull = MOST_PULL * Math.tanh(this.lean * 2.4);
   }
 
   repair(): void {
@@ -153,7 +148,6 @@ export class Damage {
     for (const k of Object.keys(this.lamps) as Lamp[]) { this.lamps[k] = true; this.worn[k] = 0; }
     for (const k of Object.keys(this.sides) as Side[]) this.sides[k] = 0;
     this.power = 1;
-    this.pull = this.lean = 0;
     this.last = { side: '', ago: 9, kmh: 0, scratched: 9 };
     events.emit('repair', {});
   }

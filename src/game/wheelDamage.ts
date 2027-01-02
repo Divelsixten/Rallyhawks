@@ -1,6 +1,6 @@
 // Bent suspension. A very hard landing or a hit beside a wheel leaves that wheel a little crooked: tilted, turned in or
 // out, pushed back, and its rim no longer runs true. Each wheel bends up to a limit and no further, so the car always
-// drives on; it only looks tired and wants to go to one side.
+// drives on; it only looks tired.
 import type { Quaternion, Vector3 } from 'three';
 import { events as bus, type Emitter, type GameEvents } from './events';
 
@@ -32,11 +32,7 @@ const cap = (v: number, most: number) => Math.min(Math.max(v, -most), most);
 export class WheelDamage {
   /** Front left, front right, rear left, rear right. */
   readonly bent: Bent[];
-  /**
-   * Where the crooked wheels steer the car, -1 (left) .. 1 (right), and what they cost in rolling, 0..1. Both are shares:
-   * the game multiplies them by the little it grants them (`damageSteerPull`, `damageTorqueScale`).
-   */
-  pull = 0;
+  /** What the crooked wheels cost in rolling, 0..1: a share of the little the game grants it (`damageTorqueScale`). They never steer the car. */
   drag = 0;
   private readonly air = [0, 0, 0, 0];
   /** Speed of each wheel's place one step ago; once the ground is felt the springs have already slowed it. */
@@ -107,13 +103,8 @@ export class WheelDamage {
   }
 
   private sum(): void {
-    let pull = 0, drag = 0;
-    this.bent.forEach((b, i) => {
-      // a tilted wheel rolls towards the side it leans to; turned rear wheels swing the tail, and the nose goes the other way
-      pull += (i < 2 ? b.toe : -.5 * b.toe) + .35 * b.camber;
-      drag += (Math.abs(b.toe) + .5 * Math.abs(b.camber)) / MOST_BEND / 4;
-    });
-    this.pull = cap(pull / (2 * MOST_BEND), 1);
+    let drag = 0;
+    for (const b of this.bent) drag += (Math.abs(b.toe) + .5 * Math.abs(b.camber)) / MOST_BEND / 4;
     this.drag = sat(drag);
   }
 
@@ -125,7 +116,7 @@ export class WheelDamage {
 
   repair(): void {
     for (const b of this.bent) b.camber = b.toe = b.wobble = b.back = b.side = 0;
-    this.pull = this.drag = 0;
+    this.drag = 0;
   }
 }
 
