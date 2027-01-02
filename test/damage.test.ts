@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { Cutout } from '../src/car/cutout';
 import { bend, Dents, give, refine } from '../src/car/dents';
-import { Damage, dentDepth, fromCar, MOST_POWER_LOST, MOST_PULL, type Hit } from '../src/game/damage';
+import { Damage, dentDepth, fromCar, MOST_POWER_LOST, type Hit } from '../src/game/damage';
 import { events } from '../src/game/events';
 import { mulberry32 } from '../src/world/relief';
 
@@ -19,14 +19,12 @@ describe('damage', () => {
       const a = r() * 6.28;
       crash(d, hit(40 + 160 * r(), V(2 * Math.cos(a), .4 + .8 * r(), .9 * Math.sin(a)), V(-Math.cos(a), 0, -Math.sin(a))));
       expect(d.power).toBeGreaterThanOrEqual(1 - MOST_POWER_LOST);
-      expect(Math.abs(d.pull)).toBeLessThanOrEqual(MOST_PULL);
     }
     expect(d.power).toBeLessThan(1);
     expect(d.glass.windscreen).toBe('gone');
     expect(d.glass.doorLeft).toBe('gone');
     d.repair();
     expect(d.power).toBe(1);
-    expect(d.pull).toBe(0);
     expect(Object.values(d.glass).every((g) => g === 'whole') && Object.values(d.lamps).every(Boolean)).toBe(true);
   });
 
@@ -97,14 +95,6 @@ describe('damage', () => {
     expect(seen).toContain('doorLeft');
     expect(seen).toContain('frontRight');
     off.forEach((f) => f());
-  });
-
-  it('pulls towards the corner that was hit', () => {
-    const left = fresh(), right = fresh();
-    crash(left, hit(70, V(1.95, .6, -.6)));
-    crash(right, hit(70, V(1.95, .6, .6)));
-    expect(left.pull).toBeLessThan(0);
-    expect(right.pull).toBeCloseTo(-left.pull, 5);
   });
 
   it('finds the place on a car that has turned', () => {

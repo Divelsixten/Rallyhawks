@@ -743,7 +743,7 @@ export class Vehicle {
     if (this.arcade) steer = this.arcade.assistSteer(this, steer);
     this.updateTorqueSteer(dt);
     this.updateRutSteer(dt);
-    this.appliedSteer = clamp(steer + this.damageSteerPull + this.torqueSteer * a.torque_steer + this.rutSteer * TYRE.rutSteer, -1, 1);
+    this.appliedSteer = clamp(steer + this.torqueSteer * a.torque_steer + this.rutSteer * TYRE.rutSteer, -1, 1);
     this.wheelAngleDeg = this.appliedSteer * s.max_angle_deg;
   }
 
@@ -876,7 +876,6 @@ export class Vehicle {
     return hit ? y + 2.5 - hit.timeOfImpact : null;
   }
 
-  damageSteerPull = 0;
   damageTorqueScale = 1;
 
   /**

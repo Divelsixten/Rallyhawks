@@ -82,7 +82,7 @@ It lasts until the key F repairs the car. The car always drives on: engine and w
 - `src/car/glazing.ts`: the windscreen cracks, never in the middle of the driver's view. After three or four hard crashes, or a minute or two of driving with a badly cracked one (`FALLS` in `damage.ts`), it drops out and leaves splinters along its frame; the wipers then rest. The other panes burst, also from several smaller hits. Stickers go with the glass. `src/car/lampGlass.ts` breaks each of the ten lamps from its own hit point: cracked, holed, dead.
 - `src/game/hinges.ts` and `src/car/panels.ts`: doors, hatch and bonnet spring open after a hard hit the doors only after a very hard one beside them (about 50 km/h; `lock`, `firm` and `TEARS`), swing with the car, slam, bend and tear off; the hatch never does. `Cutout` lets parts of one mesh be hidden or taken out without a second mesh, so a closed car draws as before. `src/car/engineBay.ts` moves the engine only while it can be seen.
 - `src/car/slim.ts`: every mesh of a car has shorter lists of triangles over the same corners, behind the whole list in its index buffer: one for the shadow maps (3 mm off at most), and for the picture one (own car) or two (other cars), used where they are off by less than .65 pixels. Dents, bones and hinges move the corners and so the lists too; sheets that lie on each other (stripes, badges, labels) stay as they are, or one would come through the other (`layered`); a mesh that has just been bent is drawn whole until a worker (`slimmer.ts`, with meshoptimizer) has made its lists anew. The picture's lists of a closed, undented car leave out what no camera above the horizon can see: `public/assets/cars/<id>.sight.json`, made by `tools/convert/carSight.mjs` (some three minutes per car, needs a dev server). Run that again after a change of the GLB or of its meshes: a test fails until then if it is the GLB, and the game draws every mesh whole whose shape is not the one the list was made for.
-- `src/game/wheelDamage.ts` bends wheels by up to 4 degrees after hard landings; `src/car/tyres.ts` squashes the tyres under load.
+- `src/game/wheelDamage.ts` bends wheels by up to 4 degrees after hard landings (seen and felt in the power, never in the steering); `src/car/tyres.ts` squashes the tyres under load.
 - Sounds: `crashModel.ts`, `fenceModel.ts`, `popModel.ts` and `cabinModel.ts` in `src/audio`, made in a worker while the game loads.
 - `test/hits.test.ts` drives the simulated car into walls and banks and checks the dent.
 
@@ -1202,8 +1202,6 @@ hit of 110 km/h or more, wrecks the car and ends the run.
 ### Effects of damage
 
 - Engine torque × (1 − 0.3 × damage), or × 0.15 when the car is wrecked.
-- A small steering pull to one side (0.05 × damage^1.5). The first real hit sets the
-  side.
 - The paint gets dirty, toward a mud colour. Dust on loose ground adds a little too.
 - Smoke from the engine from 0.35, darker and thicker as the damage increases. Each
   puff is a little lighter or darker than the next. The smoke is thin while it is over
