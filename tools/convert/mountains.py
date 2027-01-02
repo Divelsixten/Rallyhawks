@@ -24,14 +24,13 @@ from scipy.ndimage import gaussian_filter, map_coordinates
 ROOT = Path(__file__).parents[2] / "public"
 LAT, LON = 50.20, 87.95
 EYE = (-5000.0, 2000.0)  # east, south of it (m)
-# lat, lon, eye, turn: the picture's azimuth 0 (the game's east) looks this many degrees south of east there; then the directions
+# lat, lon, eye, how much higher than in the survey, turn: the picture's azimuth 0 (the game's east) looks this many degrees south of east there; then the directions
 # of the picture in which its mountains stand: they rise from the first to the second and sink from the third to the fourth. The last one stands in front.
 VIEWS = (
-    (LAT, LON, EYE, 20, ((36, 58, 142, 164), (202, 226, 322, 340))),
-    (50.20, 85.75, (0.0, 0.0), 72, ((132, 156, 208, 232),)),  # the Uimon steppe, to the Terekta range
-    (50.90, 88.20, (0.0, 0.0), 265, ((318, 342, 398, 418),)),  # towards the Shapshal range
+    (LAT, LON, EYE, 1.22, 20, ((36, 58, 142, 164), (202, 226, 322, 340))),
+    (50.20, 85.75, (0.0, 0.0), 1.65, 72, ((132, 156, 208, 232),)),  # the Uimon steppe, to the Terekta range
+    (50.90, 88.20, (0.0, 0.0), 1.22, 265, ((318, 342, 398, 418),)),  # towards the Shapshal range
 )
-STEEPER = 1.22  # heights
 DRAFT = "--draft" in sys.argv
 SHEET = 1024 if DRAFT else 4096  # the picture's width
 GUTTER = 8
@@ -208,7 +207,7 @@ def shade(h, step, to):
     return s
 
 
-def view(lat, lon, eye_at, turned, stands):
+def view(lat, lon, eye_at, steeper, turned, stands):
     """Colours and skylines (one value per sample) of the three ranges as seen from there."""
     global LAT, LON, EYE
     LAT, LON, EYE = lat, lon, eye_at
@@ -219,7 +218,7 @@ def view(lat, lon, eye_at, turned, stands):
     HALF, STEP = 33000, 24 if DRAFT else 12
     near, far = survey(12, 46000), survey(10, 130000)
     floor = float(square(near, 200, 20).mean())
-    lift = lambda g: (g - floor) * STEEPER
+    lift = lambda g: (g - floor) * steeper
     wide = Field(lift(square(near, 45000, 48, blur=.7)), 45000, 48)
     plain = lift(square(near, HALF, STEP, blur=.35))
     fine = crag(carve(plain, HALF, STEP, (1000, 560, 300, 160, 84), .1), HALF, STEP)
@@ -252,7 +251,7 @@ def view(lat, lon, eye_at, turned, stands):
     basin = Field((wide.a - gaussian_filter(wide.a, 700 / 48)) / 190, 45000, 48)
 
     eye = 50.0
-    drop = lambda r: r * r / 2 / 6.371e6 * .87 * STEEPER
+    drop = lambda r: r * r / 2 / 6.371e6 * .87 * steeper
     r = np.concatenate([np.arange(3000, 33000, STEP), np.arange(33000, 44000, 36), np.arange(44000, 124000, 100)]).astype(np.float32)
 
     def rays(t):
@@ -311,7 +310,7 @@ def view(lat, lon, eye_at, turned, stands):
         open_ = np.clip(.72 + .30 * np.clip(big, -1, 1) + .22 * np.clip(small, -1, 1), .25, 1.1) * (.5 + .5 * ny)
         n1, n2, n3 = noise(x / 900, z / 900), noise(x / 210 + 9, z / 210), noise(x / 46, z / 46 + 5)
         mix_ = .5 * n1 + .3 * n2 + .2 * n3
-        real = y / STEEPER + floor  # metres above the sea
+        real = y / steeper + floor  # metres above the sea
         c3 = lambda *v: np.array(v, np.float32)
         lerp = lambda p, w, k: p + (w - p) * k[..., None]
         rock = lerp(c3(.085, .083, .084), c3(.20, .185, .17), np.clip(.1 + 1.15 * mix_ * (.6 + .5 * n3), 0, 1))

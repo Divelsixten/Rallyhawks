@@ -2,7 +2,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three/webgpu';
 import { lightDir } from '../src/look/conditions';
-import { hillsGeometry, readHills, type HillsMeta } from '../src/world/hills';
+import { hillsGeometry, hillTrees, readHills, type HillsMeta } from '../src/world/hills';
 import { ringGeometry, RINGS, skylineOf, type RangesMeta } from '../src/world/mountains';
 import { buildPanorama } from '../src/world/panorama';
 
@@ -96,5 +96,22 @@ describe('the hills in front of them', () => {
       const ray = new THREE.Ray(new THREE.Vector3(x, y, z), new THREE.Vector3(Math.cos(a), e, Math.sin(a)).normalize()), full = first(all, ray);
       if (full < 6000) expect(Math.abs(first(kept, ray) / full - 1)).toBeLessThan(.06);
     }
+  });
+
+  it('carry the woods on beyond the border, on the ground and out of the lake', () => {
+    const trees = hillTrees(hills, 900, edge), { position } = hillsGeometry(hills, 900, edge), far = trees.map((t) => Math.hypot(t.x, t.z));
+    expect(trees.length).toBe(meta.trees);
+    expect(trees.length).toBeGreaterThan(1000);
+    expect(trees.length).toBeLessThan(5000);
+    trees.forEach((t, k) => {
+      expect(Math.max(Math.abs(t.x), Math.abs(t.z))).toBeGreaterThan(900);
+      expect(t.y).toBeGreaterThan(0);
+      if (k % 60) return;
+      let near = 0, best = Infinity;
+      for (let i = 0; i < position.length; i += 3) { const d = (position[i] - t.x) ** 2 + (position[i + 2] - t.z) ** 2; if (d < best) { best = d; near = position[i + 1]; } }
+      expect(Math.abs(t.y - near), `${t.x} ${t.z}`).toBeLessThan(25);
+    });
+    // thinning out
+    expect(far.filter((r) => r < 1400).length).toBeGreaterThan(2 * far.filter((r) => r > 1500).length);
   });
 });

@@ -5,7 +5,8 @@ import * as THREE from 'three/webgpu';
 import { float, length, mix, positionWorld, smoothstep, texture, uv, vec2, vec3 } from 'three/tsl';
 import { publicUrl } from '../data';
 import { breeze } from './meadow';
-import { ease, sat } from './relief';
+import type { Tree } from './forest';
+import { ease, mulberry32, sat } from './relief';
 
 type V3 = THREE.Node<'vec3'>;
 
@@ -19,6 +20,8 @@ export interface HillsMeta {
   /** Height = low + value * unit (m). */
   low: number;
   unit: number;
+  /** Trees of their own behind the edge of the square. */
+  trees: number;
 }
 export interface Hills {
   meta: HillsMeta;
@@ -26,12 +29,14 @@ export interface Hills {
   heights: Uint16Array;
   /** One bit per point: needed for the shape. Where the land is even the triangles are larger. */
   kept: Uint8Array;
+  /** x, z (1/8 m), size (1/100) + 256 for one that stands free, of each tree. */
+  trees: Int16Array;
   map: THREE.Texture;
 }
 
 export function readHills(meta: HillsMeta, file: ArrayBuffer, map: THREE.Texture): Hills {
-  const count = meta.columns * meta.rows;
-  return { meta, heights: new Uint16Array(file, 0, count), kept: new Uint8Array(file, count * 2, Math.ceil(count / 8)), map };
+  const count = meta.columns * meta.rows, bytes = Math.ceil(count / 8);
+  return { meta, heights: new Uint16Array(file, 0, count), kept: new Uint8Array(file, count * 2, bytes), trees: new Int16Array(file.slice(count * 2 + bytes, count * 2 + bytes + meta.trees * 6)), map };
 }
 
 /** Where a direction (0..1 once round, from a corner of the square) crosses the border. As `rings` in hills.py. */
@@ -70,6 +75,25 @@ export function hillsGeometry({ meta, heights, kept }: Hills, half: number, edge
     return list;
   });
   return { position, uvs, index };
+}
+
+/** The woods do not end at the border of the square: trees for the forest (forest.ts draws them all as far pictures) that thin out into the steppe. */
+export function hillTrees({ meta, heights, trees }: Hills, half: number, edge: (x: number, z: number) => number): Tree[] {
+  const { columns: n, rows, out, low, unit } = meta, rng = mulberry32(911), at = (i: number, j: number) => low + heights[i % n + j * n] * unit;
+  return Array.from({ length: trees.length / 3 }, (_, t) => {
+    const x = trees[3 * t] / 8, z = trees[3 * t + 1] / 8, size = trees[3 * t + 2] & 255, free = trees[3 * t + 2] > 255;
+    // back from the place to its ring and column
+    const k = half / Math.max(Math.abs(x), Math.abs(z)), bx = x * k, bz = z * k, side = Math.abs(x) >= Math.abs(z) ? (x > 0 ? 0 : 2) : z > 0 ? 1 : 3;
+    const u = (side + ([bz, -bx, -bz, bx][side] / half + 1) / 2) / 4 * n, from = Math.hypot(bx, bz), v = -Math.log(k) / Math.log(out / from) * (rows - 1);
+    const i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j;
+    const ground = (at(i, j) * (1 - f) + at(i + 1, j) * f) * (1 - g) + (at(i, j + 1) * (1 - f) + at(i + 1, j + 1) * f) * g;
+    const lift = (edge(bx, bz) - (at(i, 0) * (1 - f) + at(i + 1, 0) * f)) * (1 - ease(sat((1 / k - 1) * from / 140)));
+    const pick = rng(), young = pick < (free ? .3 : .14), birch = pick > (free ? .8 : .95);
+    return {
+      x, z, y: ground + lift - .5, yaw: rng() * Math.PI * 2, scale: size / 100, stretch: .9 + rng() * .35, tone: .82 + rng() * .3, lean: (rng() - .5) * .07,
+      variant: young ? 2 : birch ? 5 + Math.floor(rng() * 2) : rng() < .25 ? 3 + Math.floor(rng() * 2) : Math.floor(rng() * 2),
+    };
+  });
 }
 
 /** `tone` is the light the hills send (already lit). Close to the square the grass moves in the wind as it does inside. */

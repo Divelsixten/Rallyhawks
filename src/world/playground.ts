@@ -21,6 +21,7 @@ import { buildShore } from './shore';
 import { Stones, bedded, type Sort } from './stones';
 import type { Reeds } from './reeds';
 import { terrainMaterial, terrainTone } from './meadow';
+import { hillTrees, whenHills } from './hills';
 import { buildPanorama } from './panorama';
 import { Village } from './village';
 import { blend, buildDetailMap, hills, ease, mulberry32, noise, sat } from './relief';
@@ -372,6 +373,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const wayside = new Wayside(course, dem.course, heightAt, [main, forks], detail, rapier, world);
   const runs = railRuns(course, forest, heightAt), rails = new Rails(course, runs, heightAt, [forks], detail, rapier, world);
   const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
+  whenHills((h) => { trees.push(...hillTrees(h, HALF_WORLD, heightAt)); });
   const ripples = new Ripples(), lake = buildLake(ground, reach * .75, ripples);
   const bridge = new Bridge(course, heightAt, detail, rapier, world);
   const shore = buildShore(heightAt, [main, forks], course.bridge, stones, rapier, world);

@@ -74,7 +74,7 @@ function paint(map: THREE.Texture, line: THREE.Texture, bright: number): THREE.M
   mat.opacityNode = saturate(over.div(length(vec2(dFdx(over), dFdy(over))).max(1e-5)).add(.5));
   // the air over these distances is in the picture: the game's haze closes the foot, so that it is never darker than the hills in front, and thins out above
   const clear = (texture(map, uv()).rgb as unknown as V3).mul(bright) as unknown as V3;
-  mat.colorNode = mix(clear, fogPixel(clear, positionWorld as unknown as V3, cameraPosition as unknown as V3), smoothstep(2, 6, at.y).mul(-.7).add(1));
+  mat.colorNode = mix(clear, fogPixel(clear, positionWorld as unknown as V3, cameraPosition as unknown as V3), smoothstep(1, 4.5, at.y).mul(-.75).add(1));
   return mat;
 }
 
