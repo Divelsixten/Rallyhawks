@@ -26,7 +26,7 @@ export const fogU = {
 };
 
 /** Transmittance (x) and the fog colour to add (yzw) for a world position seen from `cam`. */
-const fogTermsAt = Fn(([world, cam]: [V3, V3]) => {
+export const fogTermsAt = Fn(([world, cam]: [V3, V3]) => {
   const ray = world.sub(cam);
   const len = max(length(ray), 1e-3);
   const dir = ray.div(len);

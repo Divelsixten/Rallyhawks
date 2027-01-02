@@ -2,11 +2,13 @@
 // the track, with ridges, gullies and woods) and paints them with the light of the game's sun. The mesh is a set of rings that
 // starts on the border of the square; every ring has one point per direction, and the picture runs the same way: u around, v outwards.
 import * as THREE from 'three/webgpu';
-import { float, length, mix, positionWorld, smoothstep, texture, uv, vec2, vec3 } from 'three/tsl';
+import { cameraPosition, float, length, mix, positionWorld, select, smoothstep, step, texture, uv, vec2, vec3 } from 'three/tsl';
 import { publicUrl } from '../data';
+import { fogTermsAt, fogU } from '../look/fog';
 import { breeze } from './meadow';
 import type { Tree } from './forest';
 import { ease, mulberry32, sat } from './relief';
+import { weatherU } from './weather';
 
 type V3 = THREE.Node<'vec3'>;
 
@@ -105,8 +107,15 @@ export function hillsMaterial(tone: V3, detail: THREE.DataTexture): THREE.Materi
   const gusts = breeze(pt, terrace.g);
   const light = terrace.r.sub(.5).mul(.52).add(streaks.r.sub(.5).mul(.32)).add(streaks.g.sub(.5).mul(.28)).add(gusts.mul(.044));
   const grass = tone.mul(light.add(1)).add(vec3(.022, .017, .008).mul(smoothstep(-.8, .97, gusts)));
-  // the final colour of the hills; the haze comes on top of it, as over everything that stands on the ground
-  mat.colorNode = mix(tone, grass, plains);
+  // the final colour of the hills
+  const clear = mix(tone, grass, plains);
+  // The haze would leave nothing of the hills beyond the lake but a pale sheet in front of darker mountains: they keep part of their
+  // own light, as the mountains do. Where the post chain lays the haze on (low quality), what it will take away is added beforehand.
+  const eye = cameraPosition as unknown as V3, here = positionWorld as unknown as V3, haze = fogTermsAt(here, eye).toVarying('v_hillHaze');
+  const own = smoothstep(1700, 4300, length(here.sub(eye))).mul(.62).mul(float(1).sub(weatherU.fog)).mul(step(0, eye.y)); // the lake's mirror looks from below the water and lays on its own haze
+  const hazed = clear.mul(haze.x).add(haze.yzw), kept = clear.sub(hazed).mul(own);
+  mat.fog = false;
+  mat.colorNode = select(fogU.inScene.greaterThan(.5), hazed.add(kept), clear.add(kept.div(haze.x)));
   return mat;
 }
 
