@@ -2,7 +2,7 @@
 // a lake, a village, and lenient crest-jumping physics.
 import './style.css';
 import * as THREE from 'three/webgpu';
-import { load, loadCar, publicUrl, type CameraData } from './data';
+import { load, loadCar, prefetch, publicUrl, type CameraData, type CarData } from './data';
 import { BodyLean } from './car/bodyLean';
 import { loadCarModel } from './car/carModel';
 import { Instruments } from './car/instruments';
@@ -65,18 +65,21 @@ import { loadStones } from './world/stones';
 import { loadMountains } from './world/mountains';
 import { loadFoliage } from './world/foliage';
 import { loadSky } from './world/sky';
-import { chooseWeather, firstWeather, weather } from './world/weather';
+import { chooseWeather, firstWeather, WEATHER_NAMES, weather } from './world/weather';
 import { Clouds } from './world/clouds';
 import { Lightning } from './world/lightning';
 import { gloom } from './look/weatherLight';
 import { startPlaygroundAudio, type AudioHandle } from './audio';
+import { BootScreen } from './menu/bootScreen';
+import { MainMenu } from './menu/mainMenu';
+import { AVAILABLE_CARS, buildCarSummary, loadPrefs, readOdoMeters, STAGES, type CarId, type LaunchConfig } from './menu/prefs';
+import { WorkshopScene } from './menu/workshop';
 
 const params = new URLSearchParams(location.search);
 /** Longest wait behind the boot screen for auto quality to settle (ms). */
 const CURTAIN_MS = 14000;
 /** On an integrated GPU auto quality draws at most this many pixels per CSS pixel; all others get the full 2. */
 const AUTO_PIXEL_RATIO = 1.5;
-const CAR_ID = params.get('car') === 'swift' ? 'swift' : 'vaz2108';
 
 async function loadUint16(path: string): Promise<Uint16Array> {
   const r = await fetch(publicUrl(path));
@@ -85,19 +88,109 @@ async function loadUint16(path: string): Promise<Uint16Array> {
 }
 
 async function main() {
+  const boot = new BootScreen();
   if (params.get('hud') === '0') document.body.classList.add('no-hud');
-  weather.set(firstWeather(params), true);
+  const initialWeather = firstWeather(params);
+  weather.set(initialWeather, true);
+  const prefs = loadPrefs();
+  if (params.get('car') === 'vaz2108') prefs.carId = 'vaz2108';
+
+  const qParam = params.get('quality');
+  boot.setProgress(0.15, 'Grafik-Engine wird gestartet…');
+  const { renderer, backend } = await createRenderer(params, !(qParam && QUALITY[qParam]));
+  boot.setProgress(0.42, 'Fahrzeugdaten werden geladen…');
+  const [tuningJson, ...carList] = await Promise.all([
+    load<Record<string, unknown>>('cars_tuning.json'),
+    ...AVAILABLE_CARS.map((id) => loadCar(id)),
+  ]);
+  const carMap = Object.fromEntries(AVAILABLE_CARS.map((id, i) => [id, carList[i]])) as Record<CarId, CarData>;
+
+  const directPlay = params.has('play') || params.has('debug') || params.has('damage') || params.get('hud') === '0';
+  if (directPlay) {
+    await runStage(renderer, backend, { stageId: 'altai', weather: initialWeather, prefs }, tuningJson, carMap[prefs.carId], boot);
+    return;
+  }
+
+  document.body.classList.add('in-menu');
+  boot.setProgress(0.66, 'Zündung · 3D-Werkstatt wird aufgebaut…');
+  const workshop = new WorkshopScene(renderer);
+  const summaries = AVAILABLE_CARS.map((id) => buildCarSummary(id, carMap[id], tuningJson));
+  await Promise.all([workshop.setCar(carMap[prefs.carId], prefs.liveryIndex), workshop.furnish().catch((e) => console.warn('garage', e))]);
+  workshop.orbit.snapToIntro();
+  workshop.render(0);
+  boot.setProgress(1, 'Bereit');
+
+  let menuRaf = 0;
+  let lastMenuNow = performance.now();
+  const menuTick = (now: number) => {
+    const dt = Math.min(Math.max(0, now - lastMenuNow) / 1000, 0.05);
+    lastMenuNow = now;
+    workshop.render(dt);
+    menuRaf = requestAnimationFrame(menuTick);
+  };
+  menuRaf = requestAnimationFrame(menuTick);
+
+  const launch = await new Promise<LaunchConfig>((resolve) => {
+    const menu = new MainMenu(document.body, summaries, prefs, initialWeather, readOdoMeters(), {
+      onViewChange: (v) => workshop.setMode(v),
+      onSelectCar: async (id, liv) => {
+        await workshop.setCar(carMap[id], liv);
+        menu.refresh();
+      },
+      onSelectLivery: (id, liv) => workshop.setLivery(carMap[id], liv),
+      onToggleLamp: (which) => workshop.toggleLamp(which),
+      onToggleDim: () => {
+        const cur = workshop.getLightsState();
+        workshop.setDimmed(!cur.dimmed);
+        return workshop.getLightsState();
+      },
+      onResetOrbit: () => workshop.orbit.resetGarage(),
+      getLightsState: () => workshop.getLightsState(),
+      onLaunch: (cfg) => {
+        cancelAnimationFrame(menuRaf);
+        menu.dispose();
+        resolve(cfg);
+      },
+    });
+    boot.hide(false);
+    // Hold frontal VAZ-2108 headlight Match-Cut briefly while #boot dissolves, then glide smoothly to main angle
+    setTimeout(() => workshop.orbit.releaseIntro(), 420);
+    // Warm browser HTTP cache for the Altai stage while the player browses the workshop
+    prefetch('data/altai-dem.bin');
+    prefetch('data/altai-horizon.bin');
+  });
+
+  workshop.dispose();
+  document.body.classList.remove('in-menu');
+  await runStage(renderer, backend, launch, tuningJson, carMap[launch.prefs.carId], boot);
+}
+
+async function runStage(
+  renderer: THREE.WebGPURenderer,
+  backend: 'webgpu' | 'webgl2',
+  cfg: LaunchConfig,
+  tuningJson: Record<string, unknown>,
+  car: CarData,
+  boot: BootScreen,
+) {
+  const carId = cfg.prefs.carId;
+  const stage = STAGES.find((s) => s.id === cfg.stageId) ?? STAGES[0];
+  boot.showDossier({
+    stage,
+    carName: car.name,
+    weatherName: WEATHER_NAMES[cfg.weather],
+  });
+  weather.set(cfg.weather, true);
   let showDebug = params.has('debug');
   document.body.classList.toggle('no-debug', !showDebug);
 
   const qParam = params.get('quality');
-  const pinnedQuality = qParam && QUALITY[qParam] ? qParam : null;
-  const { renderer, backend } = await createRenderer(params, !pinnedQuality);
+  const pinnedQuality = qParam && QUALITY[qParam]
+    ? qParam
+    : (cfg.prefs.quality !== 'auto' && QUALITY[cfg.prefs.quality] ? cfg.prefs.quality : null);
 
-  const [camCfg, car, tuningJson, rapier, conditions, fxCfg, demMeta, valleyDem, horizonDem, courseData] = await Promise.all([
+  const [camCfg, rapier, conditions, fxCfg, demMeta, valleyDem, horizonDem, courseData] = await Promise.all([
     load<CameraData & { dof: DofJson }>('camera.json'),
-    loadCar(CAR_ID),
-    load<Record<string, unknown>>('cars_tuning.json'),
     initPhysics(),
     load<ConditionsJson>('conditions.json'),
     load<FxJson>('fx.json'),
@@ -106,6 +199,7 @@ async function main() {
     loadUint16('data/altai-horizon.bin'),
     load<CourseData>('altai-course.json'),
   ]);
+  boot.setProgress(0.42, 'Fahrzeug & Landschaft werden aufgebaut…');
 
   const dem: SteppeDem = { meta: demMeta, valley: valleyDem, horizon: horizonDem, course: courseData };
   const scene = new THREE.Scene();
@@ -117,15 +211,21 @@ async function main() {
 
   // a village without its parked cars, a sky without clouds or painted twigs is no reason not to drive
   const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e)), horses.load().catch((e) => console.warn('horses', e))]);
+  boot.setProgress(0.76, 'Vegetation, Wetter & Shader werden vorbereitet…');
+  if (car.liveries.length > 0) {
+    model.setLivery(car.liveries[cfg.prefs.liveryIndex % car.liveries.length]);
+  }
   scene.add(model.root);
   const lean = new BodyLean(), dirt = new Dirt(), wipers = new Wipers();
   const [passenger, driver] = model.seat ? await Promise.all([Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)), Driver.load().catch((e) => (console.warn('driver', e), null))]) : [null, null];
   for (const who of [passenger, driver]) if (who) model.board(who.root);
   const instruments = model.seat ? new Instruments() : null;
   if (instruments) model.board(instruments.root);
-  const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, CAR_ID);
+  const tuning = loadCarTuning(tuningJson, car as unknown as Record<string, unknown>, carId);
   const vehicle = new Vehicle(rapier, world, tuning, playground.surfaceAt, car.wheel_pos_cm);
   vehicle.soil = playground.soils;
+  vehicle.transmission = cfg.prefs.transmission;
+  vehicle.setTractionAssist(cfg.prefs.tractionAssist);
   const arcade = createArcade(vehicle);
   const tyres = new Tyres(tuning.massKg * 9.81 / 4), wheelDamage = new WheelDamage((['fl', 'fr', 'rl', 'rr'] as const).map((k) => { const [x, z, y] = car.wheel_pos_cm[k]; return { x: x / 100, y: y / 100, z: z / 100 }; }));
   vehicle.arcade = arcade;
@@ -182,6 +282,10 @@ async function main() {
   const chase = new ChaseCamera(camCfg, innerWidth / innerHeight);
   chase.groundAt = playground.heightAt;
   chase.seat = model.seat;
+  if (cfg.prefs.cameraPreset === 1 && model.seat) {
+    chase.setPreset(1);
+    model.setInside(chase.inside);
+  }
   weather.onFlash = (far) => fxEvents.emit('lightning', { far });
   fxEvents.on('landing', (e) => { chase.triggerLanding(e.strength); passenger?.jolt(e.strength); driver?.jolt(e.strength); });
   fxEvents.on('impact', (e) => { chase.triggerImpact(Math.min(e.speed / 60, 1.5)); passenger?.jolt(Math.min(e.speed / 60, 1)); driver?.jolt(Math.min(e.speed / 60, 1)); });
@@ -215,7 +319,7 @@ async function main() {
   const look = new Look(renderer, scene, chase.camera, conditions, {
     quality: startTier,
     scale: startScale,
-    post: params.get('post') !== '0',
+    post: params.has('post') ? params.get('post') !== '0' : cfg.prefs.post,
     override: lookOverrides(params),
     // FSR keeps edges that the browser's own enlarging blurs
     upscale: params.get('upscale') === 'browser' ? 'browser' : 'fsr',
@@ -228,7 +332,7 @@ async function main() {
   steady(playground.group, ...plants.map((p) => p.group));
   for (const p of plants) soak(p.group);
 
-  const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: CAR_ID }, playground.detail, { enabled: params.get('fx') !== '0', dampAt: playground.woodsAt });
+  const fx = new Fx(scene, fxCfg, { ...(car as unknown as { exhaust_pos_cm?: number[][]; wheel_width_cm: number; length_cm: number }), id: carId }, playground.detail, { enabled: params.get('fx') !== '0', dampAt: playground.woodsAt });
   fx.setQuality(look.qualityName);
   const rain = new Rain(playground.heightAt), glance = new Glance(renderer), windows = model.rain ? new RainOnCar(model.rain, glazing, panels) : null;
   fx.group.add(rain.group);
@@ -306,11 +410,16 @@ async function main() {
   fxEvents.on('landing', (e) => pgHud.jolt(e.strength));
   fxEvents.on('impact', (e) => pgHud.jolt(Math.min(e.speed / 70, 1.1)));
   const debugHud = new FrameHud(document.body, backend);
-  const recorder = new Recorder(document.body, () => ({ backend, gpu, tier: look.qualityName, scale: look.scale, width: innerWidth, height: innerHeight, pixelRatio: renderer.getPixelRatio(), car: CAR_ID }));
+  const recorder = new Recorder(document.body, () => ({ backend, gpu, tier: look.qualityName, scale: look.scale, width: innerWidth, height: innerHeight, pixelRatio: renderer.getPixelRatio(), car: carId }));
   let audioHandle: AudioHandle | null = null;
-  void startPlaygroundAudio(vehicle, car.sounds_like ?? CAR_ID, chase.camera, params, () => chase.inside).then((h) => {
+  void startPlaygroundAudio(vehicle, car.sounds_like ?? carId, chase.camera, params, () => chase.inside).then((h) => {
     audioHandle = h;
-    h?.sys.setPaused(pause.on);
+    if (h) {
+      h.sys.volumes.muted = cfg.prefs.muted;
+      h.sys.volumes.master = cfg.prefs.masterVolume;
+      h.sys.applyVolumes(false, false);
+      h.sys.setPaused(pause.on);
+    }
   }).catch(() => {});
 
   let roadHint = 0;
@@ -341,6 +450,10 @@ async function main() {
     onToggleAssist: () => {
       vehicle.setTractionAssist(!vehicle.tractionAssist);
       return vehicle.tractionAssist;
+    },
+    onMainMenu: () => {
+      // shortcut: full navigation cleanly releases Rapier/WebGPU/audio without bespoke teardown; upgrade when instant multi-stage swaps are added
+      location.assign(location.pathname);
     },
   });
 
@@ -393,13 +506,12 @@ async function main() {
 
   // the boot screen stays until auto quality has found its tier: a change of tier builds shaders and stops the picture
   let curtain = true;
+  if (auto) boot.setProgress(0.92, 'Grafikqualität wird abgestimmt…');
   const lift = () => {
     curtain = false;
     auto?.play();
-    const boot = document.getElementById('boot');
-    if (!boot) return;
-    boot.classList.add('gone');
-    setTimeout(() => boot.remove(), 500);
+    boot.setProgress(1, 'Startlinie bereit');
+    boot.hide(true);
   };
   if (!auto) lift();
 
@@ -615,7 +727,7 @@ async function main() {
       dash: lampU.dash.value,
     });
     if (showDebug) {
-      debugHud.extra = `${CAR_ID} · ${look.qualityName} · ${chase.presetName} · lap ${clock.lap} · sim ${sim.lastStepMs.toFixed(1)} ms · draw ${renderMs.toFixed(1)} ms · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`
+      debugHud.extra = `${carId} · ${look.qualityName} · ${chase.presetName} · lap ${clock.lap} · sim ${sim.lastStepMs.toFixed(1)} ms · draw ${renderMs.toFixed(1)} ms · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`
         + ` · code ${(performance.now() - workStart).toFixed(0)} ms · GPU ${gpuMs ? `${gpuMs.toFixed(0)} ms` : '?'} · scale ${look.scale} · ${gpu}`;
       debugHud.frame(now, innerWidth, innerHeight);
     }

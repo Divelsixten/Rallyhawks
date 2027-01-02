@@ -11,14 +11,68 @@
       @font-face { font-family: 'Inter'; font-weight: 400; font-display: swap; src: url('./fonts/Inter-Regular.woff2') format('woff2'); }
       @font-face { font-family: 'Inter'; font-weight: 500; font-display: swap; src: url('./fonts/Inter-Medium.woff2') format('woff2'); }
       @font-face { font-family: 'Inter'; font-weight: 600; font-display: swap; src: url('./fonts/Inter-SemiBold.woff2') format('woff2'); }
+      html, body { background: #141618; }
     </style>
   </head>
   <body>
     <div id="app"></div>
-    <div id="boot" role="status">
-      <div class="boot-title">RALLYHAWKS</div>
-      <div class="boot-sub">loading altai…</div>
-      <div class="boot-credit">Car: “VAZ-2108 Rally” by matthew0451 (Sketchfab), CC BY-NC 4.0<br />Village models by Brout, mamont nikita, Livagof, T 150, GameDev Nick and EvilCPU (Sketchfab), CC BY 4.0<br />Aeroplane “An2” by manilov.ap, driver “Vazhan Zero” by Samuel Taiwo and co-driver “Tung Sahur” by Alex CGW (Sketchfab), CC BY 4.0<br />Horses: “Akhal-Teke Stallion” by Animal Animator, animalanimator.com (Sketchfab), CC BY 4.0<br />Stones: scans by Rico Cilliers, Greg Zaal, Jenelle van Heerden and Dario Barresi (Poly Haven), CC0<br />Broken glass modelled on a photo by Jose A. Bernat Bacete (Getty Images)</div>
+    <div id="boot" role="status" data-mode="kino" style="--boot-p: 0.1">
+      <div class="boot-kino">
+        <div class="boot-mist" aria-hidden="true">
+          <div class="boot-fog"></div>
+          <div class="boot-beam-streak"></div>
+          <div class="boot-lamp boot-lamp-head is-l"></div>
+          <div class="boot-lamp boot-lamp-head is-r"></div>
+          <div class="boot-lamp boot-lamp-spot-top is-l"></div>
+          <div class="boot-lamp boot-lamp-spot-top is-r"></div>
+          <div class="boot-lamp boot-lamp-spot-low is-l"></div>
+          <div class="boot-lamp boot-lamp-spot-low is-r"></div>
+          <div class="boot-lamp boot-lamp-fog is-l"></div>
+          <div class="boot-lamp boot-lamp-fog is-r"></div>
+          <div class="boot-dust"></div>
+        </div>
+        <div class="boot-hero">
+          <div class="boot-brand">RALLYHAWKS</div>
+        </div>
+        <div class="boot-bottom">
+          <div class="boot-status">
+            <span class="boot-step">Zündung · Grafik-Engine wird gestartet…</span>
+            <span class="boot-pct">8 %</span>
+          </div>
+          <div class="boot-bar" aria-hidden="true"><div class="boot-bar-fill" style="width:8%"></div></div>
+        </div>
+      </div>
+      <div class="boot-dossier">
+        <div class="boot-top">
+          <span class="boot-d-kicker">KASACHSTAN · RUNDKURS</span>
+          <span class="boot-d-meta">VAZ-2108 RALLY</span>
+        </div>
+        <div class="boot-d-main">
+          <div class="boot-d-info">
+            <h1 class="boot-d-title">Altai Steppe</h1>
+            <p class="boot-d-note"></p>
+            <dl class="boot-d-facts"></dl>
+          </div>
+          <div class="boot-d-map" aria-hidden="true">
+            <svg viewBox="0 0 260 110" class="boot-d-svg">
+              <path d="M26 72 C48 26, 90 16, 130 30 C162 42, 186 16, 224 26 C248 34, 244 74, 212 82 C170 92, 140 66, 102 80 C68 92, 38 92, 26 72 Z"
+                fill="none" stroke="rgba(246,244,238,0.16)" stroke-width="2" />
+              <path class="boot-d-route-fill" d="M26 72 C48 26, 90 16, 130 30 C162 42, 186 16, 224 26 C248 34, 244 74, 212 82 C170 92, 140 66, 102 80 C68 92, 38 92, 26 72 Z"
+                fill="none" stroke="#f6f4ee" stroke-width="2.4" stroke-linecap="round" />
+              <circle cx="26" cy="72" r="4" fill="#e04533" />
+              <circle cx="130" cy="30" r="2.3" fill="#f6f4ee" opacity="0.6" />
+              <circle cx="224" cy="26" r="2.3" fill="#f6f4ee" opacity="0.6" />
+            </svg>
+          </div>
+        </div>
+        <div class="boot-bottom">
+          <div class="boot-status">
+            <span class="boot-d-step">Gelände &amp; Physik werden geladen…</span>
+            <span class="boot-d-pct">6 %</span>
+          </div>
+          <div class="boot-bar" aria-hidden="true"><div class="boot-bar-fill" style="width:6%"></div></div>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
