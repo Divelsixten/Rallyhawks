@@ -133,8 +133,8 @@ function litterNearby(litter: V3, p: V2, eye: N, kinds: V4, under: N, dirt: V4):
   return mix(mix(litter,humus,torn),mix(near,mix(litter,humus,torn.mul(.8)),under.mul(.85)).mul(lit.add(1)),crisp) as V3;
 }
 
-/** Colour of the plain ground: gravel road, shoulders, litter and the canopy seen from afar. */
-export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataTexture, detail: THREE.DataTexture, size: number) {
+/** Colour of the plain ground: gravel road, shoulders, litter and the canopy seen from afar. `earth`: here the road is forest earth, no gravel lies beside it. */
+export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataTexture, detail: THREE.DataTexture, size: number, earth: N = float(0) as unknown as N) {
   const p = vec2(positionWorld.x,positionWorld.z);
   const n = maskTex.image.width;
   const m = texture(maskTex,p.div(size).mul((n-1)/n).add(.5));
@@ -151,7 +151,8 @@ export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataText
   const broken = stone.g.sub(.5).mul(.86).add(stone.b.sub(.5).mul(.28));
   const edge = dist.add(broken).add(dirt.g.sub(.5).mul(.78));
   const lane = float(1).sub(smoothstep(5.01,5.95,edge));
-  const verge = float(1).sub(smoothstep(5.3,6.5,edge));
+  // all of it ends under the living soil, which knows where the road is forest earth
+  const verge = float(1).sub(smoothstep(5.3,6.5,edge)).mul(float(1).sub(smoothstep(6.3,6.8,m.g.sub(.5).mul(32).abs())));
   const rut = (d: N, w: number) => float(1).sub(smoothstep(.03,w,d.abs()));
   const tyre = dist.sub(.76).add(broken.mul(.38));
   const worn = rut(tyre,.53).mul(.12).add(rut(tyre,.18).mul(.068))
@@ -184,9 +185,9 @@ export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataText
   const needles = woodFloor(moss as unknown as N,print,stone.b as unknown as N,texture(detail,p.div(37)) as unknown as V4,texture(detail,p.div(151)) as unknown as V4);
   const under = smoothstep(.25,.75,wood.add(dirt.g.sub(.5).mul(.6)));
   const kinds = covers(dry as unknown as N,texture(detail,p.div(97)) as unknown as V4,positionWorld.y as unknown as N);
-  const earth = EARTH.mul(stone.b.mul(.5).add(stone.a.mul(.5)).add(dirt.r.mul(.3)).add(.3)), bare = kinds.x.mul(smoothstep(.3,.6,stone.g.mul(.5).add(dirt.g.mul(.5))).mul(.4).add(.3));
+  const bald = EARTH.mul(stone.b.mul(.5).add(stone.a.mul(.5)).add(dirt.r.mul(.3)).add(.3)), bare = kinds.x.mul(smoothstep(.3,.6,stone.g.mul(.5).add(dirt.g.mul(.5))).mul(.4).add(.3));
   const shaded = coverTone(kinds).mul(.42).add(plumeTone(kinds).mul(.12));
-  const litter = mix(mix(mix(meadowBase(dry),shaded,.75).mul(tint).mul(glints.mul(.5).add(.8)),earth,bare.mul(.5)),needles,under);
+  const litter = mix(mix(mix(meadowBase(dry),shaded,.75).mul(tint).mul(glints.mul(.5).add(.8)),bald,bare.mul(.5)),needles,under);
   // seen from afar the ground is the canopy; between the plants close by it is what lies in their shade, in the same colours
   const canopy = mix(canopyTone(kinds,featherCover(kinds,m.a as unknown as N) as unknown as N,light as unknown as N).mul(tint).mul(glints.add(1)),mix(needles,vec3(.07,.092,.03).mul(glints.add(1)),.55),under.mul(.75));
   const grass = mix(litterNearby(litter as unknown as V3,p,eye as unknown as N,kinds,under as unknown as N,dirt as unknown as V4),canopy,smoothstep(26,95,eye.div(plantReach)));
@@ -196,7 +197,8 @@ export function terrainTone(maskTex: THREE.DataTexture, slopeTex: THREE.DataText
   const flowers = patch.mul(saturate(petals.add(haze.mul(.1))));
   const reds = mix(vec3(.27,.014,.025),vec3(.47,.03,.035),light);
   const meadow = mix(grass,reds,flowers);
-  return mix(mix(meadow,shoulder,verge.mul(m.r)),gravel,lane.mul(smoothstep(.08,.5,m.r)));
+  const gravelled = m.r.mul(float(1).sub(earth));
+  return mix(mix(meadow,shoulder,verge.mul(gravelled)),gravel,lane.mul(smoothstep(.08,.5,gravelled)));
 }
 
 /** `slopeTex` a: woods, b: metres inside the living soil, which replaces the terrain there. */

@@ -183,6 +183,8 @@ const BANK = .35;
 /** Speed lost to the furrow per speed into the ground, and the fastest a blow against it turns the car (rad/s). */
 const FURROW = .6, MOST_SPIN = 2.6;
 /** How a car leaves the ground: looked at over this length (m, each way), what it may rise faster than the ground does (m/s), and how hard tyres, dampers and earth hold back the rest (m/s²). */
+/** Shifting down may turn the engine this many times its highest speed, no more. */
+const OVERREV = 1.12;
 const SPAN = 1.5, SPRING_OFF = .9, HOLD = 32;
 /** Turning nose-down over an edge: what gravity makes of it (rad/s), and how fast the dampers take away more (rad/s²). */
 const MOST_DIVE = .5, KICK_OFF = 40;
@@ -945,6 +947,9 @@ export class Vehicle {
   }
 
   shiftDown(): boolean {
+    // the gearbox refuses what would tear the engine apart
+    const roadRpm = Math.abs(this.forwardSpeed) / this.t.wheelRadius * 60 / (2 * Math.PI) * this.t.gearRatios[this.gear - 2] * this.t.finalDrive;
+    if (this.gear > 1 && roadRpm > this.t.maxRpm * OVERREV) return false;
     if (this.gear > 1) {
       this.gear--;
       this.shiftTimer = this.t.shiftTime;

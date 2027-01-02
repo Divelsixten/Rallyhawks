@@ -408,7 +408,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     return sat((y - 48) / 25) * sat(noise(x / 420, z / 420) * 2.2 - .35 + sat((x - z) / 2500) * .5);
   };
   const ground = { heightTex: baked.heightTex, maskTex: baked.maskTex, detail, slopeTex, minY: baked.minY, maxY: baked.maxY };
-  const plain = terrainTone(baked.maskTex, slopeTex, detail, WORLD_SIZE) as THREE.Node<'vec3'>;
+  const plain = (earth: THREE.Node<'float'>) => terrainTone(baked.maskTex, slopeTex, detail, WORLD_SIZE, earth) as THREE.Node<'vec3'>;
   const boulders = new Boulders(heightAt);
   const soilGrounds = soils.maps.map((map) => new SoilGround(map, heightAt, plain, detail, boulders));
   const stones = new Stones(heightAt), grove = groveOf(main, forks), deep = groveRoads(course, grove);

@@ -455,6 +455,7 @@ export class MainMenu {
           if (this.view !== 'multi') this.setView('multi');
           else if (this.lobby.starts) this.lobby.room.session.launch();
         } else if (this.view === 'main' || this.view === 'single' || this.view === 'garage') {
+          this.lobby.giveUp();
           this.cb.onLaunch({
             stageId: 'altai',
             weather: this.weather,

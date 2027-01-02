@@ -110,6 +110,7 @@ export class CarEvents {
     // what is lost during this step shows in the next one
     this.gone.copy(veh.lost);
     veh.lost.set(0, 0, 0);
+    veh.struck = null; // or the next blow, somewhere else, would be taken for this one
   }
 
   private landing(veh: Vehicle, dt: number): void {

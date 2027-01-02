@@ -9,6 +9,7 @@ import { Instruments } from './car/instruments';
 import { Driver } from './car/driver';
 import { Passenger } from './car/passenger';
 import { ChaseCamera, type CarState } from './camera/chaseCamera';
+import { clearOfHouses } from './camera/walls';
 import { Controls } from './input/controls';
 import { MouseLook } from './input/mouseLook';
 import { FrameHud } from './hud/frameHud';
@@ -317,6 +318,7 @@ async function runStage(
 
   const chase = new ChaseCamera(camCfg, innerWidth / innerHeight);
   chase.groundAt = playground.heightAt;
+  chase.clear = clearOfHouses(rapier, world);
   chase.seat = model.seat;
   if (cfg.prefs.cameraPreset === 1 && model.seat) {
     chase.setPreset(1);
@@ -498,6 +500,8 @@ async function runStage(
 
   let roadHint = 0;
   let stageDistM = 0;
+  /** What is chosen in the pause menu holds for the next time too. */
+  const keepPrefs = (some: Partial<typeof cfg.prefs>) => savePrefs(Object.assign(cfg.prefs, some));
   const pauseMenu = new PauseMenu(document.body, {
     onResume: () => pause.set(false),
     onRestart: () => {
@@ -520,6 +524,7 @@ async function runStage(
       if (!audioHandle) return true;
       audioHandle.sys.volumes.muted = !audioHandle.sys.volumes.muted;
       audioHandle.sys.applyVolumes(false, false);
+      keepPrefs({ muted: audioHandle.sys.volumes.muted });
       return audioHandle.sys.volumes.muted;
     },
     onQuality: pinnedQuality ? undefined : (q) => {
@@ -534,6 +539,7 @@ async function runStage(
     },
     onToggleCoDriver: () => {
       coDriverOn = !coDriverOn;
+      keepPrefs({ coDriver: coDriverOn });
       if (audioHandle) {
         audioHandle.pacenotes.enabled = coDriverOn;
         if (!coDriverOn) audioHandle.pacenotes.clear();
@@ -545,10 +551,12 @@ async function runStage(
       chase.snap();
       model.setInside(chase.inside);
       stale = true;
+      keepPrefs({ cameraPreset: chase.inside ? 1 : 0 });
       return chase.presetName;
     },
     onToggleAssist: () => {
       vehicle.setTractionAssist(!vehicle.tractionAssist);
+      keepPrefs({ tractionAssist: vehicle.tractionAssist });
       return vehicle.tractionAssist;
     },
     onMainMenu: () => {
@@ -879,7 +887,7 @@ async function runStage(
       dash: lampU.dash.value,
     });
     if (showDebug) {
-      debugHud.extra = `${carId} · ${look.qualityName} · ${chase.presetName} · lap ${clock.lap} · sim ${sim.lastStepMs.toFixed(1)} ms · draw ${renderMs.toFixed(1)} ms · ${renderer.info.render.calls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`
+      debugHud.extra = `${carId} · ${look.qualityName} · ${chase.presetName} · lap ${clock.lap} · sim ${sim.lastStepMs.toFixed(1)} ms · draw ${renderMs.toFixed(1)} ms · ${renderer.info.render.drawCalls} calls · ${(renderer.info.render.triangles / 1000).toFixed(0)}k tris`
         + ` · code ${(performance.now() - workStart).toFixed(0)} ms · GPU ${gpuMs ? `${gpuMs.toFixed(0)} ms` : '?'} · scale ${look.scale} · ${gpu}`;
       debugHud.frame(now, innerWidth, innerHeight);
     }

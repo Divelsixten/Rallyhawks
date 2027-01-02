@@ -1,6 +1,6 @@
 // A room of up to four players. One of them is the host: all others are linked to the host alone, who passes on what each
 // has to say. Everybody works out their own car and tells the others where it is. How the links are made is peer.ts.
-import { AT_ONCE, cleanName, shortBroken, MOST_PLAYERS, packState, PROTOCOL, readWord, STATE_BYTES, unpackState, type CarState, type Knock, type Player, type Word } from './wire';
+import { AT_ONCE, cleanName, shortBroken, shortKnock, MOST_MARKS, MOST_PLAYERS, packState, PROTOCOL, readWord, STATE_BYTES, unpackState, type CarState, type Knock, type Player, type Word } from './wire';
 import type { Broken } from '../world/broken';
 import type { WeatherKind } from '../world/weather';
 
@@ -27,6 +27,7 @@ export const COUNTDOWN = 4;
 
 interface Guest { link: Link; player: Player | null; heard: number }
 
+const marks = (id: number, to: number, list: Knock[]): string => JSON.stringify({ t: 'marks', id, to, list: list.map(shortKnock) });
 const broke = (id: number, list: Broken[]): string => JSON.stringify({ t: 'broke', id, list: list.map(shortBroken) });
 
 export class Session {
@@ -42,6 +43,11 @@ export class Session {
   onState: ((c: CarState) => void) | null = null;
   onKnock: ((id: number, k: Knock) => void) | null = null;
   onWhole: ((id: number) => void) | null = null;
+  /** A car that was there before me: all its dents. */
+  onMarks: ((id: number, list: Knock[]) => void) | null = null;
+  /** The dents of my car, and who has heard of them. */
+  private marks: Knock[] = [];
+  private readonly knowing = new Set<number>();
   onBroke: ((b: Broken) => void) | null = null;
   /** All that lies about, for whoever comes later or is still loading. */
   readonly broken = new Map<string, Broken>();
@@ -150,6 +156,26 @@ export class Session {
     if (w.t === 'knock') this.passOn(guest, { ...w, id: guest.player.id });
     if (w.t === 'broke') { this.tell(broke(guest.player.id, w.list), guest); this.note(w.list); }
     if (w.t === 'whole') this.passOn(guest, { ...w, id: guest.player.id });
+    if (w.t === 'marks') this.deliver(marks(guest.player.id, w.to, w.list), guest.player.id, w.to, w.list);
+  }
+
+  /** The dents of `id` for `to` alone. */
+  private deliver(line: string, id: number, to: number, list: Knock[]): void {
+    if (to === 0) this.onMarks?.(id, list);
+    for (const g of this.guests) if (g.player?.id === to) g.link.send(line);
+  }
+
+  /** Whoever is ready only now has missed what happened to my car. */
+  private inform(): void {
+    for (const id of this.knowing) if (!this.players.some((p) => p.id === id && p.loaded)) this.knowing.delete(id);
+    for (const p of this.players) {
+      if (!p.loaded || p.id === this.me || this.knowing.has(p.id)) continue;
+      this.knowing.add(p.id);
+      if (!this.marks.length || this.me < 0) continue;
+      const line = marks(this.me, p.id, this.marks);
+      if (this.host) this.host.send(line);
+      else this.deliver(line, this.me, p.id, this.marks);
+    }
   }
 
   private passOn(from: Guest, w: Word & { id: number }): void {
@@ -172,6 +198,7 @@ export class Session {
 
   private announce(): void {
     this.tell({ t: 'room', players: this.players, weather: this.weather, racing: this.racing });
+    this.inform();
     this.onRoom?.();
   }
 
@@ -234,12 +261,14 @@ export class Session {
         this.players = w.players;
         this.racing = w.racing;
         if (w.weather !== this.weather) { this.weather = w.weather; this.onWeather?.(w.weather); }
+        this.inform();
         this.onRoom?.();
         return;
       case 'launch': this.onLaunch?.(); return;
       case 'go': this.startsAt = w.at; return;
       case 'knock': if (w.id !== this.me) this.onKnock?.(w.id, w.knock); return;
       case 'broke': this.note(w.list); return;
+      case 'marks': if (w.to === this.me && w.id !== this.me) this.onMarks?.(w.id, w.list); return;
       case 'whole': if (w.id !== this.me) this.onWhole?.(w.id); return;
     }
   }
@@ -260,7 +289,10 @@ export class Session {
     else for (const g of this.guests) if (g.player) g.link.send(bytes);
   }
 
-  knock(knock: Knock): void { this.say({ t: 'knock', id: Math.max(0, this.me), knock }); }
+  knock(knock: Knock): void {
+    this.marks = [...this.marks, knock].slice(-MOST_MARKS);
+    this.say({ t: 'knock', id: Math.max(0, this.me), knock });
+  }
   /** My car has knocked this over. */
   broke(b: Broken): void {
     const line = broke(Math.max(0, this.me), [b]);
@@ -276,7 +308,10 @@ export class Session {
 
   private note(list: Broken[]): void { for (const b of list) { this.keepBroken(b); this.onBroke?.(b); } }
 
-  whole(): void { this.say({ t: 'whole', id: Math.max(0, this.me) }); }
+  whole(): void {
+    this.marks = [];
+    this.say({ t: 'whole', id: Math.max(0, this.me) });
+  }
 
   private say(w: Word): void {
     if (this.host) this.host.send(JSON.stringify(w));
