@@ -214,7 +214,7 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown, 
   // wet earth, and brown water over it, through which the ground shows only at the shallow rim
   tone = wetTone(tone, soaked);
   const murk = mix(vec3(.112, .084, .056), vec3(.05, .038, .026), earth).mul(macro.g.mul(.3).add(.85));
-  tone = mix(tone, murk, float(1).sub(exp(under.mul(-38))).mul(level)) as unknown as V3;
+  tone = mix(tone, murk, float(1).sub(exp(max(under, 0).mul(-38))).mul(level)) as unknown as V3;
 
   // into the plain ground at the rim
   const ragged = macro.g.sub(.5).mul(1.2);
