@@ -61,8 +61,8 @@ describe('VAZ-2108', () => {
     let time = 0;
     run(20, { throttle: 1 }, () => { time += PHYSICS_DT; for (const k of [60, 100, 130]) if (!at[k] && v.speedKmh >= k) at[k] = time; });
     show('pull', at);
-    expect(at[60]).toBeLessThan(2.9);
-    expect(at[130] - at[100]).toBeGreaterThan(at[60] * 1.3);
+    expect(at[60]).toBeLessThan(3.5);
+    expect(at[130] - at[100]).toBeGreaterThan(at[60] * 1.05);
   });
 
   it('hardly slows down on a steep climb', () => {

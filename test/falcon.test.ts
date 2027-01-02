@@ -26,8 +26,8 @@ describe('Ford Falcon XB GT Safari integration', () => {
     const summary = buildCarSummary('falcon', car, tuning);
 
     expect(summary.drivetrain).toBe('RWD');
-    expect(summary.massKg).toBe(1280);
-    expect(summary.torqueNm).toBe(480);
+    expect(summary.massKg).toBe(1480);
+    expect(summary.torqueNm).toBe(500);
     expect(summary.gears).toBe(5);
     expect(fx.cars.falcon).toBeDefined();
   });

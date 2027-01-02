@@ -284,7 +284,7 @@ export class Soil implements SoilContact, Layers {
   // ---------------------------------------------------------------- the wheels
 
   private readonly f = {} as Frame;
-  private readonly hit: SoilHit = { distance: 0, normal: new THREE.Vector3(), grip: 1, drag: 0, earth: 0, rut: 0, rutX: 0, rutZ: 0 };
+  private readonly hit: SoilHit = { distance: 0, normal: new THREE.Vector3(), grip: 1, drag: 0, earth: 0, loose: 0, rut: 0, rutX: 0, rutZ: 0 };
 
   contact(top: THREE.Vector3, down: THREE.Vector3, reach: number): SoilHit | null | undefined {
     if (down.y > -.3) return undefined;
@@ -306,6 +306,7 @@ export class Soil implements SoilContact, Layers {
     this.hit.grip = blend(1, blend(packed, slippery, loose), inside);
     this.hit.drag = loose * blend(EARTH.dragGravel, EARTH.drag, earth) * inside;
     this.hit.earth = earth;
+    this.hit.loose = loose * inside;
     this.hit.surface = undefined;
     this.hit.rut = side * inside;
     this.hit.rutX = f.tz;
@@ -314,7 +315,7 @@ export class Soil implements SoilContact, Layers {
       this.hit.surface = 'tarmac';
       this.hit.earth = -1;
       this.hit.grip = .92;
-      this.hit.drag = this.hit.rut = 0;
+      this.hit.drag = this.hit.rut = this.hit.loose = 0;
     }
     return this.hit;
   }
