@@ -71,11 +71,14 @@ export class Field {
     document.body.append(this.panel);
     session.onState = (c) => this.hear(c);
     session.onKnock = (id, k) => this.foes.get(id)?.look?.knock(k);
+    // what it got while I was loading is among them
+    session.onMarks = (id, list) => { const look = this.foes.get(id)?.look; look?.repair(); for (const k of list) look?.knock(k); };
     session.onWhole = (id) => this.foes.get(id)?.look?.repair();
     shareWorld(session, o.things);
     session.onRoom = () => void this.meet();
     session.onEnd = () => {
       for (const id of [...this.foes.keys()]) this.drop(id);
+      this.table.replaceChildren(); // nobody is left to be ahead of
       this.say(LOST);
     };
     // a hidden tab draws nothing, and its car stands: the others are told once a second

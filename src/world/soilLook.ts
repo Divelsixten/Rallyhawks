@@ -26,12 +26,14 @@ export const soilAt = (soil: Soil, at: V2): V4 => texture(soil.texture, at).leve
  * distances from the eye (m) it turns into the plain road; it must have done so where the run ends, or the change shows.
  */
 export const shownU = () => ({ middle: uniform(0), half: uniform(0), fade: uniform(new THREE.Vector2(85, 170)) });
+/** The plain ground that the soil runs out into, for so much forest earth in the road (0..1). */
+export type Plain = (earth: N) => V3;
 export type Shown = ReturnType<typeof shownU>;
 
 /** Soil near the camera, drawn from the height map. */
-export const soilMaterial = (soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown) => ground(soil, detail, plain, shown, false);
+export const soilMaterial = (soil: Soil, detail: THREE.DataTexture, plain: Plain, shown: Shown) => ground(soil, detail, plain, shown, false);
 /** The road beyond: the same earth in its usual state, without the map. Steps aside where `shown` is. */
-export const farMaterial = (soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown) => ground(soil, detail, plain, shown, true);
+export const farMaterial = (soil: Soil, detail: THREE.DataTexture, plain: Plain, shown: Shown) => ground(soil, detail, plain, shown, true);
 
 /** Only damp earth shines. Dry ground has no sheen at all: against the low sun it would lie over everything as a pale veil. */
 class Earth extends THREE.MeshStandardNodeMaterial {
@@ -44,7 +46,7 @@ class Earth extends THREE.MeshStandardNodeMaterial {
   }
 }
 
-function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown, beyond: boolean): THREE.MeshStandardNodeMaterial {
+function ground(soil: Soil, detail: THREE.DataTexture, plain: Plain, shown: Shown, beyond: boolean): THREE.MeshStandardNodeMaterial {
   const mat = new Earth({ metalness: 0 });
   const at = uv() as unknown as V2, map = soil.texture, { track } = soil;
   const step = vec2(1 / map.image.width, 1 / map.image.height);
@@ -59,10 +61,11 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown, 
   const eye = length(positionWorld.sub(cameraPosition)) as unknown as N;
   const macro = texture(detail, p.div(9.3)).toVar() as unknown as V4, wide = texture(detail, p.div(31)) as unknown as V4;
 
-  // what the ground is usually like: two worn lanes, looser between and beside them, grown over beyond the edge
-  const outside = way.z.add(macro.g.sub(.5).mul(2.2)), sway = wide.r.sub(.5).mul(1.6);
-  const lane = smoothstep(.75, .1, way.y.add(sway).abs().sub(.95).abs()).mul(smoothstep(.1, -.9, outside)) as unknown as N;
-  const usual = vec4(lane.mul(-.03).add(.005), float(.16).add(earth.mul(.1)), lane.mul(.5).add(.34), smoothstep(-.35, .75, outside)).toVar() as unknown as V4;
+  // what the ground is usually like, as the map has it on average: torn up where the cars drive, more so in the two
+  // wheel tracks, loose beside that and grown over towards the edge
+  const outside = way.z.add(macro.g.sub(.5).mul(2.2)), sway = wide.r.sub(.5).mul(1.6), across = way.y.add(sway).abs();
+  const driven = smoothstep(3.5, 1.3, across) as unknown as N, lane = smoothstep(.75, .1, across.sub(.95).abs()) as unknown as N;
+  const usual = vec4(driven.mul(-.03).add(lane.mul(-.012)).add(.022), driven.mul(mix(float(.36), float(.42), earth)).add(lane.mul(.07)), driven.mul(.12).add(.2), smoothstep(-1.6, .9, outside)).toVar() as unknown as V4;
   // in a bend the end of the run can be closer to the eye than it is along the road
   const off = way.x.sub(shown.middle), apart = (track.closed ? fract(off.div(track.length).add(.5)).sub(.5).mul(track.length) : off).abs();
   const keep = (beyond ? float(0) : float(1).sub(smoothstep(shown.fade.x, shown.fade.y, eye)).mul(smoothstep(0, 25, shown.half.sub(apart)))) as unknown as N;
@@ -178,7 +181,7 @@ function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown, 
   else if (!track.closed) mat.maskNode = shows;
   const shared = track.fade > 1 ? smoothstep(.2, 2.1, spot.z) as unknown as N : float(1);
   const ours = own.mul(shared).toVar() as unknown as N;
-  mat.colorNode = mix(wetTone(plain, soaked.mul(.85) as unknown as N), tone, ours).mul(float(1).sub(carShade(p)));
+  mat.colorNode = mix(wetTone(plain(earth), soaked.mul(.85) as unknown as N), tone, ours).mul(float(1).sub(carShade(p)));
   mat.wet = damp.mul(own).mul(earth) as unknown as N;
   mat.roughnessNode = mix(float(1), float(.66), mat.wet);
   // Still water by Fresnel's law; on wet ground a broken film that shines only towards the horizon, most where it is packed hard.

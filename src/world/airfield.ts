@@ -41,11 +41,10 @@ export class Airfield {
 
   /** Every slab with its rounded rim, chipped edges and missing corners. */
   private paving(slabs: Slab[]): THREE.BufferGeometry {
-    const { track, height } = this, r = mulberry32(1961), pos: number[] = [], nor: number[] = [], at: number[] = [], idx: number[] = [];
+    const { track, height } = this, pos: number[] = [], nor: number[] = [], at: number[] = [], idx: number[] = [];
     const cuts = (half: number, n: number) => [-half, -half + .035, ...Array.from({ length: n - 1 }, (_, i) => -half + 2 * half * (i + 1) / n), half - .035, half], us = cuts(LONG / 2 - .012, 10), vs = cuts(WIDE / 2 - .012, 4);
-    const tint = r;
     for (const q of slabs) {
-      const first = pos.length / 3, nu = us.length, nv = vs.length, [cu, cv] = [q.corner < 2 ? 1 : -1, q.corner % 2 === 0 ? 1 : -1], shade = tint();
+      const first = pos.length / 3, nu = us.length, nv = vs.length, [cu, cv] = [q.corner < 2 ? 1 : -1, q.corner % 2 === 0 ? 1 : -1];
       const point = (u0: number, v0: number, down: number, out: number) => {
         let u = u0, v = v0, cut = 9;
         const eu = LONG / 2 - Math.abs(u), ev = WIDE / 2 - Math.abs(v);
@@ -62,7 +61,7 @@ export class Airfield {
         pos.push(x, height(x, z) + q.lift + u * q.pitch + v * q.roll - down - (edge < .03 ? .011 : 0), z);
         const du = eu < .02 ? Math.sign(u0) * out : 0, dv = ev < .02 ? Math.sign(v0) * out : 0;
         nor.push(-gx + du * f.tx - dv * f.tz, out > 1 ? .15 : 1, -gz + du * f.tz + dv * f.tx);
-        at.push(u + (eu < .02 ? Math.sign(u0) * down : 0), v + (ev < .02 ? Math.sign(v0) * down : 0), q.seed + shade * .001, edge);
+        at.push(u + (eu < .02 ? Math.sign(u0) * down : 0), v + (ev < .02 ? Math.sign(v0) * down : 0), q.seed, edge);
       };
       for (const u of us) for (const v of vs) point(u, v, 0, .45);
       for (let i = 0; i < nu - 1; i++) for (let j = 0; j < nv - 1; j++) { const k = first + i * nv + j; idx.push(k, k + 1, k + nv, k + 1, k + nv + 1, k + nv); }
@@ -268,7 +267,8 @@ function concrete(detail: THREE.DataTexture): THREE.Material {
   const a = varying(attribute('aSlab', 'vec4')) as unknown as V4, w = positionWorld, u = a.x as unknown as N, v = a.y as unknown as N, seed = a.z as unknown as N, rim = a.w as unknown as N;
   const tex = (p: unknown, size: number) => texture(detail, (p as V2).div(size)) as unknown as V4;
   const own = vec2(u.add(seed.mul(7.3)), v.add(seed.mul(3.1))), wide = tex(w.xz, 13), patch = tex(own, 3.7), fine = tex(own, .8), grit = tex(own, .47);
-  const pale = fract(sin(seed.mul(91.7)).mul(43.7));
+  // one value for a slab: worked out at its corners, for the smallest error of a pixel would jump here
+  const pale = varying(fract(sin((attribute('aSlab', 'vec4') as unknown as V4).z.mul(91.7)).mul(43.7))) as unknown as N;
   // weathered cement skin; where it has worn off, the pebbles in it show
   let tone = mix(vec3(.2, .188, .162), vec3(.4, .378, .325), patch.g.mul(.6).add(pale.mul(.8)).sub(.2)) as unknown as V3;
   tone = tone.mul(fine.g.mul(.4).add(.8)) as unknown as V3;

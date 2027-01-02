@@ -48,8 +48,8 @@ export function shop(m: Mesher, w: number, d: number, deep: number): void {
     m.box(0, h + .16, .16, 5.2, .74, .06, PAINT, blue);
     [...'МАГАЗИН'].forEach((c, i) => {
       for (const [x0, y0, x1, y1] of LETTERS[c]) {
-        const a = .4, b = .46, dx = (x1 - x0) * a, dy = (y1 - y0) * b;
-        m.at((i - 3) * .66 + ((x0 + x1) / 2 - .5) * a, h - .07 + (y0 + y1) / 2 * b, .2, 0, () => m.box(0, 0, 0, Math.hypot(dx, dy) + .05, .065, .03, PAINT, [.78, .75, .66]), 0, Math.atan2(dy, dx));
+        const a = .46, b = .54, dx = (x1 - x0) * a, dy = (y1 - y0) * b;
+        m.at((i - 3) * .7 + ((x0 + x1) / 2 - .5) * a, h - .11 + (y0 + y1) / 2 * b, .2, 0, () => m.box(0, 0, 0, Math.hypot(dx, dy) + .08, .1, .03, PAINT, [.9, .87, .77]), 0, Math.atan2(dy, dx));
       }
     });
     // two steps, as wide as the porch, and its roof on thin posts

@@ -23,6 +23,8 @@ function interpAngle(cur: number, target: number, dt: number, speed: number): nu
 
 /** How near the chase camera may come to the car's middle (m): behind it, above it, above the ground. */
 const KEEP = { back: 5, up: 2.1, ground: 1.5 };
+/** It stays this far from a wall, and comes no nearer to the car than this, wall or not (m). */
+const WALL = .45, NEAREST = 2.7;
 /** The larger of two, rounded off over `k` on both sides, so that a limit is never felt as a stop. */
 const soft = (x: number, floor: number, k: number) => x >= floor + k ? x : x <= floor - k ? floor : floor + (x - floor + k) ** 2 / (4 * k);
 
@@ -98,6 +100,8 @@ export class ChaseCamera {
 
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
+  private readonly tmpFrom = new THREE.Vector3();
+  private readonly tmpWay = new THREE.Vector3();
   private proj = new THREE.Vector3();
   private euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private shakeQ = new THREE.Quaternion();
@@ -157,6 +161,11 @@ export class ChaseCamera {
 
   /** Height of the ground, to stay above it. */
   groundAt: ((x: number, z: number) => number) | null = null;
+
+  /** How far the way is clear of walls from a point along a direction, at most `most` (m). */
+  clear: ((from: THREE.Vector3, way: THREE.Vector3, most: number) => number) | null = null;
+  /** Share of its way back that the camera keeps because of a wall, 1 = all of it. */
+  private room = 1;
 
   /** The settings' field of view (vertical degrees; 0 = the preset's own). */
   fovOverride = 0;
@@ -249,6 +258,13 @@ export class ChaseCamera {
       at.z -= vz * more;
       at.y = car.position.y + soft(at.y - car.position.y, KEEP.up - Math.max(0, tilt) * 2, .4);
       if (this.groundAt) { const g = this.groundAt(at.x, at.z); at.y = g + soft(at.y - g, KEEP.ground, .3); }
+      if (this.clear) {
+        // not into a house: close up at once, and back again without haste
+        const from = this.tmpFrom.copy(car.position).setY(car.position.y + 1.1), way = this.tmpWay.subVectors(at, from), far = way.length(), free = this.clear(from, way.divideScalar(far), far + WALL) - WALL;
+        const fits = Math.min(1, Math.max(free, NEAREST) / far);
+        this.room = dt === 0 || fits < this.room ? fits : Math.min(fits, this.room + (fits - this.room) * (1 - Math.exp(-dt * 3)));
+        if (this.room < .999) at.copy(from).addScaledVector(way, far * this.room).setY(at.y + (1 - this.room) * .9);
+      }
     }
     this.camera.lookAt(aim);
     // Leave some clear sky above the ridge line without lowering the camera over crests.

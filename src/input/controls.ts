@@ -12,7 +12,7 @@
 // | pause             | P or Esc        | Start                      |
 import type { DriverInput } from '../sim/vehicle';
 
-const DEADZONE = 0.08;
+const DEADZONE = 0.08, MOVED = .15;
 const PAD = { a: 0, b: 1, x: 2, y: 3, l1: 4, r1: 5, l2: 6, r2: 7, back: 8, start: 9 };
 
 export type Action = 'camera' | 'recover' | 'repair' | 'pause' | 'livery' | 'assist' | 'shiftUp' | 'shiftDown';
@@ -21,18 +21,23 @@ export class Controls {
   private down = new Set<string>();
   private pressed = new Set<Action>();
   private padPrev: boolean[] = [];
+  /** Where the stick lay when a key was last pressed: a worn one never quite returns to its middle. */
+  private rest = 0;
+  private resting = true;
   /** 'keys' or 'pad': whichever was used last. */
   device: 'keys' | 'pad' = 'keys';
 
   constructor(target: Window = window) {
     target.addEventListener('keydown', (e) => {
       this.device = 'keys';
+      this.resting = true;
       this.down.add(e.code);
       if (!e.repeat) {
         const a = KEY_ACTIONS[e.code];
         if (a) this.pressed.add(a);
       }
-      if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+      // the page must not scroll, but in a menu these keys belong to its buttons
+      if ((e.code.startsWith('Arrow') || e.code === 'Space') && !(e.target as Element | null)?.closest?.('dialog')) e.preventDefault();
     });
     target.addEventListener('keyup', (e) => this.down.delete(e.code));
     target.addEventListener('blur', () => this.down.clear());
@@ -59,6 +64,8 @@ export class Controls {
       const pressed = (i: number) => !!pad.buttons[i]?.pressed;
       const x = pad.axes[0] ?? 0;
       const steer = Math.abs(x) < DEADZONE ? 0 : Math.sign(x) * (Math.abs(x) - DEADZONE) / (1 - DEADZONE);
+      if (this.resting) this.rest = x;
+      this.resting = false;
       const padInput: DriverInput = {
         throttle: b(PAD.r2),
         brake: b(PAD.l2),
@@ -67,7 +74,7 @@ export class Controls {
         handbrake: pressed(PAD.l1),
         clutchKick: pressed(PAD.a),
       };
-      const active = padInput.throttle > 0.05 || padInput.brake > 0.05 || padInput.steer !== 0 || padInput.handbrake || !!padInput.clutchKick;
+      const active = padInput.throttle > 0.05 || padInput.brake > 0.05 || (padInput.steer !== 0 && Math.abs(x - this.rest) > MOVED) || padInput.handbrake || !!padInput.clutchKick;
       if (active) this.device = 'pad';
       if (this.device === 'pad') input = padInput;
       // edge-triggered buttons

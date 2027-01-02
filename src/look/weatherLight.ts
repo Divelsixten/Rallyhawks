@@ -59,7 +59,10 @@ export function lightOf(c: Condition, air: Air, gap = 0, out: Light = blankLight
   out.falloff = glide(c.fog.falloff, .0026, thick);
   out.start = lerp(c.fog.start, 5, thick);
   out.clear = lerp(1 - c.fog.maxOpacity, 0, sat(thick * 2.5));
+  // under a thundercloud no light falls into the haze either, and it hangs higher: hills must not stand out pale before a dark sky
+  const black = rain * sat((air.cover - .9) / .1);
   rgb(out.fog, c.fog.inscatter, 'fog');
+  out.fog.multiplyScalar(1 - .34 * black);
   out.bias = num(c.post.exposureBias, 'bias');
   out.saturation = num(1, 'saturation');
   out.contrast = num(c.post.contrast, 'contrast');
@@ -70,7 +73,7 @@ export function lightOf(c: Condition, air: Air, gap = 0, out: Light = blankLight
   out.veil = sat(.2 * grey + .76 * sat(rain * 1.5) + 2 * mist);
   out.cap = grey * sat(.35 + rain);
   out.high = lerp(.55 * grey, 1, sat(Math.max(rain * 1.8, mist)));
-  out.rise = lerp(lerp(15, 9, grey), 5, rain);
+  out.rise = lerp(lerp(lerp(15, 9, grey), 5, rain), 2.4, black);
   out.shut = sat(1.1 * mist + .1 * thick);
   return out;
 }

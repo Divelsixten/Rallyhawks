@@ -11,7 +11,7 @@ import { fromCar } from '../src/game/damage';
 import { groundOnly, Rival } from '../src/net/rival';
 import { COUNTDOWN, Session, type Link } from '../src/net/session';
 import { cleanCode, codeComplete, newCode } from '../src/net/peer';
-import { packState, readWord, unpackState, type CarState } from '../src/net/wire';
+import { packState, readWord, unpackState, type CarState, type Knock } from '../src/net/wire';
 import { stateOf } from '../src/net/state';
 
 const json = (f: string) => JSON.parse(readFileSync(`public/data/${f}.json`, 'utf8'));
@@ -128,6 +128,21 @@ describe('the room', () => {
     for (let i = 0; i < 13; i++) { clock.t++; host.tick(); }
     expect(host.players.map((p) => p.id)).toEqual([0]);
     expect(why).toBe('lost');
+  });
+  it('tells the dents of every car to whoever comes later, once and to nobody else', () => {
+    const { host, all: [a, b] } = room(2), heard: string[] = [], dent = { at: [1.8, .5, 0], dir: [-1, 0, 0], depth: .2, wide: .5, scrape: 0 } as Knock;
+    for (const [name, s] of [['host', host], ['a', a], ['b', b]] as const) s.onMarks = (id, list) => heard.push(`${name} ${id}: ${list.map((k) => k.depth)}`);
+    host.launch();
+    host.loaded(); a.loaded();
+    a.knock({ ...dent, depth: .1 });
+    a.whole();
+    a.knock(dent);
+    host.knock({ ...dent, depth: .3 });
+    expect(heard).toEqual([]);
+    b.loaded();
+    expect(heard.sort()).toEqual(['b 0: 0.3', 'b 1: 0.2']);
+    host.setWeather('clear');
+    expect(heard).toHaveLength(2);
   });
   it('waits for a slow computer that builds the stage in silence, and no longer once it drives', () => {
     const { host, all: [a, b] } = room(2), wait = (s: number) => { for (let i = 0; i < s; i++) { clock.t++; host.tick(); b.tick(); } };

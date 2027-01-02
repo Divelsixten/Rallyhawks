@@ -94,12 +94,16 @@ export type Word =
   | { t: 'ping'; at: number }
   | { t: 'pong'; at: number; host: number }
   | { t: 'knock'; id: number; knock: Knock }
+  /** All the dents my car has by now, for somebody who has just come (`to`). */
+  | { t: 'marks'; id: number; to: number; list: Knock[] }
   | { t: 'whole'; id: number }
   /** Trees, fences and stones that are no longer where they were. */
   | { t: 'broke'; id: number; list: Broken[] };
 
 /** So many fit into one word. */
 export const AT_ONCE = 25;
+/** So many dents of a car are told to latecomers, the newest ones. */
+export const MOST_MARKS = 30;
 
 const text = (v: unknown, most: number): string => (typeof v === 'string' ? v : '').replace(/[\u0000-\u001f\u007f<>&"']/g, '').trim().slice(0, most);
 const number = (v: unknown, lo: number, hi: number): number => typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo;
@@ -119,6 +123,14 @@ function broken(v: unknown): Broken | null {
   return { what: KINDS[n[0]], x: number(n[1], -1e4, 1e4), z: number(n[2], -1e4, 1e4), at: three(n.slice(3, 6), 1e4), v: three(n.slice(6, 9), 90) };
 }
 
+const unit = (dir: [number, number, number]): Knock['dir'] | null => { const l = Math.hypot(...dir); return l < .1 ? null : dir.map((v) => v / l) as Knock['dir']; };
+/** As short as it goes. */
+export const shortKnock = (k: Knock): number[] => [...k.at, ...k.dir, k.depth, k.wide, k.scrape].map((n) => Math.round(n * 1000) / 1000);
+const longKnock = (v: unknown): Knock | null => {
+  const n = Array.isArray(v) ? v : [], dir = unit(three(n.slice(3, 6), 1));
+  return dir && { at: three(n.slice(0, 3), 3), dir, depth: number(n[6], 0, .5), wide: number(n[7], .1, 1.5), scrape: number(n[8], 0, 1) };
+};
+
 /** Everything from outside passes here: what is unknown or out of bounds is dropped or cut to size. */
 export function readWord(raw: unknown): Word | null {
   let o: Record<string, unknown>;
@@ -136,11 +148,12 @@ export function readWord(raw: unknown): Word | null {
     case 'ping': return { t: 'ping', at: number(o.at, 0, 1e12) };
     case 'pong': return { t: 'pong', at: number(o.at, 0, 1e12), host: number(o.host, 0, 1e12) };
     case 'broke': return { t: 'broke', id, list: (Array.isArray(o.list) ? o.list : []).slice(0, AT_ONCE).map(broken).filter((b) => b !== null) };
+    case 'marks': return { t: 'marks', id, to: number(o.to, 0, MOST_PLAYERS - 1) | 0, list: (Array.isArray(o.list) ? o.list : []).slice(0, MOST_MARKS).map(longKnock).filter((k) => k !== null) };
     case 'whole': return { t: 'whole', id };
     case 'knock': {
-      const k = (o.knock ?? {}) as Record<string, unknown>, dir = three(k.dir, 1), l = Math.hypot(...dir);
-      if (l < .1) return null;
-      return { t: 'knock', id, knock: { at: three(k.at, 3), dir: dir.map((v) => v / l) as Knock['dir'], depth: number(k.depth, 0, .5), wide: number(k.wide, .1, 1.5), scrape: number(k.scrape, 0, 1) } };
+      const k = (o.knock ?? {}) as Record<string, unknown>, dir = unit(three(k.dir, 1));
+      if (!dir) return null;
+      return { t: 'knock', id, knock: { at: three(k.at, 3), dir, depth: number(k.depth, 0, .5), wide: number(k.wide, .1, 1.5), scrape: number(k.scrape, 0, 1) } };
     }
     default: return null;
   }

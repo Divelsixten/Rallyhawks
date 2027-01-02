@@ -64,6 +64,8 @@ export function classifyCorner(peakK: number, totalAngleRad: number): { grade: 1
   return { grade: 6, hairpin: false };
 }
 
+const HAZARDS: ReadonlySet<PaceToken> = new Set<PaceToken>(['A_Pace_PassAuf', 'A_Pace_Voll', 'A_Pace_Ziel']);
+
 /** Generate an ordered list of rally pacenotes for the entire lap from Course geometry and hazards. */
 export function buildPacenotes(course: Course, data?: Pick<CourseData, 'level'>): Pacenote[] {
   const { loop, length } = course;
@@ -147,15 +149,15 @@ export function buildPacenotes(course: Course, data?: Pick<CourseData, 'level'>)
     notes.push({ s: length - 95, endS: length, tokens: ['A_Pace_Ziel'] });
   }
 
-  // 3. Sort along the lap and suppress overcrowded notes (< 24 m apart; keep tighter/hazard note)
+  // 3. Sort along the lap and join overcrowded notes (< 24 m apart): a hazard and a bend are called together, of two hazards the later one
   notes.sort((a, b) => a.s - b.s);
   const filtered: Pacenote[] = [];
   for (const n of notes) {
     const prev = filtered[filtered.length - 1];
     if (prev && n.s - prev.s < 24) {
-      // Keep hazards or tighter notes when overlapping
-      const isHazard = n.tokens[0] === 'A_Pace_PassAuf' || n.tokens[0] === 'A_Pace_Ziel';
-      if (isHazard) filtered[filtered.length - 1] = n;
+      const hazard = HAZARDS.has(n.tokens[0]), before = HAZARDS.has(prev.tokens[0]);
+      if (hazard && before) filtered[filtered.length - 1] = n;
+      else if (hazard || before) { prev.tokens.push(...n.tokens); prev.endS = Math.max(prev.endS, n.endS); }
       continue;
     }
     filtered.push(n);
@@ -164,7 +166,7 @@ export function buildPacenotes(course: Course, data?: Pick<CourseData, 'level'>)
   // 4. Append straight-distance calls (50 / 100 / 200) after notes with clear straights ahead
   for (let k = 0; k < filtered.length; k++) {
     const cur = filtered[k];
-    if (cur.tokens[0] === 'A_Pace_Ziel') continue;
+    if (cur.tokens.includes('A_Pace_Ziel')) continue;
     const next = filtered[(k + 1) % filtered.length];
     const gap = k + 1 < filtered.length ? next.s - cur.endS : (length - cur.endS) + next.s;
     if (gap >= 175) cur.tokens.push('A_Pace_200');
