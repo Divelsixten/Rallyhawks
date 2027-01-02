@@ -18,6 +18,7 @@ export interface MenuPrefs {
   cameraPreset: number;
   muted: boolean;
   masterVolume: number;
+  coDriver: boolean;
 }
 
 export const DEFAULT_PREFS: MenuPrefs = {
@@ -30,6 +31,7 @@ export const DEFAULT_PREFS: MenuPrefs = {
   cameraPreset: 0,
   muted: false,
   masterVolume: 0.85,
+  coDriver: true,
 };
 
 const PREFS_KEY = 'rallyhawks.prefs';
@@ -64,6 +66,7 @@ export function sanitizePrefs(raw: unknown): MenuPrefs {
     cameraPreset: cam,
     muted: typeof o.muted === 'boolean' ? o.muted : DEFAULT_PREFS.muted,
     masterVolume: Math.round(vol * 100) / 100,
+    coDriver: typeof o.coDriver === 'boolean' ? o.coDriver : DEFAULT_PREFS.coDriver,
   };
 }
 

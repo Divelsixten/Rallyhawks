@@ -13,6 +13,7 @@ export interface PauseSnapshot {
   cameraName: string;
   assistOn: boolean;
   weather: WeatherKind;
+  coDriverOn?: boolean;
 }
 
 export interface PauseActions {
@@ -23,6 +24,7 @@ export interface PauseActions {
   onCycleCamera: () => string;
   onToggleAssist: () => boolean;
   onWeather: (kind: WeatherKind) => void;
+  onToggleCoDriver?: () => boolean;
   onMainMenu?: () => void;
 }
 
@@ -178,6 +180,12 @@ export class PauseMenu {
         if (this.snapshot) this.snapshot.assistOn = this.actions.onToggleAssist();
         this.renderDetail();
         break;
+      case 'toggle-codriver':
+        if (this.snapshot && this.actions.onToggleCoDriver) {
+          this.snapshot.coDriverOn = this.actions.onToggleCoDriver();
+          this.renderDetail();
+        }
+        break;
       case 'main-menu':
         this.actions.onMainMenu?.();
         break;
@@ -207,6 +215,7 @@ export class PauseMenu {
       <h2 class="pause-detail-title">Einstellungen</h2>
       <div class="pause-opts">
         <button type="button" class="pause-opt" data-act="toggle-mute"><span>Ton</span><strong>${s.muted ? 'Aus' : 'Ein'}</strong></button>
+        ${this.actions.onToggleCoDriver ? `<button type="button" class="pause-opt" data-act="toggle-codriver"><span>Beifahrer</span><strong>${s.coDriverOn !== false ? 'Ein' : 'Aus'}</strong></button>` : ''}
         <button type="button" class="pause-opt" data-act="cycle-camera"><span>Kamera</span><strong>${s.cameraName}</strong></button>
         <button type="button" class="pause-opt" data-act="toggle-assist"><span>Traktionshilfe</span><strong>${s.assistOn ? 'Ein' : 'Aus'}</strong></button>
       </div>
