@@ -124,7 +124,7 @@ export function courseMarks({ loop, crests, village, bridge }: Course, ground: G
     if (s.s>soil[0]-20 && s.s<soil[1]+20 || s.s>village[0]-15 && s.s<village[1]+15) continue;
     for (const side of [-1,1]) {
       const low=(l:number) => s.y-ground(s.x-s.tz*side*(s.half+l),s.z+s.tx*side*(s.half+l));
-      if (low(15)<2.2 || railed(s.s,side)) continue;
+      if (low(15)<2.2 || low(4)<-.7 || railed(s.s,side)) continue; // nor behind a wall of earth
       mark('marker',s,side*(s.half+1.25),side>0);
     }
   }

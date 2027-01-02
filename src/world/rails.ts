@@ -25,7 +25,7 @@ const FAR = 420;
 const FACE = .06, LONG = 1.98, WIDE = .82;
 interface Panel { x: number; y: number; z: number; ux: number; uz: number; nx: number; nz: number; half: number }
 
-/** Where the lap needs rails. */
+/** Where the lap needs rails, on ground without its earth banks: where leaving the road ends far below or in the lake. */
 export function railRuns({ loop, length, village, bridge }: Course, forest: [number, number], ground: Height): RailRun[] {
   const n = loop.length, step = length / n, out: RailRun[] = [];
   const near = (s: number, [a, b]: readonly [number, number], by: number) => s > a - by && s < b + by;
@@ -34,8 +34,8 @@ export function railRuns({ loop, length, village, bridge }: Course, forest: [num
       if (near(p.s, bridge, 6) || near(p.s, village, 15) || near(p.s, forest, 0) || ground(p.x, p.z) < WATER_Y + .35) return 0;
       const low = (l: number) => p.y - ground(p.x - p.tz * side * (p.half + l), p.z + p.tx * side * (p.half + l));
       // a positive bend turns right, so the car leaves it to the left
-      const bend = -side * p.curvature, drop = Math.max(low(7), low(12), low(18));
-      return (bend > .011 && drop > 2.2) || (bend > -.004 && Math.max(low(6), low(10)) > 4.5) ? 2 : drop > -1 ? 1 : 0;
+      const bend = -side * p.curvature, drop = Math.max(low(7), low(12), low(18)), wet = [9, 14, 20].some((l) => p.y - low(l) < WATER_Y - .2);
+      return (bend > .011 && drop > 2.2) || (bend > .006 && wet) || (bend > -.006 && Math.max(low(10), low(16)) > 4.2) ? 2 : drop > -1 ? 1 : 0;
     });
     // ahead of a bend and behind it they reach on, and short gaps are closed
     const on = need.map((v) => v === 2), reach = Math.round(12 / step), close = Math.round(26 / step), want = [...on];

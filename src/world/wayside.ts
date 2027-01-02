@@ -60,7 +60,7 @@ export class Wayside {
   readonly group: THREE.Group;
   readonly fences: Fences;
 
-  constructor(course: Course, lines: Pick<CourseData, 'wires' | 'fences'>, height: Height, roads: PathIndex[], detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
+  constructor(course: Course, lines: Pick<CourseData, 'wires' | 'fences'>, height: Height, roads: PathIndex[], detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World, railed: (s: number, side: number) => boolean = () => false) {
     this.group = powerLine(course, lines.wires, height, roads, detail, rapier, world);
     this.fences = new Fences(detail);
     const r = mulberry32(8123), grey: Rgb = [1, 1, 1], main = new PathIndex([course.loop], true);
@@ -72,7 +72,9 @@ export class Wayside {
         const out = side * (a.half + (b.half - a.half) * t + 4.5 + Math.sin(s * .11) * .25), tx = a.tx + (b.tx - a.tx) * t, tz = a.tz + (b.tz - a.tz) * t;
         const p: [number, number] = [a.x + (b.x - a.x) * t - tz * out, a.z + (b.z - a.z) * t + tx * out];
         if (last && Math.hypot(p[0] - last[0], p[1] - last[1]) < (kind === 'snow' ? 2.15 : 2)) continue;
-        const own = main.nearest(...p), clear = own.dist - own.half > 3.6 && roads.every((road) => { const n = road.nearest(...p); return n.dist - n.half > 2.6; }) && height(...p) > 1;
+        const own = main.nearest(...p), clear = own.dist - own.half > 3.6 && roads.every((road) => { const n = road.nearest(...p); return n.dist - n.half > 2.6; }) && height(...p) > 1
+          // a guard rail needs no fence behind it
+          && !railed(s - 5, side) && !railed(s + 5, side);
         // here and there a stretch has fallen down
         if (gap > 0) gap--;
         else if (r() < .012) gap = 1 + Math.floor(r() * 4);

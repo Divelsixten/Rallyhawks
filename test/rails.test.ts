@@ -7,14 +7,14 @@ import { Simulation } from '../src/sim/simulation';
 import { loadCarTuning } from '../src/sim/tuning';
 import { noInput, Vehicle } from '../src/sim/vehicle';
 import { buildPlayground, type Playground } from '../src/world/playground';
-import { railRuns, type RailRun } from '../src/world/rails';
+import type { RailRun } from '../src/world/rails';
 
 const json = (f: string) => JSON.parse(readFileSync(`public/data/${f}.json`, 'utf8')), u16 = (f: string) => { const b = readFileSync(`public/data/${f}.bin`); return new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); };
 let pg: Playground, runs: RailRun[], sim: Simulation, car: Vehicle;
 beforeAll(async () => {
   const rapier = await initPhysics(), world = createWorld(rapier), course = json('altai-course'), data = json('cars/vaz2108');
   pg = buildPlayground({ meta: json('altai-dem'), valley: u16('altai-dem'), horizon: u16('altai-horizon'), course }, rapier, world);
-  runs = railRuns(pg.course, course.forest, pg.heightAt);
+  runs = pg.runs;
   car = new Vehicle(rapier, world, loadCarTuning(json('cars_tuning'), data, 'vaz2108'), pg.surfaceAt, data.wheel_pos_cm);
   car.arcade = createArcade(car);
   sim = new Simulation(world, car);
@@ -29,6 +29,18 @@ describe('guard rails', () => {
     // the long bend over the lake
     expect(runs.some((q) => q.side === -1 && q.from < 3960 && q.to > 4060)).toBe(true);
     for (const { from, to } of runs) for (const [a, b] of [pg.course.bridge, pg.course.village]) expect(to < a || from > b).toBe(true);
+  });
+
+  it('never stand in front of a fence or a wall of earth', () => {
+    const { loop } = pg.course, { length } = pg.course;
+    let walls = 0, open = 0;
+    for (const side of [-1, 1]) for (const p of loop) {
+      const at = (l: number): [number, number] => [p.x - p.tz * side * (p.half + l), p.z + p.tx * side * (p.half + l)], own = runs.some((q) => q.side === side && [p.s, p.s + length].some((s) => s > q.from + 2 && s < q.to - 2)), [x, z] = at(4.5);
+      if (own) expect(pg.fenced.some((f) => Math.hypot(f.x - x, f.z - z) < 1.5 && !pg.marks.line.some((m) => m.x === f.x && m.z === f.z)), `fence behind the rail at ${Math.round(p.s)} m, side ${side}`).toBe(false);
+      else if (p.s > 60 && p.s < 1000) { open++; if (pg.heightAt(...at(4)) > p.y + .5) walls++; }
+    }
+    // where there is no rail the sides of the open road are raised
+    expect(walls / open).toBeGreaterThan(.6);
   });
 
   it('hold a car that runs into them, and let it slide on', () => {
