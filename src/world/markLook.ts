@@ -109,9 +109,9 @@ export function markMaterial(detail: THREE.DataTexture): THREE.MeshLambertNodeMa
   // ---- a beam: x along it, y across. Rust starts at the edges and seams and eats its way along
   const pull = texture(detail, vec2(s.y.div(.7).add(seed), s.x.div(6).add(seed.mul(.3))) as never).g as unknown as N;
   const eaten = big.g.mul(.42).add(small.g.mul(.33)).add(pull.mul(.25)).add(smoothstep(.1, .16, s.y.abs()).mul(.05)).add(grit.g.sub(.5).mul(.12)).add(worn.mul(.27)) as unknown as N;
-  const stain = smoothstep(.6, .7, eaten) as unknown as N, deep = smoothstep(.69, .73, eaten) as unknown as N;
+  const stain = smoothstep(.5, .7, eaten) as unknown as N, deep = smoothstep(.645, .745, eaten) as unknown as N;
   const skin = c.rgb.mul(pull.mul(.5).add(.72)).mul(grit.r.mul(.16).add(.92)) as unknown as V3;
-  const beam = mix(mix(mix(skin, skin.mul(vec3(.78, .5, .32)), stain.mul(.75)), rust.mul(1.15), deep.mul(.93)), mud, splash.mul(.35).add(big.r.mul(.1))) as unknown as V3;
+  const beam = mix(mix(mix(skin, skin.mul(vec3(.8, .52, .34)), stain.mul(.8)), rust.mul(1.15), deep.mul(.93)), mud, splash.mul(.35).add(big.r.mul(.1))) as unknown as V3;
 
   mat.colorNode = mix(mix(mix(mix(base, sign, is(SIGN)), old, is(CHIPPED)), plastic, is(REFLECTOR)), beam, is(STEEL));
   const shine = mix(vec3(.95, .43, .008).mul(stripe).mul(clean).mul(is(SIGN)).mul(is(CHIPPED).oneMinus()), glassy.mul(veil.mul(.6).oneMinus()).mul(cell).mul(1.8), is(REFLECTOR)) as unknown as V3;

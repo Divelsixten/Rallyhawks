@@ -1,6 +1,6 @@
 // Old guard rails on the outside of bends above a drop, and along the edge where it falls away steeply. Nobody put them up
-// in one go: stretches of steel beams, rusty or painted, take turns with timbers and concrete blocks, on posts of every
-// kind, dented, patched and leaning, each in its own way. They hold the car and turn it along.
+// in one go: steel beams, rusty or painted, here, timbers or concrete blocks at another bend, on posts of every kind,
+// dented, patched and leaning, each in its own way. They hold the car and turn it along.
 import * as THREE from 'three/webgpu';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { events } from '../game/events';
@@ -24,7 +24,7 @@ const SECTION = [[-.16, .01], [-.125, .075], [-.05, .075], [-.014, .01], [.014, 
 const FAR = 420;
 /** How far the colliders reach out of the beam's line, and half the car's length and width (m). */
 const FACE = .06, LONG = 1.98, WIDE = .82;
-interface Panel { x: number; y: number; z: number; ux: number; uz: number; nx: number; nz: number; half: number; of: Stretch['kind'] }
+interface Panel { x: number; y: number; z: number; ux: number; uz: number; nx: number; nz: number; half: number; of: Make['kind'] }
 
 /** Where the lap needs rails, on ground without its earth banks: where leaving the road ends far below or in the lake. */
 export function railRuns({ loop, length, village, bridge }: Course, forest: [number, number], ground: Height): RailRun[] {
@@ -52,15 +52,13 @@ export function railRuns({ loop, length, village, bridge }: Course, forest: [num
   return out;
 }
 
-/** Some 20 to 60 m that were put up in one go: what of, how grey (zinc, or how white the lime), how rusty, and its posts. */
-interface Stretch { kind: 'steel' | 'timber' | 'blocks'; zinc: number; rusty: number; bands: [Rgb, Rgb] | null; post: 'steel' | 'wood' | 'concrete' }
-function stretch(r: () => number, before: Stretch | null, left: number): Stretch {
-  // never the same twice in a row, and no odd scrap of another kind at the end
-  if (before && left < 14) return before;
-  let kind: Stretch['kind'], tries = 0;
-  do { const k = r(); kind = k < .54 ? 'steel' : k < .79 ? 'blocks' : 'timber'; } while (before && kind === before.kind && kind !== 'steel' && tries++ < 9);
-  const painted = r() < (before?.bands ? 0 : .38), p = r();
-  return { kind, zinc: .26 + r() * .22, rusty: r() < .3 ? .05 + r() * .25 : .35 + r() * .6, bands: painted ? (r() < .6 ? [[.42, .05, .035], [.56, .54, .49]] : [[.05, .052, .055], [.56, .54, .49]]) : null, post: p < .45 ? 'steel' : p < .7 ? 'wood' : 'concrete' };
+/** What a rail is made of from end to end, how grey (zinc, or how white the lime), and its posts. */
+interface Make { kind: 'steel' | 'timber' | 'blocks'; zinc: number; bands: [Rgb, Rgb] | null; post: 'steel' | 'wood' | 'concrete' }
+/** Unlike the one before it on the lap. */
+function make(r: () => number, before: Make | null): Make {
+  const k = r(), p = r(), kind = k < .5 || (before && before.kind !== 'steel') ? 'steel' : k < .78 ? 'blocks' : 'timber';
+  const painted = kind === 'steel' && before?.kind === 'steel' ? !before.bands : r() < .4;
+  return { kind, zinc: .26 + r() * .22, bands: painted ? (r() < .6 ? [[.42, .05, .035], [.56, .54, .49]] : [[.05, .052, .055], [.56, .54, .49]]) : null, post: p < .45 ? 'steel' : p < .7 ? 'wood' : 'concrete' };
 }
 
 export const railed = (runs: RailRun[], length: number) => (s: number, side: number): boolean =>
@@ -81,32 +79,34 @@ export class Rails {
       const l = side * (m('half') + OUT), x = m('x') - m('tz') * l, z = m('z') + m('tx') * l;
       return { x, y: height(x, z), z, s };
     };
+    let made: Make | null = null;
     for (const run of runs) {
-      const m = new Mesher(r), paint: number[] = [], spots: (ReturnType<typeof at> & { open: boolean; part: Stretch })[] = [];
-      let part: Stretch | null = null, until = -1;
+      const { kind, zinc, bands, post } = made = make(r, made), m = new Mesher(r), paint: number[] = [], spots: (ReturnType<typeof at> & { open: boolean })[] = [];
       for (let s = run.from; s <= run.to; s += GAP) {
-        if (s > until || !part) { part = stretch(r, part, run.to - s); until = s + 22 + r() * 34; }
         const p = at(s, run.side);
-        spots.push({ ...p, part, open: roads.some((road) => { const q = road.nearest(p.x, p.z); return q.dist - q.half < OUT + .5; }) });
+        spots.push({ ...p, open: roads.some((road) => { const q = road.nearest(p.x, p.z); return q.dist - q.half < OUT + .5; }) });
       }
       // an old knock every dozen metres or so, now and then a bad one: how deep, how wide
       const knocks: [number, number, number][] = [];
       for (let s = run.from + 5; s < run.to; s += 4 + r() * 24) knocks.push(r() < .2 ? [s, .24 + r() * .12, 1.3 + r() * .9] : [s, .03 + r() ** 2 * .2, .4 + r() * 1.1]);
       const pushed = (s: number) => knocks.reduce((d, [c, deep, wide]) => Math.max(d, deep * Math.exp(-(((s - c) / wide) ** 2))), 0);
-      /** All that was built since the last call is this much worn. */
-      const wear = (worn: number) => { const k = r(); while (paint.length < m.pos.length) paint.push(0, k, worn); };
+      // The weather was the same for all of a rail: rust comes and goes over tens of metres, straight across the joints.
+      const rusty = .42 + r() * .33, wave = r() * 6, grain = r(), grainy = r() * 40;
+      const worn = (s: number) => Math.min(1, Math.max(.2, rusty + .13 * Math.sin(s / 9 + wave) + .1 * Math.sin(s / 4.1 + wave * 2.3)));
+      /** What was built since the last call is as worn as the rail is there: from `a`, `ux`, `uz` along the lap. */
+      const wear = (a: { x: number; z: number; s: number }, ux: number, uz: number, more = 0) => { while (paint.length < m.pos.length) { const i = paint.length; paint.push(0, grain, Math.min(1, Math.max(0, more + worn(a.s + (m.pos[i] - a.x) * ux + (m.pos[i + 2] - a.z) * uz)))); } };
       for (let i = 0; i + 1 < spots.length; i++) {
         const a = spots[i], b = spots[i + 1];
         if (a.open || b.open) continue;
         // the first and the last beam run down into the ground
         const first = !i || spots[i - 1].open, last = i + 2 >= spots.length || spots[i + 2].open, dx = b.x - a.x, dz = b.z - a.z, flat = Math.hypot(dx, dz), ux = dx / flat, uz = dz / flat;
         const nx = uz * run.side, nz = -ux * run.side; // towards the road
-        const { kind, zinc, rusty, bands, post } = a.part, yaw = Math.atan2(-uz, ux), lean = pushed(a.s), slope = Math.atan2(b.y - a.y, flat), mid = [(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2] as const;
+        const yaw = Math.atan2(-uz, ux), lean = pushed(a.s), slope = Math.atan2(b.y - a.y, flat), mid = [(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2] as const;
         m.ground = Math.min(a.y, b.y);
-        const k = zinc * (.85 + r() * .3);
+        const k = zinc * (.95 + r() * .1);
         if (kind === 'steel') {
-          // a few were replaced later, one or the other has come loose at one end
-          const fresh = r() < .09, sag = !first && !last && r() < .07 ? (r() < .5 ? -1 : 1) * (.16 + r() * .16) : 0, tint: Rgb = fresh ? [.44, .46, .47] : [k, k * 1.01, k * 1.02], seed = r() * 40, CUT = 6;
+          // one or the other has come loose at one end
+          const sag = !first && !last && r() < .07 ? (r() < .5 ? -1 : 1) * (.06 + r() * .1) : 0, tint: Rgb = [k, k * 1.01, k * 1.02], seed = grainy, CUT = 6;
           const point = (t: number, [h, d]: readonly [number, number], back: number): [number, number, number] => {
             const s = a.s + (b.s - a.s) * t, e = (first ? 1 - t : 0) + (last ? t : 0), deep = d - back - pushed(s) + (i % 2) * .009, y = a.y + (b.y - a.y) * t + MIDDLE - .82 * e * e + h * (1 - pushed(s) * .9) - pushed(s) * .25 - (sag > 0 ? sag * t : -sag * (1 - t));
             return [a.x + dx * t + nx * deep, y, a.z + dz * t + nz * deep];
@@ -117,12 +117,12 @@ export class Rails {
             const [l, e] = ahead ? [t0, t1] : [t1, t0], uv = (t: number, h: number) => [(a.s - run.from) + t * GAP, h] as const;
             m.quad(point(l, p, back), point(e, p, back), point(e, o, back), point(l, o, back), [uv(l, p[0]), uv(e, p[0]), uv(e, o[0]), uv(l, o[0])], STEEL, bands && !back ? bands[+(c >= CUT / 2)] : tint, seed);
           }
-          wear(fresh ? .1 : rusty + (r() - .5) * .3);
+          wear(a, ux, uz);
         } else if (!first && !last) {
           const back = pushed((a.s + b.s) / 2);
           if (kind === 'blocks') {
             // cast blocks set down one by one, limewashed once; some have sunk, some have lost their top
-            const h = r() < .12 ? .3 + r() * .2 : .68, wash = a.part.zinc > .4, body: Rgb = wash ? [.55, .53, .48] : [.4, .39, .36], foot: Rgb = wash && a.part.bands ? [.035, .037, .04] : body;
+            const h = r() < .12 ? .3 + r() * .2 : .68, wash = zinc > .4, body: Rgb = wash ? [.38, .365, .33] : [.4, .39, .36], foot: Rgb = wash && bands ? [.035, .037, .04] : body;
             m.at(mid[0] - nx * (.16 + back * .6), mid[1] - r() * .07, mid[2] - nz * (.16 + back * .6), yaw + (r() - .5) * .07, () => ringed(m, cornered(.86 + r() * .06, .2, .04), [[-.35, 1.03, 0, 0], [.02, 1.03, 0, 0], [.2, 1, 0, 0], [h - .05, .96, (r() - .5) * (h < .6 ? .25 : .02), 0], [h, .91, 0, 0]], [foot, foot, body, body]), run.side * back * .5 + (r() - .5) * .07, slope + (r() - .5) * .05);
           } else for (const y of [.38, .68]) {
             // timbers, now and then one hangs or is gone
@@ -131,7 +131,7 @@ export class Rails {
             const hang = fate < .13 ? (r() < .5 ? -1 : 1) * (.1 + r() * .14) : 0;
             m.at(mid[0] - nx * (.02 + back * .8), mid[1] + y - Math.abs(hang), mid[2] - nz * (.02 + back * .8), yaw, () => m.box(0, 0, 0, flat + .06 + r() * .12, .15 + r() * .03, .1, WOOD, w()), 0, slope + hang + (r() - .5) * .02);
           }
-          wear(rusty);
+          wear(a, ux, uz, kind === 'blocks' ? -.9 : 0);
         }
         if (!first && kind !== 'blocks' && r() > .05) {
           const off = (kind === 'steel' ? .09 : .14) + lean, high = (r() - .5) * .1, pitch = run.side * lean * .8 + (r() - .5) * .09;
@@ -145,7 +145,7 @@ export class Rails {
             m.box(0, 0, -.006, .1, .085, .012, TIN, [.3, .3, .3], 'y');
             m.box(0, .008, .002, .08, .055, .01, REFLECTOR, run.side > 0 ? [.85, .035, .025] : [1, 1, 1], 'x', 'n');
           });
-          wear(Math.min(1, rusty + .1));
+          wear(a, ux, uz, .05);
         }
         // what holds the car is straight, without a seam, and higher than the beam, so that nobody tips over it
         if (!first && !last) {
