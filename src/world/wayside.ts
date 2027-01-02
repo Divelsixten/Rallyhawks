@@ -17,8 +17,11 @@ const X = new THREE.Vector3(1, 0, 0);
 /** How far the crossbar of each kind of pole has turned (rad), and which insulators are gone. */
 const WORN: { roll: number; gone: number[]; brace?: boolean }[] = [{ roll: .015, gone: [] }, { roll: -.11, gone: [2] }, { roll: .06, gone: [0], brace: true }];
 
-/** The strut that props some of them: its middle, half its length and how it leans towards the pole. */
-const BRACE = { at: [0, 2.6, 1.35] as [number, number, number], half: 2.9, tilt: -.46 };
+/**
+ * The strut that props some of them: a point on it, how far it goes up and down from there, and how it leans towards the
+ * pole. On level ground it enters the earth 2.9 m down; the rest is for slopes that fall away under it.
+ */
+export const BRACE = { at: [0, 2.6, 1.35] as [number, number, number], up: 2.9, down: 5.6, tilt: -.46 };
 
 /** A larch pole, grey and crooked after fifty years, bound to a concrete stub with rusty wire. Crossbar along z. */
 function pole(kind: number): THREE.BufferGeometry {
@@ -40,7 +43,7 @@ function pole(kind: number): THREE.BufferGeometry {
   m.at(.21, 0, 0, 0, () => m.box(0, .5, 0, .17, 2.7, .19, PLASTER, [.36, .35, .32], 'y', 'b'), 0, .02);
   const rust: Rgb = [.3, .22, .17];
   for (const y of [1, 1.07, 1.52, 1.6]) m.at(.06, y, 0, 0, () => m.box(0, 0, 0, .36, .022, .33, TIN, rust), (r() - .5) * .07, (r() - .5) * .07);
-  if (brace) m.at(...BRACE.at, 0, () => timber(-BRACE.half, BRACE.half, .1, .075, .03), BRACE.tilt);
+  if (brace) m.at(...BRACE.at, 0, () => timber(-BRACE.down, BRACE.up, .11, .075, .03), BRACE.tilt);
   m.at(.11, TOP - .12, 0, 0, () => {
     m.box(0, 0, 0, .1, .12, 2 * ARM + .24, WOOD, old(), 'z');
     m.at(-.01, -.35, .36, 0, () => m.box(0, 0, 0, .035, .95, .035, TIN, rust, 'y'), .85);
@@ -115,8 +118,8 @@ function powerLine(course: Course, wires: CourseData['wires'], height: Height, r
       const mid = a.set(0, 4, 0).applyMatrix4(o.matrix);
       world.createCollider(rapier.ColliderDesc.cylinder(4, .16).setTranslation(mid.x, mid.y, mid.z).setRotation(o.quaternion));
       if (WORN[kind].brace) {
-        const at = a.set(...BRACE.at).applyMatrix4(o.matrix);
-        world.createCollider(rapier.ColliderDesc.cylinder(BRACE.half, .11).setTranslation(at.x, at.y, at.z).setRotation(turn.setFromAxisAngle(X, BRACE.tilt).premultiply(o.quaternion)));
+        const at = a.set(0, (BRACE.up - BRACE.down) / 2, 0).applyAxisAngle(X, BRACE.tilt).add(p.set(...BRACE.at)).applyMatrix4(o.matrix);
+        world.createCollider(rapier.ColliderDesc.cylinder((BRACE.up + BRACE.down) / 2, .11).setTranslation(at.x, at.y, at.z).setRotation(turn.setFromAxisAngle(X, BRACE.tilt).premultiply(o.quaternion)));
       }
       if (last) for (let w = 0; w < WIRES.length; w++) {
         hold(a, w, last);
