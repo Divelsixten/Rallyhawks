@@ -9,6 +9,7 @@ import { Cutout } from './cutout';
 import { Hands, type Grip } from './grips';
 import { atRest, type Throws } from './levers';
 import { Posture } from './posture';
+import { tailor, woven } from './sleeves';
 import { inShapeOf, onShape, SHAPE, type Controls, type Handle, type Lever, type Pedal } from './shape';
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -122,10 +123,11 @@ export class Driver {
   /** `car`: he sits in another player's car. */
   static async load(car?: string): Promise<Driver> {
     const gltf = await loadGlb(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), 'assets/driver.glb');
-    return car ? inShapeOf(car, () => new Driver(gltf.scene)) : new Driver(gltf.scene);
+    return car ? inShapeOf(car, () => new Driver(gltf.scene, Math.random, false)) : new Driver(gltf.scene);
   }
 
-  constructor(figure: THREE.Object3D, random: () => number = Math.random) {
+  /** `fine`: with the sleeves that are looked at from half a metre. */
+  constructor(figure: THREE.Object3D, random: () => number = Math.random, fine = true) {
     const { root } = this, find = (name: string) => {
       const o = figure.getObjectByName(name);
       if (!o) throw new Error(`driver.glb: no ${name}`);
@@ -142,14 +144,15 @@ export class Driver {
     });
     this.helmet = find('helmet');
     // collar and chest stand right under the eyes: when he leans into a bend they would cut into the view. Only his arms stay
-    const body = this.suit = find('driver') as THREE.SkinnedMesh, suit = body.geometry, { position: at, skinIndex: bone, skinWeight: weight } = suit.attributes, arm = body.skeleton.bones.map((b) => /Arm|Hand|Finger|Thumb/i.test(b.name));
-    const near = (i: number) => {
-      if (at.getY(i) < BREAST) return false;
-      let arms = 0;
-      for (let k = 0; k < 4; k++) if (arm[bone.getComponent(i, k)]) arms += weight.getComponent(i, k);
-      return arms < .9;
-    };
-    this.collar = Cutout.of(suit).mark('collar', (a, b, c) => near(a) && near(b) && near(c));
+    const body = this.suit = find('driver') as THREE.SkinnedMesh, arm = body.skeleton.bones.map((b) => /Arm|Hand/.test(b.name)), hand = body.skeleton.bones.map((b) => /Hand/.test(b.name));
+    const share = (joints: number[], weights: number[]) => joints.reduce((s, j, k) => s + (arm[j] ? weights[k] : 0), 0), gone = (y: number, arms: number) => y >= BREAST && arms < .9;
+    // the folds of the overall are in its picture, which was made for these tangents
+    body.geometry.computeTangents();
+    const lid = fine ? tailor(body, share, (j) => hand[j], gone) : Infinity;
+    if (fine && (body.material as THREE.MeshStandardMaterial).map) body.material = woven(body.material as THREE.MeshStandardMaterial);
+    const suit = body.geometry, { position: at, skinIndex: bone, skinWeight: weight } = suit.attributes, corner = [0, 1, 2, 3];
+    const near = (i: number) => gone(at.getY(i), share(corner.map((k) => bone.getComponent(i, k)), corner.map((k) => weight.getComponent(i, k))));
+    this.collar = Cutout.of(suit).mark('collar', (a, b, c, t) => t < lid && near(a) && near(b) && near(c)).mark('lid', (_a, _b, _c, t) => t >= lid);
     if (LEGS !== 1) this.lengthen(LEGS);
     this.back = find('Spine');
     this.chest = find('Chest');
@@ -314,6 +317,7 @@ export class Driver {
     const { posture, hands, feet, moves, controls } = this, { right } = hands;
     this.helmet.visible = !d.inside;
     this.collar.hide('collar', d.inside);
+    this.collar.hide('lid', !d.inside);
     hands.step(dt, d.wheel, d.gear, d.handbrake);
     if (dt > 0) {
       posture.step(dt, {
