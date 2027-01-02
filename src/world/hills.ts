@@ -113,10 +113,11 @@ export function hillsMaterial(tone: V3, detail: THREE.DataTexture): THREE.Materi
   // own light, as the mountains do. Where the post chain lays the haze on (low quality), what it will take away is added beforehand:
   // that can come to less than nothing, which three allows only in an output node.
   const eye = cameraPosition as unknown as V3, here = positionWorld as unknown as V3, haze = fogTermsAt(here, eye).toVarying('v_hillHaze');
-  const own = smoothstep(1700, 4300, length(here.sub(eye))).mul(.62).mul(float(1).sub(airU.veil)).mul(step(0, eye.y)); // the lake's mirror looks from below the water and lays on its own haze
+  const own = smoothstep(1700, 4300, length(here.sub(eye))).mul(.62).mul(float(1).sub(airU.veil)).mul(smoothstep(.03, .14, haze.x)) // in rain and fog they are gone as everything is
+    .mul(step(0, eye.y)); // the lake's mirror looks from below the water and lays on its own haze
   const hazed = clear.mul(haze.x).add(haze.yzw), kept = clear.sub(hazed).mul(own);
   mat.fog = false;
-  mat.outputNode = vec4(select(fogU.inScene.greaterThan(.5), hazed.add(kept), clear.add(kept.div(haze.x))), 1);
+  mat.outputNode = vec4(select(fogU.inScene.greaterThan(.5), hazed.add(kept), clear.add(kept.div(haze.x.max(.03)))), 1);
   return mat;
 }
 
