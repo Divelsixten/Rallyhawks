@@ -1,0 +1,102 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { CarData } from '../src/data';
+import {
+  buildCarSummary,
+  CREDITS,
+  DEFAULT_PREFS,
+  sanitizePrefs,
+} from '../src/menu/prefs';
+import {
+  ORBIT_MAX_DIST,
+  ORBIT_MAX_PITCH,
+  ORBIT_MIN_DIST,
+  ORBIT_MIN_PITCH,
+  WorkshopOrbit,
+} from '../src/menu/workshop';
+
+describe('WorkshopOrbit', () => {
+  it('ignores drag and zoom outside garage mode', () => {
+    const orbit = new WorkshopOrbit('main');
+    const yaw0 = orbit.targetYaw;
+    const dist0 = orbit.targetDist;
+    orbit.drag(200, 100);
+    orbit.zoom(500);
+    expect(orbit.targetYaw).toBe(yaw0);
+    expect(orbit.targetDist).toBe(dist0);
+  });
+
+  it('allows full 360° yaw rotation and clamps pitch and distance inside the hall', () => {
+    const orbit = new WorkshopOrbit('garage');
+    const yaw0 = orbit.targetYaw;
+    // Full >360° drag rotates freely without clamping
+    orbit.drag(2000, 0);
+    expect(orbit.targetYaw - yaw0).toBeGreaterThan(Math.PI * 2);
+
+    // Extreme vertical drags clamp safely above floor and below ceiling
+    orbit.drag(0, 10000);
+    expect(orbit.targetPitch).toBe(ORBIT_MAX_PITCH);
+    orbit.drag(0, -10000);
+    expect(orbit.targetPitch).toBe(ORBIT_MIN_PITCH);
+
+    // Zoom clamps inside safe workshop hall radius
+    orbit.zoom(-10000);
+    expect(orbit.targetDist).toBe(ORBIT_MIN_DIST);
+    orbit.zoom(10000);
+    expect(orbit.targetDist).toBe(ORBIT_MAX_DIST);
+
+    const { pos } = orbit.step(0.016, true);
+    expect(pos[1]).toBeGreaterThan(0.5);
+    expect(pos[1]).toBeLessThan(5.3);
+  });
+});
+
+describe('Menu prefs and car summaries', () => {
+  it('sanitizes invalid or out-of-range stored values safely', () => {
+    const clean = sanitizePrefs({
+      carId: 'unknown',
+      liveryIndex: -4,
+      quality: 'ultra',
+      post: 'yes',
+      transmission: 'manual',
+      tractionAssist: false,
+      cameraPreset: 99,
+      muted: true,
+      masterVolume: 5,
+    });
+    expect(clean).toEqual({
+      ...DEFAULT_PREFS,
+      transmission: 'manual',
+      tractionAssist: false,
+      muted: true,
+      masterVolume: 1,
+    });
+  });
+
+  it('builds real car specs from vaz2108.json, swift.json, and cars_tuning.json', () => {
+    const loadJson = (rel: string) => JSON.parse(readFileSync(resolve(process.cwd(), 'public/data', rel), 'utf8'));
+    const tuning = loadJson('cars_tuning.json');
+    const vaz = loadJson('cars/vaz2108.json') as CarData;
+    const swift = loadJson('cars/swift.json') as CarData;
+
+    const vazSummary = buildCarSummary('vaz2108', vaz, tuning);
+    expect(vazSummary.drivetrain).toBe('FWD');
+    expect(vazSummary.massKg).toBe(880);
+    expect(vazSummary.gears).toBe(5);
+    expect(vazSummary.maxRpm).toBe(7800);
+
+    const swiftSummary = buildCarSummary('swift', swift, tuning);
+    expect(swiftSummary.drivetrain).toBe('RWD');
+    expect(swiftSummary.massKg).toBe(870);
+    expect(swiftSummary.car.liveries.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('includes all key third-party credits moved from the boot screen', () => {
+    const text = CREDITS.flatMap((g) => g.items.map((i) => `${i.title} ${i.author} ${i.license}`)).join('\n');
+    expect(text).toContain('matthew0451');
+    expect(text).toContain('Animal Animator');
+    expect(text).toContain('Poly Haven');
+    expect(text).toContain('Jose A. Bernat Bacete');
+  });
+});

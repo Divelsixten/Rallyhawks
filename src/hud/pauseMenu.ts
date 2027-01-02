@@ -23,6 +23,7 @@ export interface PauseActions {
   onCycleCamera: () => string;
   onToggleAssist: () => boolean;
   onWeather: (kind: WeatherKind) => void;
+  onMainMenu?: () => void;
 }
 
 const CONTROLS_LIST: readonly [string, string][] = [
@@ -69,6 +70,7 @@ export class PauseMenu {
             <button type="button" class="pause-item" data-act="repair">Fahrzeug reparieren</button>
             <button type="button" class="pause-item" data-act="controls">Steuerung</button>
             <button type="button" class="pause-item" data-act="settings">Einstellungen</button>
+            ${actions.onMainMenu ? '<button type="button" class="pause-item" data-act="main-menu">Hauptmenü</button>' : ''}
           </nav>
           <p class="pause-hint">ESC Fortfahren &nbsp;&nbsp;·&nbsp;&nbsp; ↑ ↓ Auswählen &nbsp;&nbsp;·&nbsp;&nbsp; ENTER Bestätigen</p>
         </div>
@@ -175,6 +177,9 @@ export class PauseMenu {
       case 'toggle-assist':
         if (this.snapshot) this.snapshot.assistOn = this.actions.onToggleAssist();
         this.renderDetail();
+        break;
+      case 'main-menu':
+        this.actions.onMainMenu?.();
         break;
     }
   }
