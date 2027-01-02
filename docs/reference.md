@@ -109,7 +109,7 @@ A herd of eight horses and a foal lives beside the lap. `src/world/herd.ts` deci
 
 ## Garage of the main menu
 
-`src/menu/workshop.ts` shows it; the room itself is `public/assets/garage.glb`, which `tools/convert/garage.mjs` makes from the downloaded model. The tool takes out the car that stood in it (everything inside the box `CAR`), closes the open fourth wall with copies of the model's own wall panels, pillars, panelling and doors (`copies`), turns the room so that the big door is in front of the car, and works out the soft shade in corners once, as vertex colours. The lamps, the light and the shade under the car belong to the game (`LIGHT`, `hangLamps`, `furnish`). What shines in the room is rendered once into a small map, so paint and metal reflect it. If the file is missing, the menu works without the room.
+`src/menu/workshop.ts` shows it; the room itself is `public/assets/garage.glb`, which `tools/convert/garage.mjs` makes from two downloaded models: a hall, and a workshop from which only some things are taken (`THINGS`: what, from where, to where). The tool moves the round stage of the hall from its alcove to the middle (`FROM`, `MIDDLE`), because the camera needs about 5 m on every side of the car, raises it, lays finer wood and concrete, and works out the soft shade in corners once, as vertex colours. The light belongs to the game (`LIGHT`, `LAMPS`, `lightLamps`, `furnish`): warm from the hanging lamps, cold at the far end. What shines in the room is rendered once into a small map, so paint and metal reflect it. If the file is missing, the menu works without the room.
 
 ## Village
 
