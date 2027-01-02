@@ -10,7 +10,7 @@ import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { poppyCover } from './meadow';
 import {
-  Field, GroundIndex, TileLayer, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean, rangeFade,
+  Field, GroundIndex, TileLayer, belowLens, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean, rangeFade,
   groundNormal, litLikeGround, rotated, worldCell, type Ground, type N, type V2, type V3, type V4,
 } from './vegetation';
 import { keepOutside } from '../look/carSpace';
@@ -95,9 +95,9 @@ function poppyMaterial(g: Ground, spacing: number, from: [number, number] | null
   const blooms = smoothstep(rnd.z.mul(.65), rnd.z.mul(.65).add(.18), dense);
   let size = blooms.mul(growth(centre, mask, 6, 8.2, rnd.x.sub(.5) as unknown as N)).mul(rangeFade(distance, to[0], to[1], seed));
   if (from) size = size.mul(float(1).sub(rangeFade(distance, from[0], from[1], seed)));
-  size = size.mul(smoothstep(.9, 2.6, distance)).mul(rnd.y.mul(.4).add(.8));
-
   const ground = groundHeight(g, root).toVar() as unknown as N;
+  size = size.mul(rnd.y.mul(.4).add(.8)).min(belowLens(distance, ground).mul(1.2));
+
   const gust = gustAt(centre, rnd.y.mul(2.2) as unknown as N).toVar() as unknown as N;
   const contact = carContact(root, ground).toVar() as unknown as V3;
   const lean = plantLean(gust, contact, .75).toVar() as unknown as V2;

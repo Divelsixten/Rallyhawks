@@ -10,7 +10,7 @@ import type { PlantQuality } from '../look/quality';
 import { TILE, foliageAtlas, pictureTexture, tileUV } from './foliage';
 import { mulberry32 } from './relief';
 import {
-  Field, GroundIndex, TileLayer, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean, rangeFade,
+  Field, GroundIndex, TileLayer, belowLens, bent, carContact, cellRandom, growth, groundHeight, gustAt, maskAt, plantLean, rangeFade,
   groundNormal, litLikeGround, rotated, woodAt, worldCell, type Ground, type N, type V2, type V3, type V4,
 } from './vegetation';
 import { keepOutside } from '../look/carSpace';
@@ -49,6 +49,15 @@ class Sprout {
     this.point(x + m[0] + v * wide, y + m[1], z + m[2] - u * wide, c);
     this.point(x + u * long, y + rise * .55, z + v * long, pale);
     this.index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+
+  /** A deeply cut leaf with a point on every lobe, like a thistle's. */
+  thorny(yaw: number, long: number, rise: number, c: Colour) {
+    this.blade(0, 0, 0, yaw, long, .014, rise, c);
+    if (this.close) for (const f of [.28, .48, .68]) for (const side of [-1, 1]) {
+      const y = rise * 1.4 * f * (1.28 - f * .7);
+      this.blade(Math.cos(yaw) * long * f, y, Math.sin(yaw) * long * f, yaw + side * (.95 + this.r() * .3), long * (.42 - f * .28), .011, .03 - this.r() * .03, c);
+    }
   }
 
   /** A flat or domed head with a ragged rim. */
@@ -111,7 +120,7 @@ const HERBS: Herb[] = [
   { wood: false, weight: 7, grow: umbels([.56, .39, .035], .55, .055, [.13, .16, .05]) }, // yellow bedstraw
   { wood: false, weight: 3, grow: spike([.13, .085, .27], [.2, .14, .33], .6) }, // meadow sage
   { wood: false, weight: 1.5, grow: (s) => { // globe thistle
-    foot(s, 6, .34, .05, .2, SILVER);
+    for (let i = 0; i < (s.close ? 7 : 2); i++) s.thorny(i * 2.4 + s.r(), .2 + s.r() * .16, .1 + s.r() * .16, [.14, .17, .1]);
     tuft(s, 3, .18, (x, z) => { const h = .6 + s.r() * .4; s.stalk(x, z, h, .008, SILVER); s.head(x, h, z, .038, .034, [.17, .2, .36]); if (s.close) s.head(x, h, z, .038, -.034, [.1, .13, .24]); });
   } },
   { wood: false, weight: 5, grow: (s) => { // wormwood: a low silver cushion
@@ -163,9 +172,10 @@ function herbMaterial(g: Ground, atlas: THREE.DataTexture, spacing: number, from
   const dense = mix(smoothstep(.5, .6, patch.g).mul(.94).add(.03).mul(step(wood, .3)), smoothstep(.4, .6, patch.g).mul(.72).add(.06).mul(smoothstep(.15, .6, wood)), own.z);
   let size = step(fract(rnd.z.mul(5.7).add(rnd.x)), dense).mul(growth(centre, mask, 5.8, 7.4, rnd.x.sub(.5) as unknown as N)).mul(rangeFade(distance, to[0], to[1], rnd.y as unknown as N));
   if (from) size = size.mul(float(1).sub(rangeFade(distance, from[0], from[1], rnd.y as unknown as N)));
-  size = size.mul(smoothstep(.7, 2, distance)).mul(rnd.y.mul(.6).add(.75));
+  const ground = groundHeight(g, centre).toVar() as unknown as N;
+  size = size.mul(rnd.y.mul(.6).add(.75)).min(belowLens(distance, ground).mul(1.2));
 
-  const ground = groundHeight(g, centre).toVar() as unknown as N, turned = rotated(local.xz as unknown as V2, rnd.z.mul(6.283) as unknown as N).mul(size);
+  const turned = rotated(local.xz as unknown as V2, rnd.z.mul(6.283) as unknown as N).mul(size);
   const root = centre.add(turned.mul(.4)) as unknown as V2, gust = gustAt(root, rnd.y.mul(2.2) as unknown as N).toVar() as unknown as N;
   const contact = carContact(centre, ground).toVar() as unknown as V3, lean = plantLean(gust, contact, .62).toVar() as unknown as V2;
   const height = local.y.mul(size), t = saturate(local.y.div(.75)) as unknown as N;
