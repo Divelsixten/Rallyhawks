@@ -2,6 +2,7 @@
 // handbrake -> power slide + traction control -> steering assists -> wheel friction -> arcade forces
 // (yaw helpers, stability / ESC, handbrake catch, rolling drag, air levelling) -> auto recover and
 // the last good pose. All yaw terms are yaw accelerations (deg/s^2, + = right).
+import { feelOf } from './ground';
 import { Vector3 } from 'three';
 import { clamp, interpConstantTo, lerp, ramp, type ArcadeLayer, type Vehicle } from './vehicle';
 import { computeAirRotationControl, computeLandingAlignWeight } from './arcadeHero';
@@ -332,9 +333,12 @@ export class Arcade implements ArcadeLayer {
   private biteSlide(v: Vehicle, dt: number): void {
     const A = v.a, side = v.velocity.dot(v.right), slip = Math.abs(v.bodySlipDeg);
     if (A.slide_bite <= 0 || slip < 8 || v.speedKmh < 8) return;
-    const pull = Math.min(A.slide_bite * ramp(slip, 8, 30) * v.wheelsInContact / 4, Math.abs(side) / dt);
+    // gravel lets the car slide on, forest floor is shoved along until the speed is gone
+    const on = v.wheels.filter((w) => w.inContact), feel = (key: 'bite' | 'carry' | 'shove') => on.reduce((s, w) => s + feelOf(key, w.surface, w.soilEarth), 0) / Math.max(1, on.length);
+    const pull = Math.min(A.slide_bite * feel('bite') * ramp(slip, 8, 30) * v.wheelsInContact / 4, Math.abs(side) / dt), fast = v.velocity.length();
+    v.addAccel(v.velocity.clone().multiplyScalar(-feel('shove') * ramp(slip, 8, 35) * ramp(v.speedKmh, 15, 45) / Math.max(1, fast)), dt);
     v.addAccel(v.right.clone().multiplyScalar(-Math.sign(side) * pull), dt);
-    if (v.forwardSpeed > 0) v.addAccel(v.forward.clone().multiplyScalar(pull * A.slide_carry * (.4 + .6 * v.input.throttle)), dt);
+    if (v.forwardSpeed > 0) v.addAccel(v.forward.clone().multiplyScalar(pull * A.slide_carry * feel('carry') * (.4 + .6 * v.input.throttle)), dt);
   }
 
   // ---------------------------------------------------------------- recover
