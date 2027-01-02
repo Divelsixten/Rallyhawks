@@ -1,5 +1,6 @@
-"""Paints the ranges on the skyline: the real Kuray basin in the Altai (50.2 N, 87.9 E), seen from its floor in every
-direction, with the North Chuya range and its glaciers to the south. Writes public/assets/mountains.webp (the three ranges,
+"""Paints the ranges on the skyline: the real Kuray basin in the Altai (50.2 N, 87.9 E), seen from its floor, with the
+North Chuya range and its glaciers to the south. Where the basin is open or its rim flat, ranges around two other valleys of the Altai
+stand in its place (VIEWS). Writes public/assets/mountains.webp (the three ranges,
 each in two halves) and mountains.json (where they lie in it, and the height of each skyline, which src/world/mountains.ts cuts them out with).
 
     pip install numpy scipy pillow && python3 tools/convert/mountains.py [--draft <name>]
@@ -23,8 +24,13 @@ from scipy.ndimage import gaussian_filter, map_coordinates
 ROOT = Path(__file__).parents[2] / "public"
 LAT, LON = 50.20, 87.95
 EYE = (-5000.0, 2000.0)  # east, south of it (m)
-TURN = 20  # the picture's azimuth 0 (the game's east) looks this many degrees south of east
-STEEPER = 1.22  # heights
+# lat, lon, eye, how much higher than in the survey, turn: the picture's azimuth 0 (the game's east) looks this many degrees south of east there; then the directions
+# of the picture in which its mountains stand: they rise from the first to the second and sink from the third to the fourth. The last one stands in front.
+VIEWS = (
+    (LAT, LON, EYE, 1.22, 20, ((36, 58, 142, 164), (202, 226, 322, 340))),
+    (50.20, 85.75, (0.0, 0.0), 1.65, 72, ((132, 156, 208, 232),)),  # the Uimon steppe, to the Terekta range
+    (50.90, 88.20, (0.0, 0.0), 1.22, 265, ((318, 342, 398, 418),)),  # towards the Shapshal range
+)
 DRAFT = "--draft" in sys.argv
 SHEET = 1024 if DRAFT else 4096  # the picture's width
 GUTTER = 8
@@ -152,11 +158,11 @@ def carve(h, half, step, cells, deep):
     return out
 
 
-def crag(h, half, step):
+def crag(h, half, step, low=150, high=900):
     """Broken rock on what is steep."""
     at = np.arange(h.shape[0], dtype=np.float32) * step - half
     gz, gx = np.gradient(gaussian_filter(h, 30 / step), step)
-    steep = smooth(.42, 1.1, np.hypot(gx, gz)) * smooth(150, 900, h)
+    steep = smooth(.42, 1.1, np.hypot(gx, gz)) * smooth(low, high, h)
 
     def band(j):
         z, x = np.meshgrid(at[j:j + 400], at, indexing="ij")
@@ -201,21 +207,32 @@ def shade(h, step, to):
     return s
 
 
-def main():
+def view(lat, lon, eye_at, steeper, turned, stands):
+    """Colours and skylines (one value per sample) of the three ranges as seen from there."""
+    global LAT, LON, EYE
+    LAT, LON, EYE = lat, lon, eye_at
     to, haze, gold = sun()
-    a = math.radians(TURN)  # the game's azimuth t looks along t + TURN in the survey
+    a = math.radians(turned)  # the game's azimuth t looks along t + `turned` in the survey
     light = np.array([to[0] * math.cos(a) - to[2] * math.sin(a), to[1], to[0] * math.sin(a) + to[2] * math.cos(a)])
 
     HALF, STEP = 33000, 24 if DRAFT else 12
     near, far = survey(12, 46000), survey(10, 130000)
     floor = float(square(near, 200, 20).mean())
-    lift = lambda g: (g - floor) * STEEPER
+    lift = lambda g: (g - floor) * steeper
     wide = Field(lift(square(near, 45000, 48, blur=.7)), 45000, 48)
     plain = lift(square(near, HALF, STEP, blur=.35))
     fine = crag(carve(plain, HALF, STEP, (1000, 560, 300, 160, 84), .1), HALF, STEP)
     print("carved", fine.shape, float(np.abs(fine - plain).max()))
     ground = Field(fine, HALF, STEP)
     last = Field(lift(square(far, 126000, 100)), 126000, 100)
+
+    def stand(t):
+        """How far the mountains stand up in this direction of the picture (radians)."""
+        d, out = np.degrees(t) % 360, 0
+        for p in stands:
+            for q in (d, d + 360):
+                out = np.maximum(out, smooth(p[0], p[1], q) * (1 - smooth(p[2], p[3], q)))
+        return out
 
     def height(x, z):
         m = np.maximum(np.abs(x), np.abs(z))
@@ -225,7 +242,7 @@ def main():
         k = m < HALF - 100
         out[k] = ground.at(x[k], z[k])
         # what stands close by in the real basin is left out: the game has its own hills there
-        return out * smooth(3000, 7000, np.hypot(x, z))
+        return out * smooth(3000, 7000, np.hypot(x, z)) * stand(np.arctan2(z, x) - a)
 
     # shadows and hollows, near and far
     dark = Field(shade(wide.a, 48, light), 45000, 48)
@@ -234,7 +251,7 @@ def main():
     basin = Field((wide.a - gaussian_filter(wide.a, 700 / 48)) / 190, 45000, 48)
 
     eye = 50.0
-    drop = lambda r: r * r / 2 / 6.371e6 * .87 * STEEPER
+    drop = lambda r: r * r / 2 / 6.371e6 * .87 * steeper
     r = np.concatenate([np.arange(3000, 33000, STEP), np.arange(33000, 44000, 36), np.arange(44000, 124000, 100)]).astype(np.float32)
 
     def rays(t):
@@ -293,7 +310,7 @@ def main():
         open_ = np.clip(.72 + .30 * np.clip(big, -1, 1) + .22 * np.clip(small, -1, 1), .25, 1.1) * (.5 + .5 * ny)
         n1, n2, n3 = noise(x / 900, z / 900), noise(x / 210 + 9, z / 210), noise(x / 46, z / 46 + 5)
         mix_ = .5 * n1 + .3 * n2 + .2 * n3
-        real = y / STEEPER + floor  # metres above the sea
+        real = y / steeper + floor  # metres above the sea
         c3 = lambda *v: np.array(v, np.float32)
         lerp = lambda p, w, k: p + (w - p) * k[..., None]
         rock = lerp(c3(.085, .083, .084), c3(.20, .185, .17), np.clip(.1 + 1.15 * mix_ * (.6 + .5 * n3), 0, 1))
@@ -326,7 +343,8 @@ def main():
     strips, lines = [], []
     for layer in range(3):
         colour, line = np.zeros((rows, high, 3), np.float32), np.zeros(high, np.float32)
-        todo = [(i, min(i + 256, high)) for i in range(0, high, 256)]
+        todo = [(i, min(i + 256, high)) for i in range(0, high, 256) if stand(turn[i:i + 256]).max() > .002]
+        line[:] = LOW - 1
 
         def part(b):
             s_ = slice(*b)
@@ -357,6 +375,25 @@ def main():
         with ThreadPoolExecutor(3) as pool:
             for s_, g, top in pool.map(part, todo):
                 colour[:, s_], line[s_] = g, top
+        strips.append(colour)
+        lines.append(line)
+    return strips, lines
+
+
+def main():
+    to, _, _ = sun()
+    views = [view(*v) for v in VIEWS]
+    strips, lines = [], []
+    for layer in range(3):
+        # where two views meet, the mountains of one stand in front of the others
+        colour, line = (q.copy() for q in (views[0][0][layer], views[0][1][layer]))
+        rows = len(colour)
+        up = LOW + (np.arange(rows) + .5) / (WIDE / 360 * FINE)
+        for strip, edge in ((v[0][layer], v[1][layer]) for v in views[1:]):
+            over = up[:, None] <= edge
+            colour[over] = strip[over]
+            line = np.maximum(line, edge)
+        line = np.maximum(line, LOW)
         # samples to pixels; what lies just above the skyline takes its colour
         rows2 = rows // FINE * FINE
         box = lambda q: q.reshape(rows2 // FINE, FINE, WIDE, FINE, *q.shape[2:]).mean((1, 3))

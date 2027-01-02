@@ -7,6 +7,7 @@ import { attribute, cameraPosition, dFdx, dFdy, length, mix, positionWorld, satu
 import { publicUrl } from '../data';
 import { fogPixel } from '../look/fog';
 import { inWeather, standsOut } from '../look/airLight';
+import { loadHills } from './hills';
 
 type N = THREE.Node<'float'>;
 type V2 = THREE.Node<'vec2'>;
@@ -74,7 +75,7 @@ function paint(map: THREE.Texture, line: THREE.Texture, bright: number): THREE.M
   mat.opacityNode = saturate(over.div(length(vec2(dFdx(over), dFdy(over))).max(1e-5)).add(.5)).mul(standsOut(at.y as unknown as N));
   // the air over these distances is in the picture: the game's haze closes the foot, so that it is never darker than the hills in front, and thins out above
   const clear = inWeather((texture(map, uv()).rgb as unknown as V3).mul(bright) as unknown as V3);
-  mat.colorNode = mix(clear, fogPixel(clear, positionWorld as unknown as V3, cameraPosition as unknown as V3), smoothstep(2, 6, at.y).mul(-.7).add(1));
+  mat.colorNode = mix(clear, fogPixel(clear, positionWorld as unknown as V3, cameraPosition as unknown as V3), smoothstep(1, 4.5, at.y).mul(-.75).add(1));
   return mat;
 }
 
@@ -91,7 +92,10 @@ export function whenMountains(f: () => void): void {
   if (mountains.visible) f(); else waiting.push(f);
 }
 
-export async function loadMountains(): Promise<void> {
+/** The ranges, and the hills in front of them. Either does without the other. */
+export const loadMountains = (): Promise<unknown> => Promise.all([loadRanges(), loadHills().catch((e) => console.warn('hills', e))]);
+
+async function loadRanges(): Promise<void> {
   const [meta, map] = await Promise.all([
     fetch(publicUrl('assets/mountains.json')).then((r) => { if (!r.ok) throw new Error(`mountains.json: ${r.status}`); return r.json() as Promise<RangesMeta>; }),
     new THREE.TextureLoader().loadAsync(publicUrl('assets/mountains.webp')),

@@ -1,9 +1,8 @@
-// Panorama around the playable terrain. The hills follow altai-horizon.bin. Behind them stand the ranges of mountains.ts;
-// the plain ones made here, not survey data, stand in for them if their picture does not load.
+// Panorama around the playable terrain: the hills of hills.ts and behind them the ranges of mountains.ts. The plain land made
+// here, hills after altai-horizon.bin and invented ranges on the skyline, stands in for either if its files do not load.
 import * as THREE from 'three/webgpu';
-import { attribute, float, length as distance, mix, positionWorld, smoothstep, texture, vec2, vec3 } from 'three/tsl';
-import { inWeather } from '../look/airLight';
-import { breeze } from './meadow';
+import { attribute } from 'three/tsl';
+import { hillsMaterial, hillsMeshes, whenHills } from './hills';
 import { mountains, whenMountains } from './mountains';
 import { blend, ease, noise, sat } from './relief';
 import { buildSky } from './sky';
@@ -97,19 +96,9 @@ export function buildPanorama(half: number, grid: number, edge: Sample, dem: Sam
     }
     colour.toArray(rgb,3*k);
   }
-  const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
-  const pt = positionWorld.xz;
-  const pigment = attribute('color','vec3') as unknown as THREE.Node<'vec3'>;
-  const plains = float(1).sub(smoothstep(920,2100,distance(pt)));
-  const terrace = texture(detail,pt.div(548));
-  const streaks = texture(detail,vec2(pt.x.mul(.003).add(pt.y.mul(.002)),pt.y.mul(.012).sub(pt.x.mul(.007))));
-  const gusts = breeze(pt,terrace.g);
-  const light = terrace.r.sub(.5).mul(.52).add(streaks.r.sub(.5).mul(.32))
-    .add(streaks.g.sub(.5).mul(.28)).add(gusts.mul(.044));
-  const grass = pigment.mul(light.add(1)).add(vec3(.022,.017,.008).mul(smoothstep(-.8,.97,gusts)));
-  mat.colorNode = inWeather(mix(pigment,grass,plains) as THREE.Node<'vec3'>);
+  const mat = hillsMaterial(attribute('color','vec3') as unknown as THREE.Node<'vec3'>, detail);
   // in sectors, so that what lies behind the camera costs nothing
-  const SECTORS = 9, p = new THREE.Vector3();
+  const SECTORS = 9, p = new THREE.Vector3(), plain: THREE.Mesh[] = [];
   for (let s=0;s<SECTORS;++s) {
     const from = Math.floor(n*s/SECTORS), to = Math.floor(n*(s+1)/SECTORS), part = new THREE.BufferGeometry(), box = new THREE.Box3();
     for (const [name,a] of Object.entries(mesh.attributes)) part.setAttribute(name,a);
@@ -124,7 +113,12 @@ export function buildPanorama(half: number, grid: number, edge: Sample, dem: Sam
     part.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
     const ridge = new THREE.Mesh(part,mat);
     ridge.name='altai-ridges';
+    plain.push(ridge);
     group.add(ridge);
   }
+  whenHills((hills) => {
+    group.remove(...plain);
+    group.add(...hillsMeshes(hills, half, edge, detail));
+  });
   return group;
 }
