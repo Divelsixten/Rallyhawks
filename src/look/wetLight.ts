@@ -88,7 +88,7 @@ export const wetLight = (hdr: V3, colour: unknown, depth: unknown, world: V3, st
       ray.y.assign(max(ray.y, .012));
       ray.assign(normalize(ray));
       const found = float(0).toVar(), seen = vec3(0).toVar();
-      if (steps) If(share.greaterThan(.025), () => {
+      if (steps) If(share.greaterThan(.05), () => {
         // steps that grow: short ones for the wheel in the puddle, long ones for the trees behind it
         const start = far.mul(.012).add(.06), grow = Math.pow(55 / .1, 1 / steps), last = float(0).toVar(), t = float(start).toVar(), at = vec2(0).toVar(), ahead = float(0).toVar();
         const project = (s: N) => {
@@ -120,7 +120,7 @@ export const wetLight = (hdr: V3, colour: unknown, depth: unknown, world: V3, st
           t.assign(t.mul(grow));
         });
       });
-      const car = carAgainst(place, ray, !steps), sky = above(ray, float(1).sub(found) as unknown as N);
+      const car = carAgainst(place, ray, steps < 8), sky = above(ray, float(1).sub(found) as unknown as N);
       const mirrored = mix(mix(sky, sky.mul(.06), car.dark).add(vec3(1.6, .09, .03).mul(car.red)), seen, found).toVar() as unknown as V3;
       out.addAssign((foggy ? fogPixel(mirrored, place, postU.camPos as unknown as V3) : mirrored).mul(share));
     });

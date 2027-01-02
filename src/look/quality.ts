@@ -28,7 +28,7 @@ export const QUALITY: Record<string, Quality> = {
     shadowMap: 2048, shadowFar: 150, scale: 1, postFog: false, mirror: .42, plants: { spacing: 1.2, reach: 0.82 },
   },
   low: {
-    ao: 0, aoSamples: 8, dofTaps: 0, shaftTaps: 9, bloom: false, msaa: 0, cascades: 1, nightCascades: 1, headlightShadows: false,
+    ao: 0, aoSamples: 8, dofTaps: 0, shaftTaps: 9, mirrorSteps: 6, bloom: false, msaa: 0, cascades: 1, nightCascades: 1, headlightShadows: false,
     shadowMap: 1024, shadowFar: 120, scale: 1, postFog: true, mirror: .33, plants: { spacing: 1.3, reach: 0.64, plain: true },
   },
 };

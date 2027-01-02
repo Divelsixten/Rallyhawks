@@ -511,7 +511,7 @@ async function main() {
       x: w.contactPoint.x, z: w.contactPoint.z, vx: vehicle.velocity.x, vz: vehicle.velocity.z,
       deep: Math.min(1, Math.max(0, (WATER_Y - w.contactPoint.y) / .2)), slip: Math.hypot(w.latSlipCms, w.longSlipCms) / 100, out: i % 2 ? 1 : -1,
     }]);
-    if (look.quality.mirrorSteps) for (const [i, w] of vehicle.wheels.entries()) {
+    if (look.qualityName !== 'low') for (const [i, w] of vehicle.wheels.entries()) {
       const deep = w.inContact && w.surface !== 'water' ? puddleAt(w.contactPoint.x, w.contactPoint.z) : 0;
       if (deep > .004) paddles.push({ x: w.contactPoint.x, z: w.contactPoint.z, vx: vehicle.velocity.x, vz: vehicle.velocity.z, deep: Math.min(.3, deep * 5), slip: 0, out: i % 2 ? 1 : -1 });
     }
