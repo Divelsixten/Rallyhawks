@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { plantReach } from './meadow';
 import type { Soil } from './soil';
 import type { Tile } from './soilMaker';
-import { CELL, HALF, NL, ROWS, type Track } from './soilTrack';
+import { CELL, HALF, NL, ROWS } from './soilTrack';
 import { farMaterial, shownU, soilMaterial, type Shown } from './soilLook';
 import type { Boulders } from './boulders';
 import { RoadFloor } from './roadFloor';
@@ -36,7 +36,7 @@ export class SoilGround {
     this.material = soilMaterial(soil, detail, plain, this.shown);
     const far = farMaterial(soil, detail, plain, this.shown), { track } = soil;
     for (let t = 0; t < track.tiles; t += GROUP) {
-      const parts = Array.from({ length: Math.min(GROUP, track.tiles - t) }, (_, i) => t + i).filter((i) => !track.bare(i)).map((i) => ribbon(track, base, i, 25, 20, undefined, track.slabs && (i + 1) * ROWS * track.step > track.slabs.from && i * ROWS * track.step < track.slabs.to ? .06 : 0));
+      const parts = Array.from({ length: Math.min(GROUP, track.tiles - t) }, (_, i) => t + i).filter((i) => !track.bare(i)).map((i) => ribbon(soil, base, i, 25, 20, undefined, track.slabs && (i + 1) * ROWS * track.step > track.slabs.from && i * ROWS * track.step < track.slabs.to ? .06 : 0));
       const mesh = new THREE.Mesh(mergeGeometries(parts), far);
       mesh.receiveShadow = true;
       this.group.add(mesh);
@@ -67,7 +67,7 @@ export class SoilGround {
   }
 
   private build(tile: number, c: Chunk, level: number): THREE.Mesh {
-    const step = LEVELS[level], geo = ribbon(this.soil.track, this.base, tile, step, Math.min(step, 10), this.index[level]);
+    const step = LEVELS[level], geo = ribbon(this.soil, this.base, tile, step, Math.min(step, 10), this.index[level]);
     this.index[level] ??= geo.index!;
     const mesh = c.levels[level] = new THREE.Mesh(geo, this.material);
     mesh.receiveShadow = true;
@@ -121,7 +121,7 @@ export class SoilGround {
 }
 
 /** One tile of plain road surface; the vertex shader adds the soil. Skirts close the seams between levels. */
-function ribbon(track: Track, base: Height, tile: number, step: number, wide: number, index?: THREE.BufferAttribute, sunk = 0): THREE.BufferGeometry {
+export function ribbon({ track, puddles }: Soil, base: Height, tile: number, step: number, wide: number, index?: THREE.BufferAttribute, sunk = 0): THREE.BufferGeometry {
   const nl = Math.round(NL / wide), ns = ROWS / step | 0, rows = ns + (ROWS % step ? 2 : 1);
   const n = nl + 1, count = n * (rows + 2), first = tile * ROWS, slot = tile % track.ring * ROWS, all = track.ring * ROWS;
   const position = new Float32Array(3 * count), up = new Float32Array(3 * count), along = new Float32Array(3 * count), spot = new Float32Array(4 * count), way = new Float32Array(3 * count), uv = new Float32Array(2 * count);
@@ -144,7 +144,7 @@ function ribbon(track: Track, base: Height, tile: number, step: number, wide: nu
       const q = Math.min((l + HALF) / SLOPE, lots - 1.001), a = Math.floor(q), t = q - a;
       const dx = slopes[2 * a] * (1 - t) + slopes[2 * a + 2] * t, dz = slopes[2 * a + 1] * (1 - t) + slopes[2 * a + 3] * t, m = Math.sqrt(dx * dx + 1 + dz * dz);
       up[k3] = -dx / m; up[k3 + 1] = 1 / m; up[k3 + 2] = -dz / m;
-      along[k3] = f.tx; along[k3 + 2] = f.tz;
+      along[k3] = f.tx; along[k3 + 1] = puddles.at(s, l); along[k3 + 2] = f.tz;
       // where a fork goes on into its own map the soil keeps its look up to the rim
       spot[k4] = i === 0 || i === nl ? rim : low; spot[k4 + 1] = Math.min(Math.abs(l), 5.5 + 2 * Math.max(0, edge)); spot[k4 + 2] = track.margin(s, l); spot[k4 + 3] = earth;
       way[k3] = s; way[k3 + 1] = l; way[k3 + 2] = track.verge(s, l);

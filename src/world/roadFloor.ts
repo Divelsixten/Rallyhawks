@@ -1,5 +1,6 @@
 // What lies and grows on the soil: stones in four sizes, low plants, cones, twigs and roots. soilMaker.ts strews them.
 // Everything stands on the living height map in the vertex shader, so it sinks and lifts with the ground.
+import { soaking } from '../look/wetLook';
 import * as THREE from 'three/webgpu';
 import {
   attribute, cameraViewMatrix, cos, float, mix, normalize, positionGeometry, sin, smoothstep, step, varying, vec2, vec3, vec4,
@@ -328,7 +329,7 @@ export class RoadFloor {
   constructor(private readonly soil: Soil, private readonly base: (x: number, z: number) => number, boulders: Boulders) {
     this.group.name = 'road-floor';
     const r = mulberry32(90210);
-    this.green = plantMaterial(soil);
+    this.green = soaking(plantMaterial(soil));
     this.shapes = {
       ...Object.fromEntries(Object.entries(PLANTS).map(([name, make]) => [name, [make(r), make(r)]])),
       litter: [mergeGeometries([stick(r, .34, .0055, .06, 5, 4), stick(r, .16, .0035, .04, 4, 3).translate(.07, 0, .05)]), stick(r, .22, .004, .05, 4, 4), cone(r)],
@@ -364,7 +365,7 @@ export class RoadFloor {
     const all = (kinds: number[], level: number) => kinds.map((k) => model(k, level)), { worn, broken } = getQuarry().sorts;
     return this.stones ??= {
       shapes: { chips: all(worn, 3), grit: all(worn, 2), cobble: all(worn, 1), rock: all(broken, 1) }, plainShapes: { chips: all(worn, 3), grit: all(worn, 3), cobble: all(worn, 2), rock: all(broken, 2) },
-      fine: stoneMaterial(this.soil, false), plain: stoneMaterial(this.soil, true),
+      fine: soaking(stoneMaterial(this.soil, false)), plain: soaking(stoneMaterial(this.soil, true)),
     };
   }
 

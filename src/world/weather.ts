@@ -1,7 +1,7 @@
 // The weather: which one is chosen, and what the air and the ground are like at this moment. Everybody reads it from here,
 // the picture through `weatherU`, the simulation through `weather`. The air turns within seconds, the ground takes longer:
 // it gets wet, puddles fill, and all of it dries again when the rain is over.
-import { uniform } from 'three/tsl';
+import { uniform } from '../look/shared'; // the objects of steady.ts only get the shared ones in every frame
 
 export type WeatherKind = 'clear' | 'cloudy' | 'fog' | 'rain' | 'storm';
 export const WEATHERS: readonly WeatherKind[] = ['clear', 'cloudy', 'fog', 'rain', 'storm'];

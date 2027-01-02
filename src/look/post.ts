@@ -20,6 +20,7 @@ import { fsr1 } from 'three/examples/jsm/tsl/display/FSR1Node.js';
 import { getViewPosition } from 'three/tsl';
 import { fogPixel } from './fog';
 import { createLensDirtTexture } from './lensDirt';
+import { wetLight } from './wetLight';
 import { toCar } from './carSpace';
 import { lampLight } from './lamps';
 
@@ -49,6 +50,8 @@ export interface PostQuality {
   scale: number;
   /** Steps of the light shafts towards the sun, 0 = none. */
   shaftTaps: number;
+  /** Steps of the search for what wet ground and puddles mirror; 0 = only the sky and the car. */
+  mirrorSteps?: number;
   /** Height fog once per pixel in this chain instead of per vertex in every material (fog.ts). */
   postFog: boolean;
 }
@@ -81,6 +84,8 @@ export const postU = {
   projInverse: uniform(new THREE.Matrix4()),
   camWorld: uniform(new THREE.Matrix4()),
   camPos: uniform(new THREE.Vector3()),
+  /** World to clip space. */
+  toScreen: uniform(new THREE.Matrix4()),
   // light shafts: where the sun stands on the screen, and how strongly it shines into the lens
   sunAt: uniform(new THREE.Vector2(.5, .8)),
   shafts: uniform(0),
@@ -241,6 +246,9 @@ export class Post {
       hdr = mix(hdr, blurred.rgb, smoothstep(0.6, 2.0, r)) as V3;
     }
 
+    // ---- what puddles and wet ground mirror
+    hdr = wetLight(hdr, colour, depth, worldAt(uv() as unknown as V2).xyz as unknown as V3, quality.mirrorSteps ?? 0, !quality.postFog);
+
     // ---- height fog per pixel (low quality; otherwise the materials fog per vertex). After the DOF
     // gather, with the centre pixel's depth: the blurred far ground has nearly one fog value anyway.
     if (quality.postFog) {
@@ -359,6 +367,7 @@ export class Post {
     const cam = this.camera;
     postU.projInverse.value.copy(cam.projectionMatrixInverse);
     postU.camWorld.value.copy(cam.matrixWorld);
+    postU.toScreen.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     postU.camPos.value.setFromMatrixPosition(cam.matrixWorld);
     postU.near.value = cam.near;
     postU.far.value = cam.far;
