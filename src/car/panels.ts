@@ -7,25 +7,14 @@ import * as THREE from 'three/webgpu';
 import { events, type Pane } from '../game/events';
 import { Hinges, PANEL_NAMES, Tumble, type Hinge, type Motion, type PanelDoes, type PanelName } from '../game/hinges';
 import { Cutout } from './cutout';
+import { onShape, type CarShape } from './shape';
 
-/** What moves with each panel: whole pieces of these materials that lie within the box (min, max; the car's coordinates, m). */
-const DOOR = [-.535, .27, .5, .765, 1.325, 1], DOOR_PARTS = /^(carcass_2108R|outer|salon_[12])$/;
-const PIECES: Record<PanelName, { box: number[]; parts: RegExp; pane?: Pane }> = {
-  doorRight: { box: DOOR, parts: DOOR_PARTS, pane: 'doorRight' },
-  doorLeft: { box: [DOOR[0], DOOR[1], -DOOR[5], DOOR[3], DOOR[4], -DOOR[2]], parts: DOOR_PARTS, pane: 'doorLeft' },
-  hatch: { box: [-1.9, .7, -.64, -1.14, 1.335, .64], parts: /^(carcass_2108R|outer|stickers|things)$/, pane: 'rear' },
-  bonnet: { box: [.9, .77, -.69, 1.73, .945, .69], parts: /^(carcass_2108R|outer|stickers)$/ },
-};
-/** What is glued to a pane and goes with it: the frames of the sliding windows, the writing on the rear window. */
-const GLUED: Partial<Record<PanelName, { parts: RegExp; box: number[] }>> = {
-  doorRight: { parts: /^salon_2$/, box: [-.2, .9, .6, .28, 1.13, .74] },
-  doorLeft: { parts: /^salon_2$/, box: [-.2, .9, -.74, .28, 1.13, -.6] },
-  hatch: { parts: /^stickers$/, box: [-1.4, 1.15, -.5, -1.18, 1.31, .5] },
-};
-/** Of the trim these heights belong to the doors; above are the pads of the roll cage. */
-const TRIM_TOP = .9;
+/** What moves with each panel, what of that is glued to its pane and goes with it, and up to which height the trim belongs to the doors. */
+let PIECES: CarShape['panels'], TRIM_TOP = 0;
+onShape((s) => { PIECES = s.panels; TRIM_TOP = s.trimTop; });
 /** Corners closer than this are the same one (m). */
-const WELD = .0012;
+let WELD = 0;
+onShape((s) => { WELD = s.weld; });
 /** A torn-off panel is not drawn beyond this (m). */
 const FAR = 220;
 
@@ -37,11 +26,11 @@ export function piecesWithin(whole: Uint32Array, at: Float32Array, box: readonly
     inside[i] = +(x >= box[0] && y >= box[1] && z >= box[2] && x <= box[3] && y <= box[4] && z <= box[5]);
   }
   // corners at the same spot are one; a piece that reaches outside is none of ours
-  const same = new Map<number, number>(), cell = (v: number) => Math.round(v / WELD) + 4096, up: number[] = [], foreign: boolean[] = [], weld = new Int32Array(count).fill(-1);
+  const same = new Map<number, number>(), cell = (v: number) => Math.round(v / WELD) + 16384, up: number[] = [], foreign: boolean[] = [], weld = new Int32Array(count).fill(-1);
   const top = (i: number) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
   const corner = (i: number) => {
     if (weld[i] >= 0) return weld[i];
-    const key = (cell(at[3 * i]) * 8192 + cell(at[3 * i + 1])) * 8192 + cell(at[3 * i + 2]);
+    const key = (cell(at[3 * i]) * 32768 + cell(at[3 * i + 1])) * 32768 + cell(at[3 * i + 2]);
     let k = same.get(key);
     if (k === undefined) { k = up.length; up.push(k); foreign.push(false); same.set(key, k); }
     return (weld[i] = k);
@@ -105,11 +94,11 @@ export class Panels {
       m.multiplyMatrices(toCar, from.matrixWorld);
       for (let i = 0; i < p.count; i++) v.fromBufferAttribute(p, i).applyMatrix4(m).toArray(at, 3 * i);
       for (const n of names) {
-        const box = [...PIECES[n].box];
+        const box: number[] = [...PIECES[n].box];
         if (slot === 'salon_1') box[4] = TRIM_TOP;
         const ours = piecesWithin(cutout.whole, at, box);
         cutout.mark(`panel:${n}`, (_a, _b, _c, t) => !!ours[t]);
-        const glued = GLUED[n]?.parts.test(slot) ? GLUED[n]!.box : null;
+        const { glued: stuck } = PIECES[n], glued = stuck?.parts.test(slot) ? stuck.box : null;
         if (glued) {
           const on = (i: number) => [0, 1, 2].every((k) => at[3 * i + k] >= glued[k] && at[3 * i + k] <= glued[k + 3]);
           cutout.mark(`glued:${n}`, (a, b, c, t) => !!ours[t] && on(a) && on(b) && on(c)).mark(`rest:${n}`, (a, b, c, t) => !!ours[t] && !(on(a) && on(b) && on(c)));

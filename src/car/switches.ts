@@ -7,6 +7,7 @@ import type { Lamp } from '../game/events';
 import type { N, V2, V3, V4 } from '../world/vegetation';
 import { lampU } from '../look/lamps';
 import { tailU } from '../look/wetLook';
+import { onShape, SHAPE } from './shape';
 import { loose } from './wipers';
 
 export type SwitchId = 'lights' | 'spots' | 'wipers' | 'washer' | 'hazard' | 'cabin' | 'horn';
@@ -15,20 +16,24 @@ interface Switch {
   label: string;
   key: string;
   /** Middle and half size of the part that moves (car coordinates: x ahead, y up, z right, m). */
-  at: [number, number, number]; size: [number, number];
+  at: readonly [number, number, number]; size: readonly [number, number];
   kind: 'rocker' | 'button' | 'none';
   /** Only on as long as it is pressed. */
   brief?: boolean;
 }
-export const SWITCHES: readonly Switch[] = [
-  { id: 'lights', label: 'Headlights', key: '1', at: [.585, .798, -.2045], size: [.0135, .0085], kind: 'rocker' },
-  { id: 'spots', label: 'Driving lamps', key: '2', at: [.585, .798, -.1675], size: [.0135, .0085], kind: 'rocker' },
-  { id: 'wipers', label: 'Wipers', key: '3', at: [.581, .783, -.029], size: [.014, .012], kind: 'button' },
-  { id: 'washer', label: 'Washer', key: '4', at: [.579, .7835, -.0715], size: [.0165, .0145], kind: 'button', brief: true },
-  { id: 'hazard', label: 'Hazard lights', key: '5', at: [.58, .781, .042], size: [.021, .017], kind: 'button' },
-  { id: 'cabin', label: 'Cabin light', key: '6', at: [.533, .6865, .0305], size: [.0145, .0085], kind: 'rocker' },
-  { id: 'horn', label: 'Horn', key: 'H', at: [.43, .826, -.351], size: [.035, .035], kind: 'none', brief: true },
+const KEYS: readonly Omit<Switch, 'at' | 'size'>[] = [
+  { id: 'lights', label: 'Headlights', key: '1', kind: 'rocker' },
+  { id: 'spots', label: 'Driving lamps', key: '2', kind: 'rocker' },
+  { id: 'wipers', label: 'Wipers', key: '3', kind: 'button' },
+  { id: 'washer', label: 'Washer', key: '4', kind: 'button', brief: true },
+  { id: 'hazard', label: 'Hazard lights', key: '5', kind: 'button' },
+  { id: 'cabin', label: 'Cabin light', key: '6', kind: 'rocker' },
+  { id: 'horn', label: 'Horn', key: 'H', kind: 'none', brief: true },
 ];
+export let SWITCHES: readonly Switch[];
+/** The dashboard leans back. */
+let LEAN = 0;
+onShape((s) => { SWITCHES = KEYS.map((k) => ({ ...k, ...s.switches[k.id] })); LEAN = s.dashLean; });
 
 type Colour = readonly [number, number, number];
 const GREEN: Colour = [.1, 1.6, .25], RED: Colour = [2, .07, .04], BLUE: Colour = [.12, .5, 2.4], AMBER: Colour = [1.9, .95, .08], PALE: Colour = [.55, .6, .42];
@@ -36,8 +41,6 @@ const GREEN: Colour = [.1, 1.6, .25], RED: Colour = [2, .07, .04], BLUE: Colour 
 const SIGNALS = ['left', 'damage', 'spots', 'lights', 'wipers', 'brake', 'washer', 'right', 'cabin'] as const;
 type Signal = typeof SIGNALS[number];
 const SHINE: Record<Signal, Colour> = { left: GREEN, damage: RED, spots: BLUE, lights: GREEN, wipers: AMBER, brake: RED, washer: BLUE, right: GREEN, cabin: AMBER };
-/** The dashboard leans back. */
-const LEAN = .26;
 /** Blinks per second. */
 const BLINK = 1.45;
 
@@ -151,15 +154,13 @@ const LIGHT: Record<Kind, { shine: Colour; halo: number }> = {
   head: { shine: [3.4, 3, 2.3], halo: .46 }, spotTop: { shine: [3.6, 3.2, 2.4], halo: .26 }, spotLow: { shine: [3.6, 3.2, 2.4], halo: .26 }, fog: { shine: [3.2, 1.9, .35], halo: .2 }, turnFront: { shine: [3, 1.15, .1], halo: .2 },
   tail: { shine: [2.6, .1, .05], halo: .2 }, turnRear: { shine: [2.8, 1, .08], halo: .2 }, reverse: { shine: [2, 1.95, 1.8], halo: .16 },
 };
-/** Which lamp a piece of lens belongs to; the lenses of the model are separate pieces. */
-export function lampOf(mesh: string, y: number, z: number): Kind | null {
-  const side = Math.abs(z);
-  if (/outer_glass_FRONT/.test(mesh)) return side < .6 ? 'head' : 'turnFront';
-  if (/inner_glass_REAR/.test(mesh)) return side > .605 ? 'turnRear' : side > .39 && side < .526 && y < .632 ? 'reverse' : 'tail';
-  return null;
+/** Which lamp a piece of lens belongs to. */
+export const lampOf = (mesh: string, y: number, z: number): Kind | null => SHAPE.lensAt(mesh, y, z);
+/** The bounds of one triangle, like those of a loose piece. */
+function corners(at: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, whole: Uint32Array, t: number, m: THREE.Matrix4): number[] {
+  const box = new THREE.Box3().setFromPoints([0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(at, whole[t + k]).applyMatrix4(m)));
+  return [box.min.x, box.max.x, box.min.y, box.max.y, box.min.z, box.max.z];
 }
-/** The round lamps before the bumper and the yellow ones in it, and their half sizes up and across (m). */
-const EXTRA: [Kind, number, number, number, number, number][] = [['spotTop', 2.076, .5815, .1935, .066, .066], ['spotLow', 2.073, .392, .2945, .066, .066], ['fog', 1.936, .365, .5105, .037, .081]];
 
 interface Lit { kind: Kind; side: -1 | 1; from: number; to: number; now: number; strewn: number }
 interface Bulb { sign: boolean; from: number; lit: () => boolean; shine: Colour; now: number; strewn: number }
@@ -229,9 +230,10 @@ export class Switches {
       index.push(from, from + 1, from + 2, from, from + 2, from + 3);
       this.bulbs.push({ sign: !sharp, from, lit, shine, now: -1, strewn: 0 });
     };
-    SIGNALS.forEach((s, i) => add(.5945, .8715, -.085 + i * .0212, .021, .021, 1, SHINE[s], () => this.board.signal(s, this.pedals)));
+    const [x, y, z] = SHAPE.signals;
+    SIGNALS.forEach((s, i) => add(x, y, z + i * .0212, .021, .021, 1, SHINE[s], () => this.board.signal(s, this.pedals)));
     // the signs on the switches light up
-    for (const s of SWITCHES) if (s.kind !== 'none') add(s.at[0] - .0165, s.at[1], s.at[2], s.size[0] * 1.15, s.size[1] * 1.15, 0, s.id === 'hazard' ? RED : PALE, () => s.id === 'hazard' ? this.board.signal('left', this.pedals) && this.board.on.hazard : s.id === 'wipers' ? this.board.wiping : this.board.on[s.id]);
+    for (const s of SWITCHES) if (s.kind !== 'none') add(s.at[0] - SHAPE.proud, s.at[1], s.at[2], s.size[0] * 1.15, s.size[1] * 1.15, 0, s.id === 'hazard' ? RED : PALE, () => s.id === 'hazard' ? this.board.signal('left', this.pedals) && this.board.on.hazard : s.id === 'wipers' ? this.board.wiping : this.board.on[s.id]);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('aOut', new THREE.Float32BufferAttribute(uv, 3));
@@ -257,9 +259,9 @@ export class Switches {
       const name = (mesh.material as THREE.Material).name, at = mesh.geometry.getAttribute('position'), normal = mesh.geometry.getAttribute('normal'), { of, whole } = loose(mesh);
       turn.getNormalMatrix(mesh.matrixWorld);
       for (let t = 0; t < whole.length; t += 3) {
-        const b = of(whole[t]).box, z = (b[4] + b[5]) / 2, kind = lampOf(name, (b[2] + b[3]) / 2, z);
+        const b = SHAPE.lensPieces ? of(whole[t]).box : corners(at, whole, t, mesh.matrixWorld), z = (b[4] + b[5]) / 2, kind = lampOf(name, (b[2] + b[3]) / 2, z);
         if (!kind) continue;
-        const q = group(kind, z < 0 ? -1 : 1, kind === 'tail' ? z.toFixed(2) + b[2].toFixed(2) : '');
+        const q = group(kind, z < 0 ? -1 : 1, kind === 'tail' && SHAPE.lensPieces ? z.toFixed(2) + b[2].toFixed(2) : '');
         for (let k = 0; k < 3; k++) {
           const i = whole[t + k];
           p.fromBufferAttribute(at, i).applyMatrix4(mesh.matrixWorld);
@@ -270,15 +272,15 @@ export class Switches {
         }
       }
     }
-    for (const side of [-1, 1] as const) EXTRA.forEach(([kind, x, y, z, high, wide]) => {
+    for (const side of [-1, 1] as const) SHAPE.extra.forEach(([kind, x, y, z, high, wide]) => {
       const q = group(kind, side), round = 20;
       for (let i = 0; i < round; i++) for (const [r, a] of [[0, i], [1, i], [1, i + 1]]) {
         // the yellow ones are square
-        const t = a / round * 2 * Math.PI, c = Math.cos(t), s = Math.sin(t), fit = kind === 'fog' ? r / Math.max(Math.abs(c), Math.abs(s)) : r;
-        p.set(kind === 'fog' ? x : x + (r ? -.012 : .004), y + fit * high * s, side * z + fit * wide * c);
+        const t = a / round * 2 * Math.PI, c = Math.cos(t), s = Math.sin(t), square = kind === 'fog' || kind === 'reverse', fit = square ? r / Math.max(Math.abs(c), Math.abs(s)) : r;
+        p.set(square ? x : x + (r ? -.012 : .004), y + fit * high * s, side * z + fit * wide * c);
         q.box.expandByPoint(p);
         q.pos.push(...p.toArray());
-        q.nor.push(1, 0, 0);
+        q.nor.push(Math.sign(x), 0, 0);
       }
     });
     for (const q of groups.values()) {

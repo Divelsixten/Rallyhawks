@@ -13,6 +13,8 @@ import { U } from '../look/uniforms';
 import { weatherU } from '../world/weather';
 import type { N, V2, V3, V4 } from '../world/vegetation';
 import { beadMap, BEADS } from './beads';
+import { SHAPE } from './shape';
+import { STRIP } from './windscreen';
 import { COLS, FIRST, FRAMES, Glass, HEIGHT, LEFT, MOST, REAR, RIGHT, ROWS, SCREEN, type RainDrops } from './rainDrops';
 
 const sheetMap = new THREE.DataTexture(new Uint8Array(COLS * HEIGHT * 2), COLS, HEIGHT, THREE.RGFormat);
@@ -86,7 +88,7 @@ export class DropCards {
 
     const drop = attribute('aDrop', 'vec4') as unknown as V4, shape = attribute('aShape', 'vec4') as unknown as V4, sheet = shape.w.floor() as unknown as N;
     const is = (s: number): N => step(Math.abs(s) - .5, sheet).mul(step(sheet, s + .5)) as unknown as N, pick = (of: (s: number) => readonly number[]): V3 => [0, 1, 2, 3].reduce((sum, s) => sum.add(vec3(...(of(s) as [number, number, number])).mul(is(s))), vec3(0) as unknown as V3) as unknown as V3;
-    const right = pick((s) => FRAMES[s].right), up = pick((s) => s === LEFT ? [0, .92, .38] : s === RIGHT ? [0, .92, -.38] : FRAMES[s].up), out = pick((s) => s === SCREEN ? [.576, .817, 0] : s === LEFT ? [0, .38, -.92] : s === RIGHT ? [0, .38, .92] : [-.54, .84, 0]);
+    const [high, lean] = SHAPE.lean, right = pick((s) => FRAMES[s].right), up = pick((s) => s === LEFT ? [0, high, lean] : s === RIGHT ? [0, high, -lean] : FRAMES[s].up), out = pick((s) => s === SCREEN ? [FRAMES[s].up[1], -FRAMES[s].up[0], 0] : s === LEFT ? [0, lean, -high] : s === RIGHT ? [0, lean, high] : [-FRAMES[s].up[1], FRAMES[s].up[0], 0]);
     const long = length(shape.xy).toVar() as unknown as N, c = mix(vec2(1, 0), shape.xy.div(max(long, 1e-4)), step(.001, long)) as unknown as V2, r = drop.w as unknown as N;
     const ahead = right.mul(c.x).add(up.mul(c.y)) as unknown as V3, aside = up.mul(c.x).sub(right.mul(c.y)) as unknown as V3;
     // along its way x runs from the tail to just before the head, in radii
@@ -132,7 +134,7 @@ export class DropCards {
       b[k] = Math.cos(d.way[i]) * long;
       b[k + 1] = Math.sin(d.way[i]) * long;
       b[k + 2] = d.seed[i];
-      b[k + 3] = s + (inside && s === SCREEN && d.v[i] > .474 ? .5 : 0);
+      b[k + 3] = s + (inside && s === SCREEN && d.v[i] > STRIP ? .5 : 0);
     }
     this.geometry.instanceCount = d.count;
     for (const q of [this.where, this.shape]) { q.clearUpdateRanges(); q.addUpdateRange(0, 4 * d.count); q.needsUpdate = true; }

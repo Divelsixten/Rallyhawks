@@ -17,6 +17,7 @@ export function refine(g) {
       const n = lerp(g.normal[a], g.normal[b]), l = Math.hypot(...n) || 1;
       g.normal.push(n.map((v) => v / l));
       g.uv.forEach((uv) => uv.push(lerp(uv[a], uv[b])));
+      g.kind?.push(g.kind[a]);
     }
     return middle.get(key);
   };
@@ -32,8 +33,9 @@ export function refine(g) {
   g.index = out;
 }
 
-/** What each piece (joined triangles) is made of, told by where it lies and how large it is. */
+/** What each piece (joined triangles) is made of, told by where it lies and how large it is; a cabin of our own says it itself (`g.kind`). */
 function kinds(name, group, g) {
+  if (g.kind) return g.kind;
   if (name === 'tubes' || name === 'carcass_inner') return g.position.map(() => PAINT);
   if (group === 'steering_wheel') return g.position.map(() => VELVET);
   const up = g.position.map((_, i) => i), root = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, seen = new Map();

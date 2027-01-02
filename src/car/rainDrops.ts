@@ -5,6 +5,7 @@
 // Two things come out of it for the graphics card (rainGlass.ts): the few hundred drops large enough to be seen as such,
 // and the sheet, a coarse map of how densely the fine ones stand everywhere else. Only numbers here, no drawing.
 import { mulberry32 } from '../world/relief';
+import { onShape } from './shape';
 import { BLADES, polar } from './wipers';
 
 /** The four sheets of glass: windscreen, left (z < 0), right, rear. */
@@ -13,14 +14,12 @@ export type XYZ = readonly [number, number, number];
 /** Where on the glass: `u` and `v` in metres along `right` and `up` from `low` (car coordinates); the map covers `wide` x `high` from (u0, v0). */
 export interface Frame { low: XYZ; right: XYZ; up: XYZ; u0: number; v0: number; wide: number; high: number }
 const dot = (a: XYZ, b: XYZ) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const SLOPE = 1 / Math.hypot(1.56, 1);
-/** The windscreen's is the one of the wipers; the rear window lies flat, 1.56 m along for 1 m up. */
-export const FRAMES: readonly Frame[] = [
-  { low: [.822, .941, 0], right: [0, 0, 1], up: [-.8174, .5761, 0], u0: -.7, v0: -.02, wide: 1.4, high: .7 },
-  { low: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], u0: -1.5, v0: .85, wide: 2.3, high: .5 },
-  { low: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], u0: -1.5, v0: .85, wide: 2.3, high: .5 },
-  { low: [-1.9, .825, 0], right: [0, 0, 1], up: [1.56 * SLOPE, SLOPE, 0], u0: -.7, v0: -.05, wide: 1.4, high: .9 },
-];
+/** The windscreen's is the one of the wipers. */
+export let FRAMES: readonly Frame[];
+onShape(({ screen, rear, sideFrom }) => {
+  const side: Frame = { low: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], u0: -1.5, v0: sideFrom, wide: 2.3, high: .5 };
+  FRAMES = [{ low: screen.low, right: [0, 0, 1], up: screen.up, u0: -.7, v0: -.02, wide: 1.4, high: .7 }, side, side, { low: rear.low, right: [0, 0, 1], up: rear.up, u0: -.7, v0: -.05, wide: 1.4, high: .9 }];
+});
 /** The map: one strip of rows for each sheet of glass, the windscreen's twice as fine. */
 export const COLS = 256, ROWS = [128, 64, 64, 64] as const, FIRST = [0, 128, 192, 256] as const, HEIGHT = 320;
 /** The glass itself, sampled: points per strip across and up. */

@@ -49,7 +49,7 @@ import type { Paddle } from './world/ripples';
 import { SURFACE_ROUGHNESS } from './camera/cameraRig';
 import { buildPlayground, WATER_Y, type DemMeta, type SteppeDem } from './world/playground';
 import type { CourseData } from './world/course';
-import { Dirt } from './car/dirt';
+import { Dirt, dirtU } from './car/dirt';
 import { rainU } from './car/rainGlass';
 import { SwitchControls } from './car/switches';
 import { showFilm, Wipers } from './car/wipers';
@@ -72,7 +72,7 @@ import { gloom } from './look/weatherLight';
 import { startPlaygroundAudio, type AudioHandle } from './audio';
 import { BootScreen } from './menu/bootScreen';
 import { MainMenu } from './menu/mainMenu';
-import { AVAILABLE_CARS, buildCarSummary, buildRouteSvg, loadPrefs, readOdoMeters, STAGES, type CarId, type LaunchConfig, type RouteSvgData } from './menu/prefs';
+import { AVAILABLE_CARS, buildCarSummary, buildRouteSvg, isCarId, loadPrefs, readOdoMeters, STAGES, type CarId, type LaunchConfig, type RouteSvgData } from './menu/prefs';
 import { WorkshopScene } from './menu/workshop';
 
 const params = new URLSearchParams(location.search);
@@ -93,7 +93,8 @@ async function main() {
   const initialWeather = firstWeather(params);
   weather.set(initialWeather, true);
   const prefs = loadPrefs();
-  if (params.get('car') === 'vaz2108') prefs.carId = 'vaz2108';
+  const asked = params.get('car');
+  if (isCarId(asked)) prefs.carId = asked;
 
   const qParam = params.get('quality');
   boot.setProgress(0.15, 'Zündung · Grafik-Engine wird gestartet…', 0.38);
@@ -220,6 +221,7 @@ async function runStage(
     model.setLivery(car.liveries[cfg.prefs.liveryIndex % car.liveries.length]);
   }
   scene.add(model.root);
+  dirtU.open.value = 1;
   const lean = new BodyLean(), dirt = new Dirt(), wipers = new Wipers();
   const [passenger, driver] = model.seat ? await Promise.all([Passenger.load(playground.course.points).catch((e) => (console.warn('passenger', e), null)), Driver.load().catch((e) => (console.warn('driver', e), null))]) : [null, null];
   for (const who of [passenger, driver]) if (who) model.board(who.root);

@@ -23,6 +23,7 @@ import { dirtyGlass, scratchedGlass } from './windscreen';
 import { rubber, stand, type Tyres } from './tyres';
 import type { Bent } from '../game/wheelDamage';
 import { Cutout } from './cutout';
+import { setShape, SHAPE } from './shape';
 import { Dents, refine } from './dents';
 import { Switches } from './switches';
 import { Jets, WiperArms } from './wipers';
@@ -64,25 +65,24 @@ export interface CarModel {
 }
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-/** How high the body stands over its drawn height (m), and the free space over the tyres front and rear. */
-const RIDE = .035, ROOM = { f: .115, r: .075 };
 /** Turns of the steering wheel per turn of the front wheels. */
 const STEERING_RATIO = 9;
 /** What the driver has around him (cabin.ts), and what else is shaded by the roof. */
 const SHADED = /^stickers$/, SHADE = .85, SEATS = /^(salon_\d|things)$/, CABIN = /^(salon_\d|things|tubes|carcass_inner)$/;
 /** Parts the road throws its dirt on. */
-const OUTSIDE = /^(carcass_2108R|carcass_2|outer|stickers|lights|frontlights|rearlights|wheels)$/;
+const OUTSIDE = /^(carcass_2108R|carcass_2|outer|chrome|badges|stickers|lights|frontlights|rearlights|wheels)$/;
 /** Parts with large flat triangles, which are split so that they can bend. */
 const PANELS = /^(carcass_2108R|outer|glass)$/;
 /** What may be stuck to a window and goes with it. */
 const DECALS = /^(stickers|outer|salon_2)$/;
 /** What lies inside the bent metal and gives way with it. */
-const BEHIND = /^(glass|(inn|out)er_glass_\w+|carcass_inner|salon_1|things|engine|suspention|tubes)$/;
+const BEHIND = /^(glass|(inn|out)er_glass_\w+|lamp_bulbs|carcass_inner|salon_1|things|engine|suspention|tubes)$/;
 /** Parts of a textured car that close its outline in the shadow maps; the rest would only cost triangles. */
-const CASTS = /^(carcass_2108R|carcass_2|outer|wheels|salon_[23]|tubes)$/;
+const CASTS = /^(chrome|carcass_2108R|carcass_2|outer|wheels|salon_[23]|tubes)$/;
 
 export async function loadCarModel(car: CarData): Promise<CarModel> {
-  const gltf = await loadGlb(loader, `assets/cars/${car.id}.glb`);
+  const [gltf, detail] = await Promise.all([loadGlb(loader, `assets/cars/${car.id}.glb`), loadCabinDetail().catch((e) => (console.warn('cabin detail', e), null))]);
+  setShape(car.id); // nothing may be waited for from here on: another car could come in between
   const root = new THREE.Group();
   root.name = car.id;
   root.add(gltf.scene);
@@ -163,7 +163,6 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       if ((o as THREE.Mesh).isMesh && CABIN.test(((o as THREE.Mesh).material as THREE.Material).name)) inside.push(o as THREE.Mesh);
       if ((o as THREE.Mesh).isMesh && ((o as THREE.Mesh).material as THREE.Material).name === 'glass') glass = o as THREE.Mesh;
     });
-    const detail = await loadCabinDetail().catch((e) => (console.warn('cabin detail', e), null));
     if (detail) dressCabin(inside, (m) => { let f: THREE.Object3D = m; while (f.parent && f !== steeringWheel && f !== root) f = f.parent; return f; }, detail, shell);
     const p = new THREE.Vector3(), hides = (g: THREE.BufferGeometry, i: number, m: THREE.Matrix4) => {
       p.fromBufferAttribute(g.attributes.position, i).applyMatrix4(m);
@@ -183,7 +182,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       shell.add(wipers.root, jets.mesh);
     }
     const panel = gltf.scene.getObjectByName('bodysalon_3') as THREE.Mesh | undefined, lenses: THREE.Mesh[] = [];
-    gltf.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && /(outer_glass_FRONT|inner_glass_REAR)/.test((m.material as THREE.Material).name)) lenses.push(m); });
+    gltf.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && /(outer_glass_(FRONT|REAR)|inner_glass_REAR)/.test((m.material as THREE.Material).name)) lenses.push(m); });
     if (panel) {
       switches = new Switches(panel, lenses);
       for (const m of [switches.cabin, switches.outside]) { m.position.y -= LOW; shell.add(m); }
@@ -236,6 +235,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     if (mirrors) dents?.add(mirrors, root, false, 1, true);
   }
 
+  const { ride, room } = SHAPE;
   let livery = car.liveries[0];
   let grime = 0;
   let dirtHex = '';
@@ -283,8 +283,8 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     lean(roll, pitch) {
       shell.rotation.set(roll, 0, pitch);
       // the arches ride on the tyres: where a wheel would come through the metal, the body is lifted instead
-      let lift = RIDE - sag;
-      WHEELS.forEach((k, i) => { const { x, z } = hubs[k].position; lift = Math.max(lift, squeezed[i] - ROOM[k[0] as 'f' | 'r'] + z * Math.sin(roll) - x * Math.sin(pitch)); });
+      let lift = ride - sag;
+      WHEELS.forEach((k, i) => { const { x, z } = hubs[k].position; lift = Math.max(lift, squeezed[i] - room[k[0] as 'f' | 'r'] + z * Math.sin(roll) - x * Math.sin(pitch)); });
       shell.position.y = LOW + lift;
     },
     pose(steer, state, tug = 0, tyres, bent) {

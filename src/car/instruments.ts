@@ -4,19 +4,12 @@ import * as THREE from 'three/webgpu';
 import { mix, texture, vec3 } from 'three/tsl';
 import { lampU } from '../look/lamps';
 import type { N, V3 } from '../world/vegetation';
+import { SHAPE, type Dial } from './shape';
 
 export interface CarState { kmh: number; rpm: number; load: number; gear: number; lap: number }
 
-interface Dial { name: string; at: [number, number, number]; r: number; from: number; to: number; step: number; minor: number; red?: [number, number]; unit: string }
-/** Centres (m, car coordinates) and radii as measured in the model. */
-const DIALS: Dial[] = [
-  { name: 'speed', at: [.5975, .8255, -.439], r: .0455, from: 0, to: 200, step: 20, minor: 4, unit: 'км/ч' },
-  { name: 'water', at: [.6035, .8625, -.3395], r: .0238, from: 40, to: 120, step: 20, minor: 2, red: [105, 120], unit: '°C' },
-  { name: 'revs', at: [.6025, .854, -.2565], r: .0332, from: 0, to: 80, step: 10, minor: 2, red: [70, 80], unit: '×100' },
-  { name: 'oil', at: [.6035, .8625, -.174], r: .0238, from: 0, to: 8, step: 2, minor: 2, red: [0, 1], unit: 'кг/см²' },
-];
-/** The panel leans back; needles start at half past seven and sweep three quarters of the circle. */
-const LEAN = .19, START = Math.PI * 1.25, SWEEP = Math.PI * 1.5;
+/** Needles start at half past seven and sweep three quarters of the circle. */
+const START = Math.PI * 1.25, SWEEP = Math.PI * 1.5;
 const FACE = 512, CREAM = '#e9e2c8', ORANGE = '#d8401f';
 
 /** A needle with some weight: it swings a little past what it shows. */
@@ -64,7 +57,8 @@ export class Instruments {
     };
     const red = new THREE.MeshStandardNodeMaterial({ color: 0xc2210c, roughness: .6, emissive: 0x5a0d02 }), black = new THREE.MeshStandardNodeMaterial({ color: 0x0b0b0b, roughness: .5 });
     red.emissiveNode = mix(vec3(.1, .004, .0006), vec3(.85, .07, .015), dash) as unknown as V3;
-    for (const dial of DIALS) {
+    const { dials, dialLean: LEAN } = SHAPE;
+    for (const dial of dials) {
       const g = new THREE.Group(), out = new THREE.Vector3(-Math.cos(LEAN), Math.sin(LEAN), 0), right = new THREE.Vector3(0, 0, 1);
       g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, new THREE.Vector3().crossVectors(out, right), out));
       g.position.fromArray(dial.at);
@@ -93,7 +87,8 @@ export class Instruments {
     const show = new THREE.MeshBasicNodeMaterial();
     show.colorNode = (texture(this.picture).rgb as unknown as V3).mul(mix(.8, .5, lampU.dark as unknown as N));
     const display = new THREE.Mesh(new THREE.PlaneGeometry(.074, .0216).rotateY(-Math.PI / 2), show);
-    display.position.set(.5872, .796, .181);
+    display.position.set(...SHAPE.display);
+    display.rotation.z = -SHAPE.displayLean;
     this.root.add(display);
     this.write('N', 0);
   }

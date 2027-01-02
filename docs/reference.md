@@ -22,6 +22,12 @@ One grid of 901 × 901 heights (2 m apart) feeds the mesh, the Rapier height fie
 
 The car is a textured Sketchfab model (`CREDITS.md`: non-commercial use only). `tools/convert/car.mjs` turns the download into `public/assets/cars/vaz2108.glb`: all parts stay, grouped by what moves together. Its size and wheel positions are in `public/data/cars/vaz2108.json`; `sounds_like` names the car whose engine recordings it uses. `?car=swift` shows the earlier test car.
 
+There are two of them; `AVAILABLE_CARS` in `src/menu/prefs.ts` lists them, `?car=fulvia` picks one. Whatever the code has to know about a car's shape (windows, wipers, lamps, dials, switches, hinges, seats, where the metal gives way) is in `src/car/shape.ts`, measured in the model. `setShape` is called once per loaded model, before it is taken apart; whoever keeps a copy of a number gets it by `onShape`.
+
+### The Lancia
+
+`tools/convert/fulvia.mjs` groups the parts of the download like those of the VAZ, straightens the front wheels and thins the mesh. The model has next to no interior, so `tools/convert/fulviaCabin.mjs` builds one: wooden fascia with dials, keys and warning lamps, console, pedals, seats, belts, door cards, roof lining, boot with a spare wheel, and an engine bay with the VAZ's engine at 85 %. It prints the numbers for `shape.ts`. The light in the cabin takes a minute and a half; `DARK=1` leaves it out while trying things. Paint and chrome mirror the sky (`gleam`, at the end of `dirty` in `src/car/dirt.ts`). `test/fulvia.test.ts` checks the numbers against the finished model and drives it: 850 kg, front drive, softer and less powerful than the VAZ.
+
 ### The VAZ
 
 Its values are the `vaz2108` block in `public/data/cars_tuning.json`: 880 kg, front drive with a tight differential, about 158 hp that arrive above 4500 rpm, soft springs with long travel and strong rebound damping. `test/vaz.test.ts` drives it on a flat plane and holds the character in place.

@@ -6,6 +6,7 @@
 // what is behind them. How far anything may move depends on the place (`give`): much at the nose and the tail, little at
 // the doors and next to nothing around wheels and people.
 import * as THREE from 'three/webgpu';
+import { SHAPE } from './shape';
 
 export interface Dent {
   /** The middle of the hit, and which way it pushed (length 1), in the car's coordinates at rest (m). */
@@ -55,15 +56,14 @@ function crumple(x: number, y: number): number {
 }
 /** A fold `half` metres either side of its edge. */
 const ridge = (v: number, half: number): number => { const t = Math.max(0, 1 - Math.abs(v - half) / half); return t > .9 ? .95 - (1 - t) ** 2 * 5 : t; };
-const AXLES = [1.225, -1.222], HUB = .291;
 
 /** How far the metal may be pushed at this place, in all (m). */
 export function give(x: number, y: number, z: number): number {
-  const side = Math.abs(z), nose = .015 + .34 * smooth(.72, 1.85, x), tail = .015 + .25 * smooth(-1.2, -1.8, x), flank = .015 + .1 * smooth(.56, .84, side) * (1 - smooth(1.05, 1.25, y)), roof = .015 + .055 * smooth(1.15, 1.33, y);
+  const { axles, hub, flank: [f0, f1], belt: [b0, b1], roof: [r0, r1] } = SHAPE, side = Math.abs(z), nose = .015 + .34 * smooth(.72, 1.85, x), tail = .015 + .25 * smooth(-1.2, -1.8, x), flank = .015 + .1 * smooth(f0, f1, side) * (1 - smooth(b0, b1, y)), roof = .015 + .055 * smooth(r0, r1, y);
   let most = Math.max(nose, tail, flank, roof);
   // the tyres need their room
-  for (const a of AXLES) {
-    const near = smooth(.3, .52, Math.hypot(x - a, y - HUB)), arch = smooth(.42, .56, side);
+  for (const a of axles) {
+    const near = smooth(.3, .52, Math.hypot(x - a, y - hub)), arch = smooth(.42, .56, side);
     most *= 1 - arch * (1 - near) * .85;
   }
   return most;

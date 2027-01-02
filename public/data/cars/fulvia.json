@@ -1,0 +1,62 @@
+{
+ "id": "fulvia",
+ "name": "Lancia Fulvia Rallye",
+ "group": "4",
+ "sounds_like": "pip",
+ "credit": "\"Lancia Fulvia rallye\" by Floppy (https://sketchfab.com/3d-models/lancia-fulvia-rallye-5f02ef9e0daf481aba8c8b51216c0a6b), CC BY-NC 4.0, cabin added and converted for the web",
+ "length_cm": 393,
+ "width_cm": 156,
+ "height_cm": 132,
+ "wheelbase_cm": 234.5,
+ "track_front_cm": 136.5,
+ "track_rear_cm": 129,
+ "wheel_radius_cm": 30.3,
+ "wheel_width_cm": 19,
+ "wheel_pos_cm": {
+  "fl": [
+   117.25,
+   -68.3,
+   30.3
+  ],
+  "fr": [
+   117.25,
+   68.3,
+   30.3
+  ],
+  "rl": [
+   -117.25,
+   -64.5,
+   30.3
+  ],
+  "rr": [
+   -117.25,
+   64.5,
+   30.3
+  ]
+ },
+ "headlight_pos_cm": [
+  [
+   186,
+   -50,
+   50
+  ],
+  [
+   186,
+   50,
+   50
+  ]
+ ],
+ "eye_cm": [
+  -14,
+  -34.3,
+  106
+ ],
+ "exhaust_pos_cm": [
+  [
+   -181,
+   -42,
+   26
+  ]
+ ],
+ "liveries": []
+}

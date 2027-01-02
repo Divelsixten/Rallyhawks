@@ -2,13 +2,15 @@
 // from damp earth, torn grass, water. Driving dries it, the ford washes it off. The numbers are here; how they look on
 // paint and tyres is further down, on the windows in windscreen.ts.
 import * as THREE from 'three/webgpu';
-import { attribute, cross, dFdx, dFdy, float, Fn, fwidth, If, materialColor, materialMetalness, materialNormal, materialRoughness, max, mix, normalize, saturate, select, smoothstep, step, texture, transformNormalToView, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { attribute, cameraWorldMatrix, cross, dFdx, dFdy, float, Fn, fwidth, If, materialColor, materialMetalness, materialNormal, materialRoughness, max, mix, normalize, positionView, pow, reflect, saturate, select, smoothstep, step, texture, transformNormalToView, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { uniform } from '../look/shared';
 import { U } from '../look/uniforms';
 import { puddleAt } from '../world/puddles';
 import { mulberry32, noise } from '../world/relief';
 import type { N, V2, V3, V4 } from '../world/vegetation';
+import { skyAt } from '../world/sky';
 import { weather } from '../world/weather';
+import { SHAPE } from './shape';
 import { beadMap } from './beads';
 
 /** How much of each, 0..1. */
@@ -139,7 +141,7 @@ export class Dirt {
 // ------------------------------------------------------------------ what the shaders read
 const four = () => uniform(new THREE.Vector4(0, 0, 0, 0));
 /** dust, mud, wet, grass of body, windows and tyres. */
-export const dirtU = { body: four(), glass: four(), tyres: [four(), four(), four(), four()], tone: uniform(DRY.clone()), run: uniform(0), /** big, lanes, stain, silt */ film: four(), smear: uniform(0), /** dust and mud in the dents, rust */ kept: uniform(new THREE.Vector3()), /** soak, rinse, run, slant */ shower: four() };
+export const dirtU = { /** 1 under the open sky, which smooth metal and lacquer mirror; 0 in the garage, which brings its own picture for that */ open: uniform(0), body: four(), glass: four(), tyres: [four(), four(), four(), four()], tone: uniform(DRY.clone()), run: uniform(0), /** big, lanes, stain, silt */ film: four(), smear: uniform(0), /** dust and mud in the dents, rust */ kept: uniform(new THREE.Vector3()), /** soak, rinse, run, slant */ shower: four() };
 
 function show(d: Dirt): void {
   const put = (u: { value: THREE.Vector4 }, c: Coat) => u.value.set(c.dust, c.mud, c.wet, c.grass);
@@ -384,7 +386,7 @@ export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, 
     const fan = max(behind(axles[0]), behind(axles[1])).mul(smoothstep(.3, 1, at.y).oneMinus()), tail = smoothstep(-1.55, -1.85, at.x).mul(float(1).sub(top));
     const nose = smoothstep(1.5, 1.8, at.x).mul(.3), reach = low.mul(.5).add(fan.mul(.55)).add(tail.mul(.6)).add(nose).add(.16).toVar() as unknown as N;
     // not in the cabin
-    const out = max(max(smoothstep(.6, .66, at.z.abs()), smoothstep(.36, .4, at.y).oneMinus()), max(max(smoothstep(.72, .8, at.x), smoothstep(-1.62, -1.7, at.x)), smoothstep(1.24, 1.28, at.y)));
+    const zone = SHAPE.outside, past = ([a, b]: readonly [number, number], v: N) => smoothstep(a, b, v), out = max(max(past(zone.side, at.z.abs() as unknown as N), smoothstep(.36, .4, at.y).oneMinus()), max(max(past(zone.nose, at.x as unknown as N), past(zone.tail, at.x as unknown as N)), past(zone.top, at.y as unknown as N)));
     const settled = top.mul(.3), streaks = (texture(map, vec2(uv.x.div(1.9), uv.y.div(.6))) as unknown as V4).y;
     face = vec2(top, side) as unknown as V2;
     rain = showered(uv, top as unknown as N, out as unknown as N, picture).toVar() as unknown as V4;
@@ -419,5 +421,12 @@ export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, 
     mat.colorNode = (mat.colorNode as unknown as V3).mul(rain.z.mul(.2).add(rain.y.mul(.42)).oneMinus()).add((U.skyColor as unknown as V3).mul(point).mul(.9));
   }
   mat.roughnessNode = rain ? mix(gloss, float(.07), rain.z.mul(.85)) : gloss;
+  // chrome and lacquer live from what they mirror: the sky, and below it the ground
+  if (SHAPE.gleam) {
+    const eye = normalize(positionView as unknown as V3).negate() as unknown as V3, n = (mat.normalNode ?? materialNormal) as unknown as V3, rim = pow(float(1).sub(saturate(n.dot(eye))), 4);
+    const ray = (cameraWorldMatrix.mul(vec4(reflect(eye.negate(), n), 0)) as unknown as V4).xyz.toVar() as unknown as V3, shiny = saturate(float(1).sub(gloss.mul(1.15))).mul(dirtU.open);
+    const share = mix(vec3(rim.mul(.45).add(.035)), tone.mul(.9), mat.metalnessNode as unknown as N);
+    mat.emissiveNode = mix(vec3(.11, .095, .06), skyAt(ray), smoothstep(-.12, .1, ray.y)).mul(share).mul(shiny);
+  }
   return mat;
 }

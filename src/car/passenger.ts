@@ -5,9 +5,12 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { loadGlb } from '../data';
 import { Tablet } from './tablet';
 import type { Point } from '../world/routeMap';
+import { onShape, type CarShape } from './shape';
 
-/** The seat in the car (m): front of its back, top of its cushion, middle; and his size against the model's 1.8 m. */
-const SEAT = { back: -.165, top: .435, z: .35 }, SIZE = .74;
+/** His size against the model's 1.8 m, and his seat in the car (m). */
+const SIZE = .74;
+let SEAT: CarShape['seat'];
+onShape((s) => { SEAT = s.seat; });
 /** Where each limb points in his seat: +z ahead of him, +x to his left, y up. */
 const POSE: [string, string, [number, number, number]][] = [
   ['Hips', 'Spine', [0, 1, -.16]],

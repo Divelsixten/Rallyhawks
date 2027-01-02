@@ -8,6 +8,7 @@ import { ON_CHANGE } from '../look/buffers';
 import { uniform } from '../look/shared';
 import { mulberry32 } from '../world/relief';
 import { Cutout } from './cutout';
+import { onShape, SHAPE, type CarShape } from './shape';
 
 export const LAMPS: readonly Lamp[] = ['frontLeft', 'frontRight', 'rearLeft', 'rearRight', 'extraLeftTop', 'extraRightTop', 'extraLeftLow', 'extraRightLow', 'fogLeft', 'fogRight'];
 
@@ -29,7 +30,7 @@ export const lampGlassU = { left: four(), right: four(), extra: four() };
 /** Which lamp a triangle belongs to, by its corners in the car's own coordinates. `loose`: the mesh has other parts than lamp glass as well. */
 function lampAt(p: readonly THREE.Vector3[], loose: boolean): Lamp | null {
   const z = (p[0].z + p[1].z + p[2].z) / 3, y = (p[0].y + p[1].y + p[2].y) / 3, left = z < 0;
-  if (!loose) return p[0].x > 0 ? (left ? 'frontLeft' : 'frontRight') : left ? 'rearLeft' : 'rearRight';
+  if (!loose) return SHAPE.lampAt(p[0].x, y, z);
   if (p.every((v) => v.x > 2.055 && BOWLS.some(([cy, cz]) => Math.hypot(v.y - cy, v.z - cz) < .0708))) return y > .485 ? (left ? 'extraLeftTop' : 'extraRightTop') : left ? 'extraLeftLow' : 'extraRightLow';
   if (p.every((v) => Math.abs(v.x - 1.932) < .006 && Math.abs(Math.abs(v.z) - .51) < .083 && Math.abs(v.y - .365) < .037)) return left ? 'fogLeft' : 'fogRight';
   return null;
@@ -40,7 +41,9 @@ type Flat = readonly [z: number, y: number];
 /** A piece of glass between two cracks and two arcs, in the plane across the car. */
 export interface Piece { corners: Flat[]; mid: Flat; tilt: THREE.Vector3; back: number; /** Which of its sides show as a crack. */ open: boolean[] }
 /** The four round lamps in front: a bowl behind the glass, seen once there is a hole in it. Middle (m) and where its rim is. */
-const BOWLS = [[.58, -.195], [.58, .195], [.39, -.295], [.39, .295]] as const, RIM = 2.05;
+const RIM = 2.05;
+let BOWLS: CarShape['bowls'];
+onShape((s) => { BOWLS = s.bowls; });
 const isBack = (v: THREE.Vector3) => v.x > RIM - .012 && v.x <= RIM + .006 && BOWLS.some(([y, z]) => Math.hypot(v.y - y, v.z - z) < .0708);
 
 interface Corner { v: THREE.Vector3; w: readonly [number, number, number] }
@@ -215,7 +218,8 @@ function clip(poly: Corner[], a: Flat, b: Flat, mid: Flat, gap: number): Corner[
 const EDGES = 6 * 500;
 
 /** The mirrors of the extra lamps, each with its bulb. */
-function bowls(): THREE.Mesh {
+function bowls(): THREE.Mesh | null {
+  if (!BOWLS.length) return null;
   const profile = [[.001, 0], [.014, .002], [.032, .012], [.05, .028], [.064, .046]].map(([r, x]) => new THREE.Vector2(r, x)), parts: THREE.BufferGeometry[] = [];
   for (const [y, z] of BOWLS) {
     // both turn round y at first, and then point ahead
@@ -253,7 +257,7 @@ export class LampGlass {
     this.edges.frustumCulled = false;
     this.edges.visible = false;
     this.group.name = 'lamp-shards';
-    this.group.add(...this.sources.map((s) => s.shards), this.edges, this.bowls);
+    this.group.add(...this.sources.map((s) => s.shards), this.edges, ...(this.bowls ? [this.bowls] : []));
   }
 
   /** A hit at `at` (car coordinates at rest). Hits add up. */
@@ -320,7 +324,7 @@ export class LampGlass {
     for (const a of lists) a.needsUpdate = true;
     for (const s of this.sources) {
       s.show(s.lamps.some((l) => this.broken.has(l)));
-      if (s.box.has('extraLeftTop')) s.bare((this.bowls.visible = s.lamps.some((l) => (this.broken.get(l)?.harm ?? 0) >= .4)));
+      if (this.bowls && s.box.has('extraLeftTop')) s.bare((this.bowls.visible = s.lamps.some((l) => (this.broken.get(l)?.harm ?? 0) >= .4)));
     }
     this.edges.visible = this.broken.size > 0;
     g.setDrawRange(0, this.edges.visible ? EDGES * LAMPS.length : 0);

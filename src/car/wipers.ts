@@ -11,6 +11,7 @@ import { U } from '../look/uniforms';
 import type { N, V2, V3 } from '../world/vegetation';
 import { Cutout } from './cutout';
 import type { Coat } from './dirt';
+import { onShape, SHAPE } from './shape';
 
 const DEG = Math.PI / 180;
 /**
@@ -18,11 +19,9 @@ const DEG = Math.PI / 180;
  * the rubber begins and ends, and its swing. The rubber passes `off` beside the axle and lies at `lie` when parked.
  */
 export interface Blade { u: number; v: number; from: number; to: number; off: number; lie: number; swing: number }
-/** As measured in the model; they swing until the tip is just below the upper edge. */
-export const BLADES: readonly [Blade, Blade] = [
-  { u: -.557, v: .02, from: .212, to: .667, off: .0785, lie: -2 * DEG, swing: 60 * DEG },
-  { u: .003, v: .02, from: .197, to: .613, off: .038, lie: 7.2 * DEG, swing: 68 * DEG },
-];
+/** The driver's blade and the other one. */
+export let BLADES: readonly [Blade, Blade];
+onShape((s) => { BLADES = s.blades; });
 /** Size of a blade's map, and how much glass it covers beyond the swing (rad) and beyond both ends of the rubber (m). */
 export const COLS = 96, ROWS = 64, MORE = 4.5 * DEG, INNER = .012, OUTER = .03;
 
@@ -163,7 +162,7 @@ export class Film {
     if (!this.live) this.start(g);
     const { places, wet, mud, smear, dust } = this;
     for (let i = 0; i < places.length; i++) {
-      const { u, v } = places[i], x = (Math.abs(u) - .31) / .2, y = (v - .36) / .13, hit = Math.max(0, 1 - x * x - y * y), runs = v < .36 ? Math.max(0, 1 - x * x * 1.6) * .55 : 0, much = Math.max(hit, runs) * strength;
+      const { u, v } = places[i], x = (Math.abs(u) - .31) / .2, y = (v - SHAPE.jets.to) / .13, hit = Math.max(0, 1 - x * x - y * y), runs = v < SHAPE.jets.to ? Math.max(0, 1 - x * x * 1.6) * .55 : 0, much = Math.max(hit, runs) * strength;
       if (!much) continue;
       wet[i] = Math.min(1, wet[i] + much * 3.2 * dt);
       const off = Math.exp(-much * .9 * dt);
@@ -353,19 +352,22 @@ export function showFilm(w: Wipers): void {
 
 // ------------------------------------------------------------------ the arms
 /** The plane `u` and `v` are measured in: its lower middle, the way up along the glass and out of it (car coordinates). */
-const LOW = new THREE.Vector3(.822, .941, 0), UP = new THREE.Vector3(-.559, .394, 0).normalize(), OUT = new THREE.Vector3(.394, .559, 0).normalize();
+const LOW = new THREE.Vector3(), UP = new THREE.Vector3(), OUT = new THREE.Vector3();
+onShape(({ screen: { low, up } }) => { LOW.set(...low); UP.set(...up); OUT.set(up[1], -up[0], 0); });
 
 /** How far the real glass stands out of that plane. Beyond its edges it goes on straight. */
 function bulge(glass: THREE.Mesh): (u: number, v: number) => number {
   const at = glass.geometry.getAttribute('position'), index = glass.geometry.index!, p = new THREE.Vector3(), list: number[][] = [];
   for (let t = 0; t < index.count; t += 3) {
-    const c: number[] = [];
+    const c: number[] = [], mid = [0, 0, 0];
     for (let k = 0; k < 3; k++) {
-      p.fromBufferAttribute(at, index.getX(t + k)).applyMatrix4(glass.matrixWorld).sub(LOW);
-      c.push(p.z, p.dot(UP), p.dot(OUT));
+      p.fromBufferAttribute(at, index.getX(t + k)).applyMatrix4(glass.matrixWorld);
+      p.toArray().forEach((v, i) => { mid[i] += v / 3; });
+      c.push(p.sub(LOW).z, p.dot(UP), p.dot(OUT));
     }
+    if (SHAPE.pane(mid[0], mid[1], mid[2]) !== 'windscreen') continue;
     // only the windscreen lies near this plane
-    if (Math.abs(c[2]) > .075 || Math.abs(c[5]) > .075 || Math.abs(c[8]) > .075 || Math.min(c[1], c[4], c[7]) < -.02 || Math.max(c[1], c[4], c[7]) > .7) continue;
+    if (Math.max(Math.abs(c[2]), Math.abs(c[5]), Math.abs(c[8])) > SHAPE.screen.deep || Math.min(c[1], c[4], c[7]) < -.02 || Math.max(c[1], c[4], c[7]) > .7) continue;
     const area = (c[3] - c[0]) * (c[7] - c[1]) - (c[6] - c[0]) * (c[4] - c[1]);
     if (Math.abs(area) > 1e-6) list.push([...c, area]);
   }
@@ -402,10 +404,10 @@ export function loose(mesh: THREE.Mesh): { of: (corner: number) => Loose; whole:
 
 /** Which triangles belong to which wiper: 0 none, 1 the driver's, 2 the other one. */
 function findWipers(mesh: THREE.Mesh): Uint8Array {
-  const { of, whole } = loose(mesh), out = new Uint8Array(whole.length / 3);
+  const { of, whole } = loose(mesh), out = new Uint8Array(whole.length / 3), { box: [a0, a1, b0, b1], first } = SHAPE.wipers;
   for (let t = 0; t < out.length; t++) {
     const [x0, x1, y0, y1, z0, z1] = of(whole[3 * t]).box;
-    if (x0 > .67 && x1 < .9 && y0 > .93 && y1 < 1.02) out[t] = (z0 + z1) / 2 < -.05 ? 1 : 2;
+    if (x0 > a0 && x1 < a1 && y0 > b0 && y1 < b1) out[t] = first((x0 + x1) / 2, (z0 + z1) / 2) ? 1 : 2;
   }
   return out;
 }
@@ -481,9 +483,9 @@ export class Jets {
   private readonly flow = uniform(0);
 
   constructor() {
-    const pos: number[] = [], along: number[] = [], index: number[] = [], PARTS = 12;
+    const pos: number[] = [], along: number[] = [], index: number[] = [], PARTS = 12, { from: [x, y, z], to: high } = SHAPE.jets;
     for (const side of [-1, 1]) for (const fan of [-1, 1]) for (const across of [0, 1]) {
-      const from = new THREE.Vector3(1.06, .914, side * .352), to = new THREE.Vector3(0, 0, side * .31 + fan * .085).add(LOW).addScaledVector(UP, .36 + fan * side * .03).addScaledVector(OUT, .03);
+      const from = new THREE.Vector3(x, y, side * z), to = new THREE.Vector3(0, 0, side * .31 + fan * .085).add(LOW).addScaledVector(UP, high + fan * side * .03).addScaledVector(OUT, .03);
       for (let i = 0; i <= PARTS; i++) {
         const t = i / PARTS, p = from.clone().lerp(to, t), w = .0015 + .011 * t * t, n = pos.length / 3;
         p.y += .2 * t * (1 - t);

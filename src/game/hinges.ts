@@ -4,6 +4,7 @@
 // Each panel is a weight on an arm. The things in a car feel gravity less the car's own acceleration, so a door swings
 // out in a bend, the hatch floats up in a jump and slams when the wheels are down again, without a rule for any of it.
 import { Quaternion, Vector3 } from 'three';
+import { SHAPE } from '../car/shape';
 import type { Panel, Side } from './events';
 
 export type PanelName = Panel;
@@ -33,24 +34,31 @@ export interface HingeSpec {
   flies: boolean;
 }
 
+type Rest = Omit<HingeSpec, 'pivot' | 'arm' | 'face' | 'spread'>;
 const v3 = (x: number, y: number, z: number) => new Vector3(x, y, z);
-const door = (out: 1 | -1): HingeSpec => ({
-  pivot: v3(.738, .6, out * .8), axis: v3(0, out, 0), arm: v3(-.6, 0, 0), face: v3(0, 0, out), spread: .46,
+const door = (out: 1 | -1): Rest => ({
+  axis: v3(0, out, 0),
   stop: 1.15, beyond: .7, drag: 1.1, rebound: .28, strut: 0, wind: .012, lift: 0, seal: 2, lock: 52, firm: 22, tears: true, flies: false,
 });
-export const HINGES: Record<PanelName, HingeSpec> = {
+/** How each one behaves; where it hangs depends on the car (car/shape.ts). */
+const MANNER: Record<PanelName, Rest> = {
   doorLeft: door(-1),
   doorRight: door(1),
   hatch: {
-    pivot: v3(-1.158, 1.316, 0), axis: v3(0, 0, -1), arm: v3(-.42, -.3, 0), face: v3(-.58, .81, 0).normalize(), spread: .34,
+    axis: v3(0, 0, -1),
     stop: 1.2, beyond: 0, drag: .9, rebound: .24, strut: 3.4, wind: .012, lift: 0, seal: .6, lock: 26, firm: 6, tears: false, flies: false,
   },
   // the catch under its front edge holds on, a hand's breadth and no more, until the wind has worn it out
   bonnet: {
-    pivot: v3(.915, .925, 0), axis: v3(0, 0, 1), arm: v3(.4, -.04, 0), face: v3(0, 1, 0), spread: .21,
+    axis: v3(0, 0, 1),
     stop: .062, beyond: .012, drag: 2, rebound: .35, strut: 0, wind: 0, lift: .021, seal: .5, lock: 28, firm: 6, tears: false, flies: true,
   },
 };
+
+function specOf(name: PanelName): HingeSpec {
+  const { pivot, arm, face, spread } = SHAPE.hinges[name];
+  return { ...MANNER[name], pivot: v3(...pivot), arm: v3(...arm), face: v3(...face), spread };
+}
 
 /** What the car does, in its own coordinates. */
 export interface Motion {
@@ -205,7 +213,7 @@ export class Hinges {
   /** Any of them loose and still there: nothing needs to be done otherwise. */
   busy = false;
 
-  constructor(private readonly tell: (h: Hinge, does: PanelDoes, strength: number) => void, specs = HINGES) {
+  constructor(private readonly tell: (h: Hinge, does: PanelDoes, strength: number) => void, specs = Object.fromEntries(PANEL_NAMES.map((n) => [n, specOf(n)])) as Record<PanelName, HingeSpec>) {
     this.all = Object.fromEntries(PANEL_NAMES.map((n) => [n, new Hinge(n, specs[n], (h, d, s) => { this.look(); this.tell(h, d, s); })])) as Record<PanelName, Hinge>;
   }
 

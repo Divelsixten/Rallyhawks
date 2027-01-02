@@ -2,11 +2,11 @@
 import type { CarData } from '../data';
 import type { WeatherKind } from '../world/weather';
 
-export type CarId = 'vaz2108';
+export type CarId = 'vaz2108' | 'fulvia';
 export type QualityPref = 'auto' | 'low' | 'medium' | 'high';
 export type TransmissionPref = 'auto' | 'manual';
 
-export const AVAILABLE_CARS: readonly CarId[] = ['vaz2108'];
+export const AVAILABLE_CARS: readonly CarId[] = ['vaz2108', 'fulvia'];
 
 export interface MenuPrefs {
   carId: CarId;
@@ -35,8 +35,8 @@ export const DEFAULT_PREFS: MenuPrefs = {
 const PREFS_KEY = 'rallyhawks.prefs';
 const ODO_KEY = 'rallyhawks.odo_m';
 
-function isCarId(v: unknown): v is CarId {
-  return v === 'vaz2108';
+export function isCarId(v: unknown): v is CarId {
+  return (AVAILABLE_CARS as readonly unknown[]).includes(v);
 }
 
 function isQuality(v: unknown): v is QualityPref {
@@ -176,6 +176,7 @@ export const CREDITS: readonly CreditGroup[] = [
     category: 'Fahrzeug & Cockpit',
     items: [
       { title: 'VAZ-2108 Rally (3D-Modell)', author: 'matthew0451 (Sketchfab)', license: 'CC BY-NC 4.0' },
+      { title: 'Lancia Fulvia Rallye (3D-Modell, Cockpit ergänzt)', author: 'Floppy (Sketchfab)', license: 'CC BY-NC 4.0' },
       { title: 'Halle „Garage / Warehouse“', author: 'Dogus ß ô â (Sketchfab)', license: 'CC BY 4.0' },
       { title: 'Werkzeugwagen und Reifen „Realistic Car Garage – Cinematic Automotive“', author: 'Sagar Modi (Sketchfab)', license: 'CC BY 4.0' },
       { title: 'Kabinen-Oberflächen (9 Scans)', author: 'Rob Tuytel, Rohit Seervi, Charlotte Baglioni, Dario Barresi, Dimitrios Savva, colormass, Rico Cilliers (Poly Haven)', license: 'CC0' },

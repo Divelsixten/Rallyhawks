@@ -298,7 +298,7 @@ export class MainMenu {
               </div>
             </div>
           ` : `
-            <p class="rh-footnote">Originale Team-Lackierung #13</p>
+            <p class="rh-footnote">Originale Team-Lackierung #${car.id === 'fulvia' ? 18 : 13}</p>
           `}
         </section>
 

@@ -5,6 +5,7 @@
 // than a tenth of its power (bent wheels, wheelDamage.ts, included) and pulls a little to one side.
 import { Quaternion, Vector3 } from 'three';
 import type { Struck } from '../sim/vehicle';
+import { SHAPE } from '../car/shape';
 import { events, type Lamp, type Pane, type Side } from './events';
 
 /** The car loses this much power at most, and its steering is never further off than this (share of full lock). */
@@ -14,15 +15,8 @@ const SOFT = 11;
 /** Hits on the same side within this time (s) are one crash. */
 const SAME = .35;
 
-/** Every window as a box in the car's coordinates (min, max), and the shock at which it gives way (km/h at the glass). */
-const PANES: Record<Pane, { box: number[]; most: number }> = {
-  windscreen: { box: [.26, .94, -.68, .82, 1.33, .68], most: 15 },
-  rear: { box: [-1.78, .89, -.59, -1.19, 1.3, .59], most: 25 },
-  doorLeft: { box: [-.43, .85, -.76, .54, 1.28, -.56], most: 42 },
-  doorRight: { box: [-.43, .85, .56, .54, 1.28, .76], most: 42 },
-  quarterLeft: { box: [-1.55, .84, -.74, -.58, 1.25, -.54], most: 38 },
-  quarterRight: { box: [-1.55, .84, .54, -.58, 1.25, .74], most: 38 },
-};
+/** The shock at which each window gives way (km/h at the glass). */
+const PANES: Record<Pane, number> = { windscreen: 15, rear: 25, doorLeft: 42, doorRight: 42, quarterLeft: 38, quarterRight: 38 };
 /** A windscreen that has taken this much (1 = all it can) works itself loose while the car is driven, from a fresh bad crack in about two minutes (s). */
 const LOOSE = .2, FALLS = 90;
 /** What the thing is made of: how deep it goes into the metal, how much paint it takes, and how wide the dent is at least (m). */
@@ -34,12 +28,8 @@ const MADE: Record<Struck, { deep: number; paint: number; wide: number }> = {
   iron: { deep: .75, paint: 1.3, wide: .3 },
   car: { deep: .6, paint: 1.35, wide: .35 }, // both give way, and door rubs against door
 };
-const LAMPS: Record<Lamp, number[]> = {
-  frontLeft: [1.85, .66, -.58], frontRight: [1.85, .66, .58], rearLeft: [-1.83, .63, -.58], rearRight: [-1.83, .63, .58],
-  extraLeftTop: [2.07, .58, -.19], extraRightTop: [2.07, .58, .19], extraLeftLow: [2.07, .39, -.29], extraRightLow: [2.07, .39, .29], fogLeft: [1.93, .37, -.51], fogRight: [1.93, .37, .51] };
+const LAMPS: readonly Lamp[] = ['frontLeft', 'frontRight', 'rearLeft', 'rearRight', 'extraLeftTop', 'extraRightTop', 'extraLeftLow', 'extraRightLow', 'fogLeft', 'fogRight'];
 const LAMP_BREAKS = 15;
-/** Along the windscreen from the bonnet to the roof. */
-const UP_THE_GLASS = new Vector3(-.559, .394, 0).normalize();
 const sat = (v: number) => Math.min(Math.max(v, 0), 1);
 
 export interface Hit {
@@ -60,9 +50,9 @@ interface Driven { position: Vector3; quaternion: Quaternion; velocity: Vector3 
 
 export class Damage {
   readonly glass: Record<Pane, 'whole' | 'cracked' | 'gone'> = { windscreen: 'whole', rear: 'whole', doorLeft: 'whole', doorRight: 'whole', quarterLeft: 'whole', quarterRight: 'whole' };
-  readonly lamps = Object.fromEntries(Object.keys(LAMPS).map((l) => [l, true])) as Record<Lamp, boolean>;
+  readonly lamps = Object.fromEntries(LAMPS.map((l) => [l, true])) as Record<Lamp, boolean>;
   /** How much each lamp has taken; from 1 on nothing is left to break. */
-  private readonly worn = Object.fromEntries(Object.keys(LAMPS).map((l) => [l, 0])) as Record<Lamp, number>;
+  private readonly worn = Object.fromEntries(LAMPS.map((l) => [l, 0])) as Record<Lamp, number>;
   /** The same for the windows. */
   private readonly strain = Object.fromEntries(Object.keys(PANES).map((p) => [p, 0])) as Record<Pane, number>;
   private car: Driven | null = null;
@@ -90,7 +80,7 @@ export class Damage {
 
   /** The windscreen drops out of its frame. */
   private fall(force: number, pos?: Vector3): void {
-    const at = new Vector3(.55, 1.13, 0);
+    const b = SHAPE.panes.windscreen, at = new Vector3((b[0] + b[3]) / 2, (b[1] + b[4]) / 2, 0);
     this.glass.windscreen = 'gone';
     events.emit('glass', { pane: 'windscreen', gone: true, force, pos: this.car ? at.clone().applyQuaternion(this.car.quaternion).add(this.car.position) : pos ?? at.clone(), at });
   }
@@ -122,7 +112,7 @@ export class Damage {
   private shock(h: Hit, kmh: number): void {
     const p = new Vector3();
     for (const pane of Object.keys(PANES) as Pane[]) {
-      const { box: b, most } = PANES[pane];
+      const b = SHAPE.panes[pane], most = PANES[pane];
       if (this.glass[pane] === 'gone') continue;
       p.set(Math.min(Math.max(h.at.x, b[0]), b[3]), Math.min(Math.max(h.at.y, b[1]), b[4]), Math.min(Math.max(h.at.z, b[2]), b[5]));
       const felt = kmh * Math.exp(-p.distanceTo(h.at)) * (.88 + .24 * this.random());
@@ -134,12 +124,13 @@ export class Damage {
       if (screen && (this.strain[pane] += .1 + (felt - most) / 60) >= 1) { this.fall(force, h.pos); continue; }
       this.glass[pane] = screen ? 'cracked' : 'gone';
       // the frame twists and the glass gives way somewhere above its edge, not always at the same spot
-      if (screen) p.addScaledVector(UP_THE_GLASS, .06 + .3 * this.random()).z += (this.random() - .5) * .5;
+      if (screen) p.addScaledVector(new Vector3(...SHAPE.screen.up), .06 + .3 * this.random()).z += (this.random() - .5) * .5;
       events.emit('glass', { pane, gone: !screen, force, pos: h.pos, at: p.clone() });
     }
-    for (const lamp of Object.keys(LAMPS) as Lamp[]) {
-      if (this.worn[lamp] >= 1) continue;
-      p.fromArray(LAMPS[lamp]);
+    for (const lamp of LAMPS) {
+      const where = SHAPE.lamps[lamp];
+      if (!where || this.worn[lamp] >= 1) continue;
+      p.set(...where);
       const felt = kmh * Math.exp(-Math.max(0, p.distanceTo(h.at) - h.wide * .6) / .35);
       if (felt < LAMP_BREAKS) continue;
       const force = sat(.2 + (felt - LAMP_BREAKS) / 40);
@@ -190,13 +181,14 @@ export function fromCar(car: { position: Vector3; quaternion: Quaternion; veloci
   local = local.filter((p) => p.dot(dir) < front + .15);
   if (local.length) for (const p of local) at.addScaledVector(p, 1 / local.length); else at.copy(guess).sub(car.position).applyQuaternion(back);
   // the box that collides is a little smaller than the car
-  at.set(Math.min(Math.max(at.x * 1.03, -1.95), 2), Math.min(Math.max(at.y, .3), 1.37), Math.min(Math.max(at.z * 1.05, -.92), .92));
+  const { nose, tail, wide: skinned, high } = SHAPE.skin;
+  at.set(Math.min(Math.max(at.x * 1.03, tail - .05), nose + .05), Math.min(Math.max(at.y, .3), high), Math.min(Math.max(at.z * 1.05, -skinned - .04), skinned + .04));
   let wide = .2;
   for (const p of local) wide = Math.max(wide, Math.min(.95, Math.abs((p.x - at.x) * dir.z) + Math.abs((p.z - at.z) * dir.x)));
   // and out to the car's skin, against the push
   if (Math.abs(dir.y) < .6) {
     const flat = Math.hypot(dir.x, dir.z), x = Math.abs(dir.x) / flat, z = Math.abs(dir.z) / flat;
-    const far = Math.min(x > .05 ? (dir.x < 0 ? 1.95 - at.x : at.x + 1.9) / x : 9, z > .05 ? (dir.z < 0 ? .88 - at.z : at.z + .88) / z : 9);
+    const far = Math.min(x > .05 ? (dir.x < 0 ? nose - at.x : at.x - tail) / x : 9, z > .05 ? (dir.z < 0 ? skinned - at.z : at.z + skinned) / z : 9);
     if (far > 0) { at.x -= dir.x / flat * far; at.z -= dir.z / flat * far; }
   }
   const v = car.velocity, into = v.dot(normal), along = Math.sqrt(Math.max(0, v.lengthSq() - into * into)) * 3.6;

@@ -6,12 +6,14 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { loadGlb } from '../data';
 import { Cutout } from './cutout';
 import { Wobble } from './passenger';
+import { onShape } from './shape';
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /** His size against the model's 1.85 m, and where his hips are in the car (m). */
-const SIZE = .84, HIPS = v(-.055, .56, -.351);
+const SIZE = .84, HIPS = v(0, 0, 0);
 /** The steering wheel: its middle, its tilt, and the middle of its rim. */
-const WHEEL = { at: v(.439, .83, -.351), tilt: -.262, rim: .148 };
+const WHEEL = { at: v(0, 0, 0), tilt: 0, rim: 0 };
+onShape(({ hips, wheel }) => { HIPS.set(...hips); WHEEL.at.set(...wheel.at); WHEEL.tilt = wheel.tilt; WHEEL.rim = wheel.rim; });
 /** So far the hands go with the wheel (rad); beyond, the rim slides through them. */
 const HOLD = 1.45;
 /** Back against the seat (rad), and how far the shoulders come forward to the wheel (model units). */

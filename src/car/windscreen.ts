@@ -8,14 +8,14 @@ import { U } from '../look/uniforms';
 import { covers, DAMP_MUD, dirtU, DRY_MUD, splashes } from './dirt';
 import { fineRain, rainU } from './rainGlass';
 import { BLADES, filmAt, MORE, ROWS, spanOf, wipeU } from './wipers';
+import { onShape, SHAPE } from './shape';
 import type { N, V2, V3, V4 } from '../world/vegetation';
 
 /** Metres one repeat of the scratches covers. */
 const TILE = .42;
 /** Where the sun strip begins, up along the glass (m). */
-export const STRIP = .474;
-/** The wipers' axles (right of the middle, up along the glass) and the part of the circle their blades touch (m). */
-const WIPERS = BLADES.map((b) => [b.u, b.v, b.from, b.to] as const);
+export let STRIP = 0;
+onShape((s) => { STRIP = s.screen.strip; });
 
 /** red, green: which way a scratch runs, as cos and sin of twice its angle; blue: how deep it is. */
 function scratches(r: () => number): THREE.CanvasTexture {
@@ -48,7 +48,7 @@ export function panes(glass: THREE.Mesh, behind: number, inset: number): THREE.B
   glass.updateWorldMatrix(true, false);
   const from = glass.geometry, at = from.getAttribute('position'), index = from.index!, pos: number[] = [], uv: number[] = [], T: number[] = [], B: number[] = [], wiped: number[] = [], out: number[] = [];
   const p = [0, 1, 2].map(() => new THREE.Vector3()), n = new THREE.Vector3(), e = new THREE.Vector3(), mid = new THREE.Vector3(), t = new THREE.Vector3(), b = new THREE.Vector3(), seen = new Set<string>();
-  const low = new THREE.Vector3(.822, .941, 0);
+  const { screen, pane } = SHAPE, low = new THREE.Vector3(...screen.low);
   for (let i = 0; i < index.count; i += 3) {
     p.forEach((v, k) => v.fromBufferAttribute(at, index.getX(i + k)).applyMatrix4(glass.matrixWorld));
     mid.copy(p[0]).add(p[1]).add(p[2]).divideScalar(3);
@@ -56,8 +56,8 @@ export function panes(glass: THREE.Mesh, behind: number, inset: number): THREE.B
     const key = mid.toArray().map((v) => v.toFixed(3)).join(); // both sides of a pane may be there
     if (mid.x < behind || seen.has(key)) continue;
     seen.add(key);
-    const across = Math.abs(n.x) > Math.abs(n.z), front = across && mid.x > 0;
-    if (front) { t.set(0, 0, 1); b.set(-.559, .394, 0).normalize(); } else { t.set(across ? 0 : 1, 0, across ? 1 : 0); b.set(0, 1, 0); }
+    const front = pane(mid.x, mid.y, mid.z) === 'windscreen', across = front || Math.abs(n.x) > Math.abs(n.z);
+    if (front) { t.set(0, 0, 1); b.set(...screen.up); } else { t.set(across ? 0 : 1, 0, across ? 1 : 0); b.set(0, 1, 0); }
     e.set(-.1, .95, 0).sub(mid);
     if (e.dot(n) < 0) n.negate();
     for (const v of p) {
@@ -100,7 +100,7 @@ export function dirtyGlass(glass: THREE.Mesh): THREE.Mesh {
   const left = here.toVar() as unknown as V4, lines = grain.toVar() as unknown as N, mudHere = left.y.mul(2) as unknown as N, heap = mudHere.sub(1).max(0) as unknown as N;
   const keep = swept.mul(.9).oneMinus().toVar() as unknown as N;
   // more at the back and low down, like on the body
-  const rear = smoothstep(-1.1, -1.5, at.x), low = smoothstep(.85, 1.25, at.y).oneMinus(), reach = rear.mul(.45).add(low.mul(.35)).add(wiped.mul(.3)).add(.62).toVar() as unknown as N;
+  const rear = smoothstep(SHAPE.tail[0], SHAPE.tail[1], at.x), low = smoothstep(.85, 1.25, at.y).oneMinus(), reach = rear.mul(.45).add(low.mul(.35)).add(wiped.mul(.3)).add(.62).toVar() as unknown as N;
   const wet = left.w as unknown as N;
   // the wind drives big drops up the windscreen and back along the sides; on the tail, in its lee, they run down
   const film = dirtU.film as unknown as V4, tail = step(.6, (attribute('normal', 'vec3') as unknown as V3).x.negate()) as unknown as N, behind = varying(tail) as unknown as N, upright = max(wiped, behind) as unknown as N;
@@ -116,7 +116,7 @@ export function dirtyGlass(glass: THREE.Mesh): THREE.Mesh {
   // where a drop dried, its dirt is left along the rim, and a pale run behind those that moved
   const rim = smoothstep(.34, .4, still.z).mul(smoothstep(.43, .55, still.z).mul(.75).oneMinus()), stain = max(rim.mul(.65), streak.mul(smoothstep(.66, .84, trail).oneMinus()).mul(.55)).mul(film.z).mul(swept.mul(.7).oneMinus()).mul(wet.mul(1.4).min(1).oneMinus());
   // what the water took down lies along the lower edge, deepest in the corners
-  const foot = mix(mix(float(.85), float(.9), behind), q.x.mul(q.x).mul(.15).add(.013), wiped), corner = wiped.mul(smoothstep(.35, .66, q.x.abs())), deep = film.w.mul(corner.mul(.07).add(.035)).mul(cloud.y.add(trail.mul(.7)).add(.35));
+  const foot = mix(mix(float(SHAPE.glassFoot[0]), float(SHAPE.glassFoot[1]), behind), q.x.mul(q.x).mul(SHAPE.screen.foot[1]).add(SHAPE.screen.foot[0]), wiped), corner = wiped.mul(smoothstep(.35, .66, q.x.abs())), deep = film.w.mul(corner.mul(.07).add(.035)).mul(cloud.y.add(trail.mul(.7)).add(.35));
   const silt = smoothstep(.25, 1, q.y.sub(foot).div(deep.add(.001))).oneMinus().mul(smoothstep(0, .15, film.w)).mul(fine.y.mul(.5).add(.6)).min(.95);
   const smear = smoothstep(.22, .8, lines.add(left.z.mul(.5)).sub(.12)).mul(left.z).mul(.85);
   // a drop is bright at its foot and dark at its top, like a lens
@@ -157,7 +157,7 @@ export function scratchedGlass(glass: THREE.Mesh, r: () => number = Math.random)
   const one = texture(map, q.div(TILE)) as unknown as V4, two = texture(map, q.div(TILE * 1.7).add(vec2(.31, .77))) as unknown as V4;
   const flash = (s: V4) => pow(saturate(dot(s.xy.mul(2).sub(1), ray).negate()), 9).mul(s.z) as unknown as N;
   let shine = flash(one).add(flash(two).mul(.8)) as unknown as N, haze = one.z.mul(.5).add(two.z.mul(.3)) as unknown as N;
-  for (const [x, y, r0, r1] of WIPERS) {
+  for (const { u: x, v: y, from: r0, to: r1 } of BLADES) {
     const d = q.sub(vec2(x, y)) as unknown as V2, far = d.length(), on = smoothstep(r0, r0 + .015, far).mul(smoothstep(r1, r1 + .004, far).oneMinus()).mul(attribute('aWiped', 'float') as unknown as N);
     // grit under the blade draws whole circles; along one of them the scratch comes and goes
     const turn = d.x.div(max(d.y.abs(), .05)).atan().mul(.09), line = (texture(map, vec2(turn.add(x), far.mul(2.6))) as unknown as V4).z.add((texture(map, vec2(turn.mul(.4).add(.5), far.mul(5.1))) as unknown as V4).z.mul(.7));

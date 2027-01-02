@@ -18,17 +18,13 @@ import type { N, V2, V3, V4 } from '../world/vegetation';
 import { Cutout } from './cutout';
 import { LampGlass, type LampStage, type LampState } from './lampGlass';
 import { DRY_MUD, dirtU } from './dirt';
+import { onShape, SHAPE, type CarShape } from './shape';
 import { panes, STRIP } from './windscreen';
 
 export const PANES: readonly Pane[] = ['windscreen', 'rear', 'doorLeft', 'doorRight', 'quarterLeft', 'quarterRight'];
 
 /** Which window a point of the glass belongs to, in the car's own coordinates at rest (left: z < 0). */
-export function paneAt(x: number, y: number, z: number): Pane {
-  // windscreen and rear window are two sloping planes, the sides end a hand's breadth before them
-  if (x > .822 - 1.42 * (y - .941) - .1) return 'windscreen';
-  if (x < -1.3 - 1.56 * (1.21 - y) + .1 && Math.abs(z) < .6) return 'rear';
-  return x > -.5 ? (z < 0 ? 'doorLeft' : 'doorRight') : z < 0 ? 'quarterLeft' : 'quarterRight';
-}
+export const paneAt = (x: number, y: number, z: number): Pane => SHAPE.pane(x, y, z);
 
 // ------------------------------------------------------------------ cracks in laminated glass
 /** What the picture covers of the windscreen (m): `u` to the right from the middle, `v` up along the glass. */
@@ -36,7 +32,8 @@ const WIDE = 1.44, HIGH = .72, SIZE = [1536, 768] as const, PX = SIZE[0] / WIDE;
 /** White glass fills the alpha channel up to this; above it the bare film shows. */
 const MILK = .74;
 /** Where the driver looks through to see the road: cracks stay few and fine there, however hard the hit. */
-const SIGHT = { u: -.35, v: .25, wide: .29, high: .14 };
+let SIGHT: CarShape['sight'];
+onShape((s) => { SIGHT = s.sight; });
 /** 1 in the middle of the driver's view, 0 outside. */
 export const inSight = (u: number, v: number): number => Math.max(0, 1 - ((u - SIGHT.u) / SIGHT.wide) ** 2 - ((v - SIGHT.v) / SIGHT.high) ** 2);
 
@@ -297,7 +294,8 @@ function brokenMaterial(map: THREE.Texture): THREE.MeshBasicNodeMaterial {
 }
 
 /** Up along the windscreen from its lower edge, as in windscreen.ts. */
-const LOW = new THREE.Vector3(.822, .941, 0), UP = new THREE.Vector3(-.559, .394, 0).normalize();
+const LOW = new THREE.Vector3(), UP = new THREE.Vector3();
+onShape(({ screen }) => { LOW.set(...screen.low); UP.set(...screen.up); });
 
 export class Glazing {
   /** Cracks and crumbs; hidden while all glass is whole. */

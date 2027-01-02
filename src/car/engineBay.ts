@@ -5,15 +5,25 @@ import * as THREE from 'three/webgpu';
 import { attribute } from 'three/tsl';
 import { Cutout } from './cutout';
 import { piecesWithin } from './panels';
+import { onShape } from './shape';
 
 /** The pieces that hang on the mounts (the car's coordinates, m); the brake fluid between them is screwed to the bulkhead. */
-const BLOCK = [1.02, .28, -.45, 1.63, .9, .42], FLUID = [1.05, .6, -.37, 1.24, .83, -.15];
+let BLOCK: number[], FLUID: number[];
 /** It turns about the crankshaft, which lies across the car. */
-const MOUNT = new THREE.Vector3(1.45, .46, 0);
+const MOUNT = new THREE.Vector3();
 /** Most it leans under full power (rad), the springs of its mounts (rad/s) and their damping. */
 const LEAN = .026, STIFF = 34, DAMP = .22;
 /** The belt drive: middle ahead and up, radius, and turns per turn of the crank. */
-const WHEELS = [[1.5, .455, .062, 1], [1.487, .665, .05, 1.24], [1.606, .585, .031, 2]] as const, PLANE = .368, WIDE = .018;
+let WHEELS: [number, number, number, number][], PLANE = 0, WIDE = 0;
+onShape(({ engine: { from, to, scale } }) => {
+  const at = (v: number, k: number) => (v - from[k % 3]) * scale + to[k % 3];
+  BLOCK = [1.02, .28, -.45, 1.63, .9, .42].map(at);
+  FLUID = [1.05, .6, -.37, 1.24, .83, -.15].map(at);
+  MOUNT.fromArray([1.45, .46, 0].map(at));
+  WHEELS = ([[1.5, .455, .062, 1], [1.487, .665, .05, 1.24], [1.606, .585, .031, 2]] as const).map(([x, y, r, turns]) => [at(x, 0), at(y, 1), r * scale, turns]);
+  PLANE = at(.368, 2);
+  WIDE = .018 * scale;
+});
 
 export class EngineBay {
   private readonly group = new THREE.Group();

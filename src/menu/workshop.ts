@@ -1,6 +1,7 @@
 // The garage behind the main menu (tools/convert/garage.mjs makes the model) and its 360° orbit camera.
 import * as THREE from 'three/webgpu';
 import { loadCarModel, type CarModel } from '../car/carModel';
+import { setShape } from '../car/shape';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { loadGlb, type CarData } from '../data';
@@ -370,6 +371,7 @@ export class WorkshopScene {
     }
     this.currentModel = model;
     this.currentCarId = car.id;
+    setShape(car.id); // it may come from the cache
 
     if (car.liveries.length > 0) {
       const idx = ((liveryIndex % car.liveries.length) + car.liveries.length) % car.liveries.length;
