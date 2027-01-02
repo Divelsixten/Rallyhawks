@@ -57,9 +57,9 @@ describe('WorkshopOrbit', () => {
 });
 
 describe('Menu prefs and car summaries', () => {
-  it('sanitizes invalid or out-of-range stored values safely', () => {
+  it('sanitizes invalid, legacy, or out-of-range stored values safely', () => {
     const clean = sanitizePrefs({
-      carId: 'unknown',
+      carId: 'swift',
       liveryIndex: -4,
       quality: 'ultra',
       post: 'yes',
@@ -78,22 +78,16 @@ describe('Menu prefs and car summaries', () => {
     });
   });
 
-  it('builds real car specs from vaz2108.json, swift.json, and cars_tuning.json', () => {
+  it('builds real car specs from vaz2108.json and cars_tuning.json', () => {
     const loadJson = (rel: string) => JSON.parse(readFileSync(resolve(process.cwd(), 'public/data', rel), 'utf8'));
     const tuning = loadJson('cars_tuning.json');
     const vaz = loadJson('cars/vaz2108.json') as CarData;
-    const swift = loadJson('cars/swift.json') as CarData;
 
     const vazSummary = buildCarSummary('vaz2108', vaz, tuning);
     expect(vazSummary.drivetrain).toBe('FWD');
     expect(vazSummary.massKg).toBe(880);
     expect(vazSummary.gears).toBe(5);
     expect(vazSummary.maxRpm).toBe(7800);
-
-    const swiftSummary = buildCarSummary('swift', swift, tuning);
-    expect(swiftSummary.drivetrain).toBe('RWD');
-    expect(swiftSummary.massKg).toBe(870);
-    expect(swiftSummary.car.liveries.length).toBeGreaterThanOrEqual(5);
   });
 
   it('includes all key third-party credits moved from the boot screen', () => {

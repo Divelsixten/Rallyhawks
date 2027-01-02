@@ -2,11 +2,11 @@
 import type { CarData } from '../data';
 import type { WeatherKind } from '../world/weather';
 
-export type CarId = 'vaz2108' | 'swift';
+export type CarId = 'vaz2108';
 export type QualityPref = 'auto' | 'low' | 'medium' | 'high';
 export type TransmissionPref = 'auto' | 'manual';
 
-export const AVAILABLE_CARS: readonly CarId[] = ['vaz2108', 'swift'];
+export const AVAILABLE_CARS: readonly CarId[] = ['vaz2108'];
 
 export interface MenuPrefs {
   carId: CarId;
@@ -36,7 +36,7 @@ const PREFS_KEY = 'rallyhawks.prefs';
 const ODO_KEY = 'rallyhawks.odo_m';
 
 function isCarId(v: unknown): v is CarId {
-  return v === 'vaz2108' || v === 'swift';
+  return v === 'vaz2108';
 }
 
 function isQuality(v: unknown): v is QualityPref {

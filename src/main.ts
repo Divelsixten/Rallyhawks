@@ -82,8 +82,7 @@ async function main() {
   const initialWeather = firstWeather(params);
   weather.set(initialWeather, true);
   const prefs = loadPrefs();
-  if (params.get('car') === 'swift') prefs.carId = 'swift';
-  else if (params.get('car') === 'vaz2108') prefs.carId = 'vaz2108';
+  if (params.get('car') === 'vaz2108') prefs.carId = 'vaz2108';
 
   const qParam = params.get('quality');
   boot.setProgress(0.15, 'Grafik-Engine wird gestartet…');
