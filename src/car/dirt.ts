@@ -358,6 +358,10 @@ function showered(uv: V2, top: N, out: N, picture: V4): V4 {
 export function dirty(old: THREE.MeshStandardMaterial, axles: readonly [number, number], radius: number, wheel?: ReturnType<typeof four>): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial();
   Object.assign(mat, { name: old.name, map: old.map, normalMap: old.normalMap, roughnessMap: old.roughnessMap, metalnessMap: old.metalnessMap, aoMap: old.aoMap, emissiveMap: old.emissiveMap, emissiveIntensity: old.emissiveIntensity, roughness: old.roughness, metalness: old.metalness, side: old.side });
+  if (old.alphaTest) { // stickers are cut out of their sheet
+    mat.alphaTest = old.alphaTest;
+    mat.opacityNode = (materialColor as unknown as V4).a;
+  }
   mat.normalScale.copy(old.normalScale);
   mat.color.copy(old.color);
   mat.emissive.copy(old.emissive);

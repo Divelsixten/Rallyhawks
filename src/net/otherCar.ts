@@ -3,7 +3,7 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { bend, type Dent } from '../car/dents';
+import { bend, refine, type Dent } from '../car/dents';
 import { Driver } from '../car/driver';
 import { SteeringWheel } from '../car/steeringWheel';
 import { SHAPES } from '../car/shape';
@@ -18,6 +18,8 @@ const SMALL = /salon|things|tubes|carcass_inner|engine|suspention|steering|needl
 /** What the roof shades. */
 const INSIDE = /^(salon_\d|things|tubes|carcass_inner)$/;
 const BENDS = /^(carcass|outer|chrome|badges|stickers|glass|(inn|out)er_glass|lamp|lights|frontlights|rearlights)/;
+/** Paint and what sticks on it, a millimetre above. Its triangles are no longer than this (m), or in a dent the large ones of the paint come through the sheets. */
+const PAINT = /^(carcass_2108R|outer|stickers|badges)$/, EDGE = .07;
 /** Most a wheel can go up and down in its arch (m). */
 const UP = .12, DOWN = .14;
 
@@ -107,6 +109,7 @@ export class OtherCar {
       if (mesh.isMesh && BENDS.test((mesh.material as THREE.Material).name) && !this.wheels.some((w) => { let p: THREE.Object3D | null = mesh; while (p && p !== w) p = p.parent; return p === w; })) bent.push(mesh);
     });
     for (const mesh of bent) {
+      if (PAINT.test((mesh.material as THREE.Material).name)) refine(mesh.geometry, mesh.matrixWorld.getMaxScaleOnAxis(), EDGE);
       loosen(mesh.geometry);
       this.skins.push({ mesh, whole: new Float32Array(0), facing: new Float32Array(0), to: mesh.matrixWorld.clone(), back: mesh.matrixWorld.clone().invert(), turn: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld), home: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld.clone().invert()) });
     }
