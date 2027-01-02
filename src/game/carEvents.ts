@@ -40,6 +40,7 @@ export class CarEvents {
   landings = 0;
   impacts = 0;
   splashes = 0;
+  puddles = 0;
   /** Largest per-step velocity change seen that wasn't the ground (m/s), for tuning hitDvMs. */
   maxDv = 0;
   /** Water surface height under the car, or null (fords; set by the level). */
@@ -60,6 +61,10 @@ export class CarEvents {
   private pendingBy: Hit['by'] = 'wall';
   private inWater = false;
   private splashGap = 0;
+  /** Puddles, per wheel: time since it ran in (s, < 0 = out of it for so long), deepest water so far, and told already. */
+  private readonly into = [-9, -9, -9, -9];
+  private readonly deepest = [0, 0, 0, 0];
+  private readonly told = [false, false, false, false];
 
   constructor(private cfg: CarEventsConfig = DEFAULT_CAR_EVENTS) {}
 
@@ -78,6 +83,7 @@ export class CarEvents {
       this.landing(veh, dt);
       this.impact(veh, dt);
       this.splash(veh, dt);
+      this.puddle(veh, dt);
     } else {
       this.air = 0;
       this.maxFall = 0;
@@ -148,6 +154,28 @@ export class CarEvents {
     }
   }
 
+  /** Told a moment after the edge, when it is known how deep the water is, or as soon as the wheel is through it. */
+  private puddle(veh: Vehicle, dt: number): void {
+    const { into, deepest, told } = this;
+    for (let i = 0; i < veh.wheels.length; i++) {
+      const w = veh.wheels[i], deep = w.inContact ? w.deep : 0;
+      if (deep > .006) {
+        if (into[i] < 0) {
+          told[i] = into[i] > -.15; // only a ripple in the same water
+          into[i] = deepest[i] = 0;
+        }
+        into[i] += dt;
+        deepest[i] = Math.max(deepest[i], deep);
+      } else if (into[i] > 0 && !told[i]) into[i] = Math.max(into[i], .06);
+      else into[i] = into[i] > 0 ? -dt : Math.max(-9, into[i] - dt);
+      if (told[i] || into[i] < .06) continue;
+      told[i] = true;
+      if (veh.speedKmh < 6 || deepest[i] < .008) continue;
+      this.puddles++;
+      events.emit('puddle', { wheel: i, depth: deepest[i], speed: veh.speedKmh, strength: splashForce(deepest[i], veh.speedKmh), pos: w.contactPoint.clone() });
+    }
+  }
+
   private splash(veh: Vehicle, dt: number): void {
     this.splashGap = Math.max(0, this.splashGap - dt);
     const water = this.waterAt?.(veh.position) ?? null;
@@ -161,6 +189,10 @@ export class CarEvents {
     this.inWater = now;
   }
 }
+
+/** Water this deep (m) hit at this speed (km/h) is the hardest splash. */
+const DEEP = .07, FAST = 95;
+export const splashForce = (deep: number, kmh: number): number => Math.min(1, deep / DEEP) ** .7 * Math.min(1, kmh / FAST) ** 1.2;
 
 /** The surface under most wheels in contact (the original's GetMainSurface). */
 export function mainSurface(veh: Vehicle): Surface {

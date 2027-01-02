@@ -250,7 +250,7 @@ export class RallyAudio {
     });
 
     const { rate, force } = stoneRate(v.wheels, v.speedKmh);
-    this.due += rate * dt;
+    this.due += rate * (1 - .45 * v.wet) * dt; // wet stones stick
     while (this.due > 0) {
       this.due += Math.log(1 - Math.random()); // gaps as irregular as rain
       if (this.playing < 12) this.hit(now + Math.random() * dt, force);

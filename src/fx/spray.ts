@@ -1,4 +1,4 @@
-// Water thrown up by the wheels: a dense white body that falls apart into strings and drops as it flies. One painted
+// Water thrown up by the wheels (fx_c colours it: white out of the lake, brown out of a puddle): a dense body that falls apart into strings and drops as it flies. One painted
 // field holds all of the drops: the higher it is cut, the fewer are left.
 import * as THREE from 'three/webgpu';
 import {
@@ -64,7 +64,7 @@ export function sprayMaterial(): THREE.MeshBasicNodeMaterial {
   const into = pow(saturate(dot(normalize(positionWorld.sub(cameraPosition)), fogU.toSun)), 5);
   // and no two bursts lie in the same light, or the wall would be one flat white
   const lit = state.y.mul(17).fract().mul(.5).add(.62), top = p.x.mul(.25).add(.85);
-  m.colorNode = (fxU.sun as unknown as V3).mul(drops.mul(.3).add(.2).mul(lit).mul(top).add(into.mul(.5))).add((fxU.sky as unknown as V3).mul(drops.mul(.3).add(.5)).mul(lit.mul(.5).add(.55))).mul(vec3(.92, .97, 1));
+  m.colorNode = (fxU.sun as unknown as V3).mul(drops.mul(.3).add(.2).mul(lit).mul(top).add(into.mul(.5))).add((fxU.sky as unknown as V3).mul(drops.mul(.3).add(.5)).mul(lit.mul(.5).add(.55))).mul(vec3(.92, .97, 1)).mul(c.rgb.toVarying('v_sprayTone'));
   const behind = perspectiveDepthToViewZ(viewportDepthTexture(), cameraNear, cameraFar);
   m.opacityNode = fadeOutside(body.mul(state.z).mul(saturate(positionView.z.sub(behind).div(.12))).mul(smoothstep(1.2, 4.5, positionView.z.negate())) as unknown as N);
   return m;

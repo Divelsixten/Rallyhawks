@@ -94,6 +94,9 @@ export class Fx {
       events.on('splash', (e) => {
         if (this.enabled && this.veh && e.entry) this.car.plunge(this.veh, e.pos.y);
       }),
+      events.on('puddle', (e) => {
+        if (this.enabled && this.veh) this.car.burst(this.veh, e.wheel, e.depth, e.strength);
+      }),
       events.on('backfire', (e) => {
         if (this.enabled && this.veh && this.pose) this.exhaust.external(this.veh, e.intensity, e.antilag, this.pose.pos, this.pose.rot);
       }),

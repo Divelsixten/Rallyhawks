@@ -47,7 +47,7 @@ export interface UserVolumes {
 const DEFAULT_VOLUMES: UserVolumes = {
   master: 0.85,
   muted: false,
-  groups: { engine: 1, surface: 1, sfx: 1, ambience: 0.7, crowd: 0, music: 0, ui: 1, weather: 0 },
+  groups: { engine: 1, surface: 1, sfx: 1, ambience: 0.7, crowd: 0, music: 0, ui: 1, weather: 1 },
 };
 export const loadVolumes = (): UserVolumes => ({ ...DEFAULT_VOLUMES, groups: { ...DEFAULT_VOLUMES.groups } });
 export const saveVolumes = (_v: UserVolumes): void => {};

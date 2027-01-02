@@ -14,6 +14,7 @@ import { SURFACE_FRICTION, torqueShare, type ArcadeTuning, type AxleTuning, type
 import {
   SURFACE_TIRE_PROFILE, applyInputCurve, applyLoadSensitivity, applyLsDiff, computeDynamicWheelLoads, pacejkaGrip,
 } from './tireModel';
+import { WET, afloat, waterDrag, wetDrag, wetGrip } from './wet';
 import {
   computeDriftForwardPush, computeLandingBoostDuration, computeStick,
 } from './arcadeHero';
@@ -54,6 +55,8 @@ export interface SoilHit {
 export interface SoilContact {
   /** undefined: no soil here, ask the colliders. null: soil, but out of the wheel's reach. */
   contact(top: Vector3, down: Vector3, reach: number): SoilHit | null | undefined;
+  /** How soaked it is, 0..1: soft, and easily torn up. */
+  wet?: number;
   /** After each step: wheel `i`, its heading, and its load relative to rest. */
   work(i: number, wheel: WheelState, forward: Vector3, loadShare: number, dt: number): void;
 }
@@ -96,6 +99,10 @@ export interface WheelState {
   /** Sideways push of a rut's flank (share of the load, world x and z). */
   rutX: number;
   rutZ: number;
+  /** Puddle it stands in (m), how long it has been in one (s), and how far it swims on it (0..1). */
+  deep: number;
+  wading: number;
+  afloat: number;
 }
 
 /** Hooks the arcade layers (slice 3) provide; each runs at the point UE's RallyCar::Tick does. */
@@ -238,6 +245,11 @@ export class Vehicle {
    */
   iceAt: ((p: Vector3) => number) | null = null;
   iceGrip = 1;
+  /** How wet the ground is, 0..1, and how deep water stands at a place (m; null = nowhere): see `rain`. */
+  wet = 0;
+  private standing: ((x: number, z: number) => number) | null = null;
+  /** The arcade tuning as the weather has changed it. */
+  private readonly mixed: ArcadeTuning;
   /** Ice weight under each wheel, refreshed every step (0 without ice). */
   readonly iceWeight = [0, 0, 0, 0];
 
@@ -310,6 +322,7 @@ export class Vehicle {
     this.t = tuning;
     this.surfaceAt = surfaceAt;
     this.a = tuning.arcadeAssist;
+    this.mixed = { ...tuning.arcadeAssist };
     this.appliedMaxTorque = tuning.maxTorqueNm;
     const t = tuning;
 
@@ -343,7 +356,7 @@ export class Vehicle {
       this.wheels.push({
         inContact: false, surface: 'none', contactPoint: new Vector3(), normal: new Vector3(0, 1, 0),
         compression: 0, load: 0, omega: 0, angle: 0, latSlipCms: 0, longSlipCms: 0, spinCms: 0, slipAngleDeg: 0,
-        groundSpeedCms: 0, soilGrip: 1, soilDrag: 0, soilEarth: -1, rutX: 0, rutZ: 0, arcadeGrip: 1,
+        groundSpeedCms: 0, soilGrip: 1, soilDrag: 0, soilEarth: -1, rutX: 0, rutZ: 0, arcadeGrip: 1, deep: 0, wading: 0, afloat: 0,
       });
     }
 
@@ -375,13 +388,14 @@ export class Vehicle {
     this.tractionAssist = on;
     const base = on ? this.t.arcadeAssist : this.t.arcade;
     const k = Object.keys(this.weatherArcade);
-    if (!k.length) {
+    if (!k.length && !this.wet) {
       this.a = base;
       return;
     }
     // UE ApplyWeather: the car's arcade tuning (for this assist mode) times the weather's multipliers
-    const a = { ...base };
+    const a = Object.assign(this.mixed, base);
     for (const key of k) if (key in a) (a as Record<string, number>)[key] *= this.weatherArcade[key];
+    for (const key in WET.arcade) a[key as keyof ArcadeTuning] *= 1 + (WET.arcade[key as keyof ArcadeTuning]! - 1) * this.wet;
     this.a = a;
   }
 
@@ -396,6 +410,25 @@ export class Vehicle {
     this.iceGrip = ice?.grip ?? 1;
     this.iceWeight.fill(0);
     this.setTractionAssist(this.tractionAssist);
+  }
+
+  /** Once a frame: how wet the ground is, and where water stands on it. Dry, and without puddles, the car is exactly as it was. */
+  rain(wet: number, standing: ((x: number, z: number) => number) | null): void {
+    if (!standing && this.standing) for (const w of this.wheels) w.deep = w.wading = w.afloat = 0;
+    this.standing = standing;
+    if (this.soil) this.soil.wet = wet;
+    if (wet === this.wet) return;
+    this.wet = wet;
+    this.setTractionAssist(this.tractionAssist);
+  }
+
+  /** The puddle under a wheel. Its edge is soft: a tyre is longer than the rim of a puddle. */
+  private wade(w: WheelState, dt: number): void {
+    const water = w.surface === 'water' || w.surface === 'rock' ? 0 : Math.max(0, this.standing!(w.contactPoint.x, w.contactPoint.z) || 0);
+    w.deep += (water - w.deep) * (1 - Math.exp(-dt / .035));
+    if (w.deep < .001) { w.deep = w.afloat = 0; w.wading = Math.max(0, w.wading - 2 * dt); return; }
+    w.wading += dt;
+    w.afloat = afloat(w.deep, this.velocity.length(), w.wading);
   }
 
   // ---------------------------------------------------------------- readouts (UE names)
@@ -594,7 +627,7 @@ export class Vehicle {
         w.inContact = false;
         w.surface = 'none';
         w.compression = -d.drop;
-        w.load = 0;
+        w.load = w.deep = w.afloat = 0;
         this.hadContact[i] = false;
         this.soil?.work(i, w, this.forward, 0, dt);
         continue;
@@ -606,6 +639,8 @@ export class Vehicle {
       w.contactPoint.copy(top).addScaledVector(down, distance);
       w.normal.set(normal.x, normal.y, normal.z);
       w.surface = soft?.surface ?? this.surfaceAt(hit?.collider ?? null, (hit as { featureId?: number } | null)?.featureId, w.contactPoint);
+      if (this.standing) this.wade(w, dt);
+      if (this.wet > 0) w.soilDrag += wetDrag(w.surface, w.soilEarth, this.wet);
       this.wheelsInContact++;
     }
     // snow: ice under the wheels on the road surfaces (UE UpdateIce)
@@ -682,13 +717,14 @@ export class Vehicle {
     this.torqueSteer += (pull - this.torqueSteer) * (1 - Math.exp(-dt * 14));
   }
 
-  /** How ruts tug at the front wheels, -1..1 (+ = to the right). */
+  /** How ruts and puddles tug at the front wheels, -1..1 (+ = to the right). */
   rutSteer = 0;
 
   private updateRutSteer(dt: number): void {
     const right = this.tmp.set(0, 0, 1).applyQuaternion(this.quaternion);
     let pull = 0;
     for (const w of this.wheels.slice(0, 2)) if (w.inContact) pull += (w.rutX * right.x + w.rutZ * right.z) * 2;
+    if (this.standing) pull += (this.wheels[1].deep - this.wheels[0].deep) * WET.tug;
     this.rutSteer += (clamp(pull, -1, 1) * ramp(this.speedKmh, 5, 25) - this.rutSteer) * (1 - Math.exp(-dt * 12));
   }
 
@@ -958,7 +994,9 @@ export class Vehicle {
     const wg = this.weatherGrip[w.surface] ?? 1;
     const ice = this.iceWeight[i];
     return SURFACE_FRICTION[w.surface] * this.defs[i].axle.friction * (s?.grip_scale ?? 1)
-      * (ice > 0 ? wg + (this.iceGrip - wg) * ice : wg) * TYRE.gripScale;
+      * (ice > 0 ? wg + (this.iceGrip - wg) * ice : wg) * TYRE.gripScale
+      * (this.wet > 0 ? wetGrip(w.surface, w.soilEarth, this.wet) * (i < 2 ? 1 : 1 - (1 - WET.tail) * this.wet) : 1)
+      * (w.deep > 0 ? (1 - WET.slush * Math.min(1, w.deep / .03)) * (1 - WET.float * w.afloat) : 1);
   }
 
   private fx = new Vector3();
@@ -1106,7 +1144,7 @@ export class Vehicle {
       // Per-wheel traction control: clamp torque cleanly near peak longitudinal slip to avoid runaway wheelspin
       if (d.axle.traction_control && driveT !== 0) {
         const kappa = Math.max(0, w.longSlipCms / 100) / vRef;
-        const digs = (w.soilEarth < 0 ? SPIN[w.surface] : lerp(SPIN.gravel, SPIN_FOREST, w.soilEarth)) * (1 - ramp(this.speedKmh, SPIN_FULL, SPIN_NONE)) * (1 + handbrake);
+        const digs = (w.soilEarth < 0 ? SPIN[w.surface] : lerp(SPIN.gravel, SPIN_FOREST, w.soilEarth)) * (1 - ramp(this.speedKmh, SPIN_FULL, SPIN_NONE)) * (1 + handbrake) * (1 + WET.spin * this.wet);
         const k0 = TYRE.wheelTcSlip + digs / vRef;
         const excess = (TYRE.wheelTcMargin + .12 * digs) * clamp(1 - (kappa - k0) / (k0 * 0.8), -0.35, 1);
         const cap = fMaxLong * R * Math.max(0.65, 1 + excess);
@@ -1178,6 +1216,11 @@ export class Vehicle {
       this.fx.addScaledVector(this.forward, w.load * back).addScaledVector(this.right, w.load * aside);
       this.fx.x += w.rutX * w.load;
       this.fx.z += w.rutZ * w.load;
+      // parting the water holds back this wheel alone: a puddle on one side pulls the car round to it
+      if (w.deep > 0) {
+        const fast = Math.hypot(v.x, v.z);
+        if (fast > .1) { const held = waterDrag(w.deep, fast, w.load) / fast; this.fx.x -= v.x * held; this.fx.z -= v.z * held; }
+      }
       this.soil?.work(i, w, this.fwdW, w.load / d.staticLoad, dt);
       body.addForceAtPoint(this.fx, this.centre, true);
     }
