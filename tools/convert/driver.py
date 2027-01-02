@@ -75,13 +75,13 @@ for o in list(bpy.data.objects):
   if bad and len(bad)<len(o.data.materials):
     bm=bmesh.new();bm.from_mesh(o.data);bmesh.ops.delete(bm,geom=[f for f in bm.faces if f.material_index in bad],context='FACES');bm.to_mesh(o.data);bm.free()
   G[k].append(o)
-sel=lambda os:(bpy.ops.object.select_all(action='DESELECT'),[o.select_set(True) for o in os],setattr(bpy.context.view_layer.objects,'active',os[0]))
-for k,os in G.items():
-  for o in os:
+sel=lambda parts:(bpy.ops.object.select_all(action='DESELECT'),[o.select_set(True) for o in parts],setattr(bpy.context.view_layer.objects,'active',parts[0]))
+for k,parts in G.items():
+  for o in parts:
     o.data.transform(o.matrix_world);o.matrix_world.identity()
-  sel(os);
-  if len(os)>1:bpy.ops.object.join()
-  o=os[0];o.name='hi_'+k
+  sel(parts);
+  if len(parts)>1:bpy.ops.object.join()
+  o=parts[0];o.name='hi_'+k
 TARGET={'suit':11000,'gloveL':3200,'gloveR':3200,'bootL':1300,'bootR':1300,'helmet':5000}
 for k,n in TARGET.items():
   h=bpy.data.objects['hi_'+k];l=h.copy();l.data=h.data.copy();l.name='lo_'+k;bpy.context.collection.objects.link(l)
