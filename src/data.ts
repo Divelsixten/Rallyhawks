@@ -48,6 +48,8 @@ export interface CarData {
   liveries: Livery[];
   /** The car whose engine recordings this one uses; its own id by default. */
   sounds_like?: string;
+  /** The ground it is at home on, for the garage. */
+  home?: string;
 }
 
 export interface TestTrack {

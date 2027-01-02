@@ -298,6 +298,7 @@ export class MainMenu {
             <div><dt>Drehzahl</dt><dd>${(car.maxRpm / 1000).toFixed(1)}k RPM</dd></div>
             <div><dt>Spitze</dt><dd>${car.topSpeedKmh} km/h</dd></div>
           </dl>
+          ${car.car.home ? `<p class="rh-footnote">Zu Hause auf: ${car.car.home}</p>` : ''}
 
           ${liveries.length > 0 ? `
             <div class="rh-block">

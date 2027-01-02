@@ -10,6 +10,7 @@
 // through `ArcadeLayer`.
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
+import { feelOf, knackOf, type Knack } from './ground';
 import { SURFACE_FRICTION, torqueShare, type ArcadeTuning, type AxleTuning, type CarTuning, type Surface } from './tuning';
 import {
   SURFACE_TIRE_PROFILE, applyInputCurve, applyLoadSensitivity, applyLsDiff, computeDynamicWheelLoads, pacejkaGrip,
@@ -43,6 +44,8 @@ export interface SoilHit {
   drag: number;
   /** 1 = damp forest floor, 0 = dry gravel. */
   earth: number;
+  /** 0 = packed hard, 1 = loose. */
+  loose?: number;
   /** What lies there instead of the road's own surface. */
   surface?: Surface;
   /** Slope across the road of what wheels have worn into it (rise per metre), and the way it falls (x, z). */
@@ -96,6 +99,9 @@ export interface WheelState {
   soilDrag: number;
   /** On living soil: 1 = damp forest floor, 0 = dry gravel; otherwise -1. */
   soilEarth: number;
+  soilLoose: number;
+  /** The sideways slip the tyre has answered to so far (ground.ts `late`). */
+  lean: number;
   /** Sideways push of a rut's flank (share of the load, world x and z). */
   rutX: number;
   rutZ: number;
@@ -402,7 +408,7 @@ export class Vehicle {
       this.wheels.push({
         inContact: false, surface: 'none', contactPoint: new Vector3(), normal: new Vector3(0, 1, 0),
         compression: 0, load: 0, omega: 0, angle: 0, latSlipCms: 0, longSlipCms: 0, spinCms: 0, slipAngleDeg: 0,
-        groundSpeedCms: 0, soilGrip: 1, soilDrag: 0, soilEarth: -1, rutX: 0, rutZ: 0, arcadeGrip: 1, deep: 0, wading: 0, afloat: 0,
+        groundSpeedCms: 0, soilGrip: 1, soilDrag: 0, soilEarth: -1, soilLoose: 0, lean: 0, rutX: 0, rutZ: 0, arcadeGrip: 1, deep: 0, wading: 0, afloat: 0,
       });
     }
 
@@ -655,6 +661,7 @@ export class Vehicle {
       w.soilGrip = soft?.grip ?? 1;
       w.soilDrag = soft?.drag ?? 0;
       w.soilEarth = soft?.earth ?? -1;
+      w.soilLoose = soft?.loose ?? 0;
       const pull = soft ? clamp(soft.rut, -.4, .4) * lerp(TYRE.rutGravel, TYRE.rutForest, soft.earth) : 0;
       w.rutX = soft ? soft.rutX * pull : 0;
       w.rutZ = soft ? soft.rutZ * pull : 0;
@@ -675,6 +682,7 @@ export class Vehicle {
       w.normal.set(normal.x, normal.y, normal.z);
       w.surface = soft?.surface ?? this.surfaceAt(hit?.collider ?? null, (hit as { featureId?: number } | null)?.featureId, w.contactPoint);
       if (this.standing) this.wade(w, dt);
+      w.soilDrag += feelOf('drag', w.surface, w.soilEarth);
       if (this.wet > 0) w.soilDrag += wetDrag(w.surface, w.soilEarth, this.wet);
       this.wheelsInContact++;
     }
@@ -1161,7 +1169,7 @@ export class Vehicle {
         const db = (dt * brakeT) / inertia;
         om = Math.abs(om) <= db ? 0 : om - Math.sign(om) * db;
         w.omega = om;
-        w.latSlipCms = w.longSlipCms = w.spinCms = w.slipAngleDeg = w.groundSpeedCms = 0;
+        w.lean = w.latSlipCms = w.longSlipCms = w.spinCms = w.slipAngleDeg = w.groundSpeedCms = 0;
         w.angle += w.omega * dt;
         continue;
       }
@@ -1182,11 +1190,12 @@ export class Vehicle {
       const tireProf = SURFACE_TIRE_PROFILE[w.surface] ?? SURFACE_TIRE_PROFILE.gravel;
       const muBase = this.surfaceGrip(i) * w.soilGrip;
       const boostGrip = this.compressionBoostTimer > 0 ? 1.25 : 1;
-      const muLat = muBase * arcadeGrip * tireProf.latMult * boostGrip;
+      const knack = (key: keyof Knack) => knackOf(t.grounds, key, w.surface, w.soilEarth, w.soilLoose, this.wet);
+      const muLat = muBase * knack('grip') * arcadeGrip * tireProf.latMult * boostGrip;
       // driven wheels bite harder while pulling away
       // (not against the handbrake: there they only scrabble)
       const launch = driveT > 0 ? lerp(lerp(this.a.launch_grip, 1, handbrake), 1, clamp(this.speedKmh / this.a.launch_fade_kmh, 0, 1)) : 1;
-      const muLong = muBase * tireProf.longMult * boostGrip * launch;
+      const muLong = muBase * knack(driveT !== 0 && brakeT < Math.abs(driveT) ? 'drive' : 'brake') * tireProf.longMult * boostGrip * launch;
       // Blend dynamic suspension compression load with explicit accel/cornering weight transfer + load sensitivity
       const blendedLoad = (w.load + stick) * 0.65 + this.dynLoads[i] * 0.35;
       const fz = applyLoadSensitivity(lerp(d.staticLoad, blendedLoad, d.axle.wheel_load_ratio), d.staticLoad);
@@ -1225,8 +1234,9 @@ export class Vehicle {
       };
       let om = solve(w.omega, null);
       // combined slip
-      const alphaPeak = (d.axle.slip_peak_deg ?? TYRE.slipAnglePeakDeg) * (400 / Math.max(50, d.axle.cornering_stiffness)) ** TYRE.corneringExponent;
+      const alphaPeak = (d.axle.slip_peak_deg ?? TYRE.slipAnglePeakDeg) * (400 / Math.max(50, d.axle.cornering_stiffness)) ** TYRE.corneringExponent * feelOf('peak', w.surface, w.soilEarth);
       const slipAngle = Math.atan2(vLat, Math.max(Math.abs(vLong), TYRE.slipAngleRefSpeed));
+      w.lean += (Math.tan(slipAngle) - w.lean) * (1 - Math.exp(-dt * Math.max(4, Math.abs(vLong)) / feelOf('late', w.surface, w.soilEarth)));
       // How hard the drive or the brake asks the tyre to push, relative to its longitudinal peak.
       // Chaos clips the force the wheel *asks for* to the grip, so a spinning or locked wheel keeps
       // a share of side grip; past the peak, the longitudinal slip that sets the force direction is
@@ -1235,7 +1245,7 @@ export class Vehicle {
       const forces = (omega: number) => {
         let sx = (omega * R - vLong) / vRef / TYRE.slipRatioPeak;
         if (Math.abs(sx) > demand) sx = Math.sign(sx) * demand;
-        const sy = Math.tan(slipAngle) / Math.tan(alphaPeak * DEG);
+        const sy = w.lean / Math.tan(alphaPeak * DEG);
         const s = Math.hypot(sx, sy);
         if (s < 1e-6) return { fx: 0, fy: 0, s };
         // Pacejka Magic Formula combined-slip curve (peaks smoothly before breakaway, progressive slide per surface)

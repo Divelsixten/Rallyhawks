@@ -2,6 +2,7 @@
 // Values stay in the JSON's units except where a field name says otherwise; the vehicle converts.
 // Traction assist on = the arcade block again with arcade.traction_assist merged over it.
 
+import type { Knacks } from './ground';
 import { DEFAULT_AXLE_LSD, type LsdConfig } from './tireModel';
 
 export type Drivetrain = 'RWD' | 'FWD' | 'AWD';
@@ -118,6 +119,8 @@ export interface CarTuning {
   arcade: ArcadeTuning;
   arcadeAssist: ArcadeTuning;
   surfaces: Partial<Record<Surface, SurfaceTuning>>;
+  /** How the car gets on with each kind of ground. */
+  grounds: Knacks;
   /** From cars/<id>.json (the mesh): metres. */
   wheelRadius: number;
   wheelWidth: number;
@@ -198,6 +201,7 @@ export function loadCarTuning(tuningJson: Json, carJson: Json, id: string): CarT
     arcade,
     arcadeAssist: readArcade(arcadeJson?.traction_assist as Json, arcade),
     surfaces: tuningJson.surfaces as CarTuning['surfaces'],
+    grounds: c.grounds as unknown as Knacks,
     wheelRadius: (carJson.wheel_radius_cm as number) / 100,
     wheelWidth: (carJson.wheel_width_cm as number) / 100,
     wheelbase: (carJson.wheelbase_cm as number) / 100,
