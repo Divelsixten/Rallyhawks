@@ -6,7 +6,7 @@ The lap measures 6,757 m in plan and lies on the shore of the Bukhtarma reservoi
 
 About 16 bends have a radius of 12 to 15 m. Between them the road runs fast, so that they surprise. On the outside of each bend stands a higher earth wall, which shows the bend early and catches a car; the inside stays low.
 
-Lines lead through the open steppe: earth banks beside the road (`bank` in `playground.ts`), old fences and snow screens on their crowns (`fences`), a power line (`wires`, `src/world/wayside.ts`), rows of birches (`birches`, planted by `forest.ts`) and whitewashed posts wherever the ground falls away (`courseMarks.ts`).
+Lines lead through the open steppe: earth banks beside the road (`bank` in `playground.ts`), old fences and snow screens on their crowns (`fences`), a power line (`wires`, `src/world/wayside.ts`), rows of birches (`birches`, planted by `forest.ts`) and whitewashed posts wherever the ground falls away (`courseMarks.ts`). Arrow signs, marker posts and stakes are breakables of `fences.ts` (`Mark`): the car knocks them over whole, and they stand again once it is far away. `markLook.ts` gives them their shapes, rust, flaked paint and mud; their reflective faces throw the headlights back (`thrownBack` in `lamps.ts`), strongly in the dark, hardly by day.
 
 ## The field airstrip
 
@@ -175,7 +175,7 @@ Up to four players drive the lap together. The page has no server: one player op
 - `src/net/otherCar.ts` is what is seen of it: the model with plain materials, rolling and steering wheels that follow the ground, a driver, lamps, and the dents its own browser has told about. It has no panels that open, no dirt and no broken glass. It must not change `SHAPE`, which belongs to the own car.
 - `src/net/field.ts` ties them to the race: the grid (`GRID`), the countdown, names over the cars, their engines and the order on the road.
 
-The world is shared (`src/net/common.ts`, `src/world/broken.ts`): fences, trees and stones that one car knocks over lie there for everybody, also for who joins later, and stay so until the race ends. The ruts of the others are worked out in each browser from where their cars drive, so they agree closely but not to the millimetre; passes over road that is not in memory are kept and done on arrival. Horses are each player's own. The weather is the host's, and the pause menu of a guest says so. The pause menu does not stop the race; the car brakes by itself meanwhile. R puts the car back on the road; cars that are put into each other pass through until they are apart. Lap times come from each player's own clock, and nobody checks them.
+The world is shared (`src/net/common.ts`, `src/world/broken.ts`): fences, signs, trees and stones that one car knocks over lie there for everybody, also for who joins later, and stay so until the race ends. The ruts of the others are worked out in each browser from where their cars drive, so they agree closely but not to the millimetre; passes over road that is not in memory are kept and done on arrival. Horses are each player's own. The weather is the host's, and the pause menu of a guest says so. The pause menu does not stop the race; the car brakes by itself meanwhile. R puts the car back on the road; cars that are put into each other pass through until they are apart. Lap times come from each player's own clock, and nobody checks them.
 
 ## Clock and recovery
 

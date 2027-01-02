@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DataTexture, Matrix4, Quaternion, Vector3 } from 'three';
 import { CABIN, HULL } from '../src/look/carSpace';
-import { bounce, Fences, timber, type FenceKind, type Lump } from '../src/world/fences';
+import { bounce, Fences, MARK_HALF, timber, type FenceKind, type Lump, type Mark } from '../src/world/fences';
 
 const DT = 1 / 120;
 /** A piece waits ahead of a car that comes at `kmh`; how deep its middle got into the car, and how fast it flew off. */
@@ -135,5 +135,35 @@ describe('a fence that breaks', () => {
     expect(most).toBeLessThanOrEqual(110);
     for (const m of meshes) expect((m as unknown as { shown: number }).shown).toBeLessThanOrEqual(384);
     for (const b of inside.pieces) expect([...b.p.toArray(), ...b.q.toArray()].every(Number.isFinite)).toBe(true);
+  });
+});
+
+describe('signs and posts by the road', () => {
+  /** The car drives past or over one that stands `aside` m beside its middle. */
+  const meetMark = (kind: FenceKind, kmh: number, aside: number) => {
+    const fences = new Fences(new DataTexture(new Uint8Array(4), 1, 1), undefined, true), half = MARK_HALF[kind as Mark], inside = fences as unknown as Inside;
+    fences.add(kind, [0, aside - half], [0, aside + half], () => 0, [1, .5, .5], () => .5);
+    fences.meshes();
+    const v = new Vector3(kmh / 3.6, 0, 0), car = { position: new Vector3(-6, 0, 0), velocity: v, forward: new Vector3(1, 0, 0), right: new Vector3(0, 0, 1), speedKmh: kmh, body: { linvel: () => v, setLinvel: (q: Vector3) => { v.x = q.x; } } };
+    let down = 0;
+    // it stands again once the car is far away, so the car stops before that
+    for (let t = 0; t < 11; t += DT) { if (car.position.x < 100) car.position.addScaledVector(v, DT); fences.update(car as never, DT); down = Math.max(down, fences.broken); }
+    return { down, kept: v.x * 3.6 / kmh, pieces: inside.pieces.filter((b) => !b.splinter) };
+  };
+  it('are knocked over, cost hardly any speed and come to rest on the ground', () => {
+    for (const kind of ['arrow', 'marker', 'stake'] as const) for (const kmh of [20, 70, 130]) {
+      const { down, kept, pieces } = meetMark(kind, kmh, .5);
+      expect(down, `${kind} ${kmh}`).toBe(1);
+      expect(kept).toBeGreaterThan(.97);
+      expect(kept).toBeLessThan(1);
+      for (const b of pieces) {
+        expect(b.awake, `${kind} ${kmh}`).toBe(false);
+        expect(b.p.y).toBeLessThan(.6);
+        expect(b.p.length()).toBeLessThan(45);
+      }
+    }
+  });
+  it('stand when the car passes beside them', () => {
+    for (const kind of ['arrow', 'marker', 'stake'] as const) expect(meetMark(kind, 80, 1.9).down, kind).toBe(0);
   });
 });

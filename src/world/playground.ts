@@ -26,6 +26,7 @@ import type { Reeds } from './reeds';
 import { terrainMaterial, terrainTone } from './meadow';
 import { hillTrees, whenHills } from './hills';
 import { buildPanorama } from './panorama';
+import type { Fences } from './fences';
 import { Village } from './village';
 import { blend, buildDetailMap, hills, ease, mulberry32, noise, sat } from './relief';
 import { BODY_SINK, Soil, Soils, insideAt, sinkAt } from './soil';
@@ -228,7 +229,7 @@ function tread(maskTex: THREE.DataTexture, worn: Village['worn']): void {
 const WHEEL_HIGH = .35;
 
 /** Finish gate, corner chevrons, weathered outcrops and loose gravel on the verges. */
-function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRun[], baked: BakedField, stones: Stones, rapier: typeof RAPIER, world: RAPIER.World): THREE.Group {
+function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRun[], baked: BakedField, stones: Stones, rapier: typeof RAPIER, world: RAPIER.World, detail: THREE.DataTexture): { group: THREE.Group; marks: Fences } {
   const group = new THREE.Group();
   group.name = 'steppe-scenery';
   const rng = mulberry32(7875), ROCKS = 90;
@@ -240,7 +241,9 @@ function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRu
   const inVillage = (x: number, z: number) => loop.some((s) =>
     s.s > course.village[0] - 20 && s.s < course.village[1] + 20 && Math.hypot(s.x - x, s.z - z) < 60);
   const barren = (x: number, z: number, gap: number) => clear(x, z) < gap || height(x, z) < WATER_Y + 1.2 || inVillage(x, z);
-  group.add(courseMarks(course, height, soil, railed(runs, course.length)));
+  const { group: wayfinding, marks } = courseMarks(course, height, soil, railed(runs, course.length), detail), gate = loop[0];
+  group.add(wayfinding);
+  for (const side of [-1, 1]) { const out = side * (gate.half + 1.3), x = gate.x - gate.tz * out, z = gate.z + gate.tx * out; world.createCollider(rapier.ColliderDesc.cylinder(4, .2).setTranslation(x, height(x, z) + 3.4, z)); }
 
   // The rocks have colliders, so they keep their own PRNG stream. Small scree
   // and leaf variations use an independent stream and never add colliders.
@@ -275,7 +278,7 @@ function buildSteppeScenery(course: Course, soil: [number, number], runs: RailRu
     }
   }
 
-  return group;
+  return { group, marks };
 }
 
 export interface Playground {
@@ -307,6 +310,8 @@ export interface Playground {
   dry: THREE.Object3D[];
   deadwood: Deadwood;
   village: Village;
+  /** Signs and posts by the road that the car knocks over. */
+  marks: Fences;
   airfield: Airfield;
   /** Where fences stand: they have no colliders. */
   fenced: { x: number; z: number }[];
@@ -397,6 +402,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const ripples = new Ripples(), lake = buildLake(ground, reach * .75, ripples);
   const bridge = new Bridge(course, heightAt, detail, rapier, world);
   const shore = buildShore(heightAt, [main, forks], course.bridge, stones, rapier, world);
+  const scenery = buildSteppeScenery(course, forest, runs, baked, stones, rapier, world, detail);
   group.add(
     still(terrain.group),
     ...soilGrounds.map((g) => still(g.group)),
@@ -407,7 +413,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
     shore.group,
     stones.group,
     lake,
-    buildSteppeScenery(course, forest, runs, baked, stones, rapier, world),
+    scenery.group,
   );
 
   for (const s of stones.all) if (!s.solid && Math.max(...s.size) > WHEEL_HIGH) nearby.stone(s);
@@ -426,7 +432,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   setPuddles((x, z) => soils.water(x, z, weather.puddles));
   soak(group);
   return {
-    group, boulders, things: { tree: [felling], fence: [village.fences, wayside.fences], stone: [boulders] }, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, fenced: [...village.fences.line, ...wayside.fences.line], surfaceAt, heightAt,
+    group, boulders, things: { tree: [felling], fence: [village.fences, wayside.fences, scenery.marks], stone: [boulders] }, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, marks: scenery.marks, fenced: [...village.fences.line, ...wayside.fences.line, ...scenery.marks.line], surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
@@ -437,11 +443,13 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
       for (const g of soilGrounds) g.update(camera.position);
       bridge.update(camera.position);
       wayside.update(camera.position);
+      scenery.marks.hide(camera.position, 380);
       rails.update(camera.position);
     },
     collide: (car, dt) => {
       village.collide(car, dt);
       wayside.collide(car, dt);
+      scenery.marks.update(car, dt);
       rails.collide(car, dt);
       boulders.update(car, dt);
       nearby.update(car);
