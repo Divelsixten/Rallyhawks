@@ -63,6 +63,23 @@ export const turned = (at, axis, line, round = 20) => {
 };
 /** A round bar along a line of points. */
 export const bar = (points, r, round = 10) => points.slice(1).flatMap((b, i) => turned(points[i], sub(b, points[i]), [[0, 0], [0, r], [Math.hypot(...sub(b, points[i])), r], [Math.hypot(...sub(b, points[i])), 0]], round));
+/** A smooth line through points, n pieces between two. */
+export const smooth = (pts, n = 6) => { const at = (i) => pts[Math.min(Math.max(i, 0), pts.length - 1)], out = []; for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < n; k++) { const t = k / n, [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)]; out.push(b.map((_, q) => .5 * (2 * b[q] + (c[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * t * t + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * t ** 3))); } out.push(at(pts.length - 1)); return out; };
+/** A tube along a line, its ends closed by half a ball. */
+export const tube = (line, r, round = 12) => {
+  const rings = [], n = line.length;
+  let y = [0, 0, 0];
+  line.forEach((p, i) => {
+    const d = unit(sub(line[Math.min(i + 1, n - 1)], line[Math.max(i - 1, 0)]));
+    if (!i) y = unit(cross(d, Math.abs(d[1]) < .9 ? [0, 1, 0] : [1, 0, 0]));
+    const z = unit(cross(d, y)); y = cross(z, d);
+    const ring = (far, k) => rings.push(Array.from({ length: round + 1 }, (_, j) => { const a = j / round * 2 * Math.PI; return add(add(p, mul(d, far)), add(mul(y, r * k * Math.cos(a)), mul(z, r * k * Math.sin(a)))); }));
+    if (!i) for (const a of [1, .66, .33]) ring(-r * Math.sin(a * Math.PI / 2), Math.cos(a * Math.PI / 2));
+    ring(0, 1);
+    if (i === n - 1) for (const a of [.33, .66, 1]) ring(r * Math.sin(a * Math.PI / 2), Math.cos(a * Math.PI / 2));
+  });
+  return sheet((i, j) => rings[Math.round(i * (rings.length - 1))][Math.round(j * round)], rings.length - 1, round).filter(([a, b, c]) => Math.hypot(...cross(sub(b, a), sub(c, a))) > 1e-11);
+};
 /** A box with round edges, seen in a frame: `at` its middle, `lean` turns it about z. */
 export function block(at, size, r = .004, lean = 0, fine = 1) {
   const h = size.map((v) => v / 2), c = Math.cos(lean), s = Math.sin(lean), out = [], n = fine * 2 + 1;

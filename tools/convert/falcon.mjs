@@ -145,7 +145,7 @@ for (const node of root.listNodes()) {
 }
 
 // Compute cabin window light occlusion (_LIGHT attribute for cabin.ts)
-lightCabin(groups);
+await lightCabin(groups);
 
 // Rebuild clean Rallyhawks scene hierarchy: falcon -> body, hub_* -> wheel_*, steering_wheel
 for (const n of root.listNodes()) n.dispose();
