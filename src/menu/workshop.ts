@@ -32,13 +32,16 @@ export const ORBIT_MIN_PITCH = 0.08;
 export const ORBIT_MAX_PITCH = 0.62;
 export const ORBIT_MIN_DIST = 2.9;
 export const ORBIT_MAX_DIST = 4.9;
-/** Lamps and pipes hang just above this height (m). */
-const CEILING = 2.6;
+/** The lamps hang just above this height (m). */
+const CEILING = 2.05;
+
+/** Where the lamps of the hall hang over the middle line: x, height (m). */
+const LAMPS = [[-6.1, 2.4], [-3.9, 2.3], [-1.9, 2.25], [.7, 2.2], [4.4, 2.45], [6.2, 2.45], [8, 2.45]];
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** How bright everything is with the lamps on. */
-const LIGHT = { hemi: .35, key: 100, rim: .25, tubes: 12, bench: 7, glow: 9, room: 1 };
+const LIGHT = { hemi: .3, key: 120, rim: .3, lamps: 7, cool: 26, glow: 9, room: 1 };
 
 /** Pure damped orbit state (testable without WebGPU). */
 export class WorkshopOrbit {
@@ -189,11 +192,9 @@ export class WorkshopScene {
   private readonly hemi: THREE.HemisphereLight;
   private readonly keyLight: THREE.SpotLight;
   private readonly rimLight: THREE.DirectionalLight;
-  private readonly tubeLights: THREE.PointLight[];
-  private readonly benchLight: THREE.PointLight;
-  private readonly tubeMat: THREE.MeshStandardMaterial;
-  /** Panes of the big door, lit from outside. */
-  private paneMat: THREE.MeshStandardMaterial | null = null;
+  private readonly lampLights: THREE.PointLight[];
+  private readonly coolLight: THREE.PointLight;
+  private readonly bulbMat: THREE.MeshStandardMaterial;
   private readonly headSpotL: THREE.SpotLight;
   private readonly headSpotR: THREE.SpotLight;
 
@@ -225,7 +226,7 @@ export class WorkshopScene {
     this.scene.add(this.hemi);
 
     // a pool of light round the car; the ceiling throws no shadow, so the lamp may hang above it
-    this.keyLight = new THREE.SpotLight(0xfff4e2, LIGHT.key, 0, .66, .9, 2);
+    this.keyLight = new THREE.SpotLight(0xffe2b8, LIGHT.key, 0, .66, .9, 2);
     this.keyLight.position.set(1.3, 7.2, -1.9);
     this.keyLight.castShadow = true;
     this.keyLight.shadow.mapSize.set(1024, 1024);
@@ -241,11 +242,11 @@ export class WorkshopScene {
     this.rimLight.position.set(-5.2, 3.8, 3.5);
     this.scene.add(this.rimLight);
 
-    this.tubeMat = this.track(new THREE.MeshStandardMaterial({ color: 0xfff6e8, emissive: 0xffeed6, emissiveIntensity: LIGHT.glow, roughness: 0.3 }));
-    this.tubeLights = this.hangLamps();
-    this.benchLight = new THREE.PointLight(0xffc98a, LIGHT.bench, 6, 1.7);
-    this.benchLight.position.set(2.7, 2.1, 4.7);
-    this.scene.add(this.benchLight);
+    this.bulbMat = this.track(new THREE.MeshStandardMaterial({ color: 0xfff6e8, emissive: 0xffeed6, emissiveIntensity: LIGHT.glow, roughness: 0.3 }));
+    this.lampLights = this.lightLamps();
+    this.coolLight = new THREE.PointLight(0x8fb8ec, LIGHT.cool, 11, 1.6);
+    this.coolLight.position.set(-6.2, 2.5, 4.3); // cold daylight at the far end, by the letters
+    this.scene.add(this.coolLight);
 
     // Live headlight / spot floor cones (toggled from Garage)
     this.headSpotL = new THREE.SpotLight(0xfff0d4, 0, 14, 0.52, 0.65, 1.4);
@@ -302,19 +303,18 @@ export class WorkshopScene {
     return x;
   }
 
-  /** Three long tube lamps under the pipes: either side of the car, and by the wall behind the camera. */
-  private hangLamps(): THREE.PointLight[] {
-    const tray = this.track(new THREE.BoxGeometry(2.5, .05, .17)), tube = this.track(new THREE.CylinderGeometry(.018, .018, 2.36, 8).rotateZ(Math.PI / 2)), rod = this.track(new THREE.CylinderGeometry(.006, .006, .4, 5));
-    const paint = this.track(new THREE.MeshStandardMaterial({ color: 0x8f9496, roughness: .5, metalness: .2 }));
-    return [[.2, -1.45], [-1.15, 1.45], [.6, -4.3]].map(([x, z]) => {
-      const lamp = new THREE.Group();
-      lamp.position.set(x, 2.93, z);
-      lamp.add(new THREE.Mesh(tray, paint));
-      for (const dz of [-.045, .045]) { const m = new THREE.Mesh(tube, this.tubeMat); m.position.set(0, -.045, dz); lamp.add(m); }
-      for (const dx of [-.95, .95]) { const m = new THREE.Mesh(rod, paint); m.position.set(dx, .2, 0); lamp.add(m); }
-      const light = new THREE.PointLight(0xffefd8, LIGHT.tubes, 9, 1.6);
-      light.position.set(x, 2.7, z);
-      this.scene.add(lamp, light);
+  /** The bulbs in the hall's hanging lamps; two of them light the room, the spot above the car stands in for a third. */
+  private lightLamps(): THREE.PointLight[] {
+    const bulb = this.track(new THREE.SphereGeometry(.045, 12, 8));
+    for (const [x, y] of LAMPS) {
+      const m = new THREE.Mesh(bulb, this.bulbMat);
+      m.position.set(x, y - .08, 0);
+      this.scene.add(m);
+    }
+    return [LAMPS[1], LAMPS[4]].map(([x, y]) => {
+      const light = new THREE.PointLight(0xffc88a, LIGHT.lamps, 9, 1.6);
+      light.position.set(x, y - .3, 0);
+      this.scene.add(light);
       return light;
     });
   }
@@ -327,15 +327,14 @@ export class WorkshopScene {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
       const mat = mesh.material as THREE.MeshStandardMaterial;
-      this.disposables.push(mesh.geometry, mat, ...[mat.map, mat.normalMap].filter((x) => x !== null));
+      this.disposables.push(mesh.geometry, mat, ...[mat.map, mat.normalMap, mat.roughnessMap, mat.aoMap].filter((x) => x !== null));
       for (const map of [mat.map, mat.normalMap]) if (map) map.anisotropy = 8;
       mesh.receiveShadow = true;
-      if (/^Clerestory/.test(mat.name)) this.paneMat = mat;
     });
     this.scene.add(gltf.scene);
     const shade = this.track(makeContactShadowTexture()), contact = new THREE.Mesh(this.track(new THREE.PlaneGeometry(5.3, 3)), this.track(new THREE.MeshBasicMaterial({ map: shade, transparent: true, depthWrite: false })));
     contact.rotation.x = -Math.PI / 2;
-    contact.position.y = .013; // the floor lies up to 9 mm high
+    contact.position.y = .006;
     // Bake environment map at full workshop brightness, then restore current dimmed state
     this.syncLightVisuals(false);
     this.carHolder.visible = false;
@@ -382,7 +381,7 @@ export class WorkshopScene {
     model.root.rotation.set(0, 0, 0);
     model.root.updateMatrixWorld(true);
 
-    // Seat all four tyres flush on the concrete floor (y = 0)
+    // Seat all four tyres flush on the stage (y = 0)
     const wheelWorld = new THREE.Vector3();
     model.wheels.fl.getWorldPosition(wheelWorld);
     const groundOffset = wheelWorld.y - model.wheelRadius;
@@ -444,11 +443,10 @@ export class WorkshopScene {
     this.hemi.intensity = LIGHT.hemi * (dim ? .2 : 1);
     this.keyLight.intensity = LIGHT.key * (dim ? .08 : 1);
     this.rimLight.intensity = LIGHT.rim * (dim ? .5 : 1);
-    this.benchLight.intensity = LIGHT.bench * (dim ? .12 : 1);
-    for (const l of this.tubeLights) l.intensity = LIGHT.tubes * (dim ? .04 : 1);
-    this.tubeMat.emissiveIntensity = LIGHT.glow * (dim ? .04 : 1);
+    this.coolLight.intensity = LIGHT.cool * (dim ? .12 : 1);
+    for (const l of this.lampLights) l.intensity = LIGHT.lamps * (dim ? .04 : 1);
+    this.bulbMat.emissiveIntensity = LIGHT.glow * (dim ? .04 : 1);
     this.scene.environmentIntensity = LIGHT.room * (dim ? .22 : 1);
-    if (this.paneMat) this.paneMat.emissiveIntensity = dim ? 0.35 : 3;
 
     const beamPower = (this.lightsOn ? 9 : 0) + (this.spotsOn ? 11 : 0);
     this.headSpotL.intensity = beamPower;

@@ -174,7 +174,8 @@ export const CREDITS: readonly CreditGroup[] = [
     category: 'Fahrzeug & Cockpit',
     items: [
       { title: 'VAZ-2108 Rally (3D-Modell)', author: 'matthew0451 (Sketchfab)', license: 'CC BY-NC 4.0' },
-      { title: 'Garage „Realistic Car Garage – Cinematic Automotive“', author: 'Sagar Modi (Sketchfab)', license: 'CC BY 4.0' },
+      { title: 'Halle „Garage / Warehouse“', author: 'Dogus ß ô â (Sketchfab)', license: 'CC BY 4.0' },
+      { title: 'Werkzeugwagen und Reifen „Realistic Car Garage – Cinematic Automotive“', author: 'Sagar Modi (Sketchfab)', license: 'CC BY 4.0' },
       { title: 'Kabinen-Oberflächen (9 Scans)', author: 'Rob Tuytel, Rohit Seervi, Charlotte Baglioni, Dario Barresi, Dimitrios Savva, colormass, Rico Cilliers (Poly Haven)', license: 'CC0' },
       { title: 'Glasschaden-Referenz', author: 'Foto-Referenz von Jose A. Bernat Bacete (Getty Images)', license: 'Nur Vorlage' },
     ],

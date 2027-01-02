@@ -108,6 +108,7 @@ describe('Menu prefs and car summaries', () => {
     expect(text).toContain('matthew0451');
     expect(text).toContain('Animal Animator');
     expect(text).toContain('Sagar Modi');
+    expect(text).toContain('Dogus');
     expect(text).toContain('Poly Haven');
     expect(text).toContain('Jose A. Bernat Bacete');
   });
