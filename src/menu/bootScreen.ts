@@ -1,6 +1,6 @@
 // Controls #boot in two modes:
-// - 'kino' (initial site open -> workshop): seamless dark fade matching Entwurf 2's top brand & bottom hairline.
-// - 'dossier' (loading a stage): editorial stage card with self-drawing route silhouette & real weather/car info.
+// - 'kino' (initial site open -> workshop): VAZ-2108 headlight Match-Cut with smooth progress bar.
+// - 'dossier' (loading a stage): editorial stage dossier with smoothly interpolated white route trace.
 import type { RouteSvgData, StageEntry } from './prefs';
 
 export interface DossierInfo {
@@ -19,10 +19,22 @@ export function routeDashOffset(pathLength: number, progress: number): number {
   return pathLength * (1 - clampProgress(progress));
 }
 
+/** Smoothly interpolate displayed progress toward milestone target, creeping gently toward ceiling while awaiting async work. */
+export function stepSmoothProgress(cur: number, target: number, ceiling: number, dt: number): number {
+  const safeDt = Math.min(Math.max(dt, 0), 0.1);
+  const t = clampProgress(target);
+  const c = Math.max(t, clampProgress(ceiling));
+  if (cur < t) {
+    const next = cur + (t - cur) * (1 - Math.exp(-safeDt * 6.5));
+    return Math.abs(t - next) < 0.002 ? t : next;
+  }
+  if (t >= 1) return 1;
+  return cur + (c - cur) * (1 - Math.exp(-safeDt * 0.5));
+}
+
 export class BootScreen {
   private readonly el: HTMLElement | null;
   private readonly bars: HTMLElement[];
-  private readonly kinoPct: HTMLElement | null;
   private readonly kinoStep: HTMLElement | null;
   private readonly dossierKicker: HTMLElement | null;
   private readonly dossierMeta: HTMLElement | null;
@@ -32,13 +44,17 @@ export class BootScreen {
   private readonly dossierMap: HTMLElement | null;
   private dossierRoute: SVGPathElement | null;
   private readonly dossierStep: HTMLElement | null;
-  private readonly dossierPct: HTMLElement | null;
+
   private routeLen = 0;
+  private shown = 0.04;
+  private target = 0.08;
+  private ceiling = 0.35;
+  private rafId = 0;
+  private lastNow = 0;
 
   constructor(root: HTMLElement | null = document.getElementById('boot')) {
     this.el = root;
     this.bars = root ? [...root.querySelectorAll<HTMLElement>('.boot-bar-fill')] : [];
-    this.kinoPct = root?.querySelector('.boot-pct') ?? null;
     this.kinoStep = root?.querySelector('.boot-step') ?? null;
     this.dossierKicker = root?.querySelector('.boot-d-kicker') ?? null;
     this.dossierMeta = root?.querySelector('.boot-d-meta') ?? null;
@@ -48,8 +64,8 @@ export class BootScreen {
     this.dossierMap = root?.querySelector('.boot-d-map') ?? null;
     this.dossierRoute = root?.querySelector<SVGPathElement>('.boot-d-route-fill') ?? null;
     this.dossierStep = root?.querySelector('.boot-d-step') ?? null;
-    this.dossierPct = root?.querySelector('.boot-d-pct') ?? null;
     this.measureRoute();
+    this.startLoop();
   }
 
   private measureRoute(): void {
@@ -60,6 +76,40 @@ export class BootScreen {
     } else {
       this.routeLen = 0;
     }
+  }
+
+  private applyVisual(p: number): void {
+    const clamped = clampProgress(p);
+    const widthCss = `${(clamped * 100).toFixed(2)}%`;
+    this.el?.style.setProperty('--boot-p', clamped.toFixed(3));
+    for (const b of this.bars) b.style.width = widthCss;
+    if (this.dossierRoute && this.routeLen > 0) {
+      this.dossierRoute.style.strokeDashoffset = routeDashOffset(this.routeLen, clamped).toFixed(1);
+    }
+  }
+
+  private startLoop(): void {
+    if (this.rafId || typeof requestAnimationFrame !== 'function') return;
+    if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.shown = this.target;
+      this.applyVisual(this.shown);
+      return;
+    }
+    this.lastNow = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(Math.max(0, now - this.lastNow) / 1000, 0.08);
+      this.lastNow = now;
+      this.shown = stepSmoothProgress(this.shown, this.target, this.ceiling, dt);
+      this.applyVisual(this.shown);
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  private stopLoop(): void {
+    if (!this.rafId) return;
+    cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
   }
 
   /** Switch to Proposal 2 (Etappen-Dossier) and reveal the curtain for stage loading. */
@@ -90,26 +140,28 @@ export class BootScreen {
       this.dossierRoute = this.dossierMap.querySelector<SVGPathElement>('.boot-d-route-fill');
       this.measureRoute();
     }
-    this.setProgress(0.06, 'Gelände & Physik werden geladen…');
+    this.shown = 0.02;
+    this.target = 0.08;
+    this.ceiling = 0.38;
+    this.applyVisual(this.shown);
+    if (this.dossierStep) this.dossierStep.textContent = 'Gelände & Physik werden geladen…';
     this.el.classList.remove('gone');
+    this.startLoop();
   }
 
-  setProgress(progress: number, stepLabel: string): void {
-    const p = clampProgress(progress);
-    const pctText = `${Math.round(p * 100)} %`;
-    const widthCss = `${(p * 100).toFixed(1)}%`;
-    this.el?.style.setProperty('--boot-p', p.toFixed(3));
-    for (const b of this.bars) b.style.width = widthCss;
-    if (this.kinoPct) this.kinoPct.textContent = pctText;
+  setProgress(progress: number, stepLabel: string, ceiling = progress): void {
+    this.target = clampProgress(progress);
+    this.ceiling = Math.max(this.target, clampProgress(ceiling));
     if (this.kinoStep) this.kinoStep.textContent = stepLabel;
-    if (this.dossierPct) this.dossierPct.textContent = pctText;
     if (this.dossierStep) this.dossierStep.textContent = stepLabel;
-    if (this.dossierRoute && this.routeLen > 0) {
-      this.dossierRoute.style.strokeDashoffset = routeDashOffset(this.routeLen, p).toFixed(1);
+    if (this.target >= 1 || !this.rafId) {
+      this.shown = this.target;
+      this.applyVisual(this.shown);
     }
   }
 
   hide(remove = false): void {
+    this.stopLoop();
     if (!this.el) return;
     this.el.classList.add('gone');
     if (remove) {

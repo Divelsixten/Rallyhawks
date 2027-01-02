@@ -5,6 +5,7 @@ import type { CarData } from '../src/data';
 import {
   clampProgress,
   routeDashOffset,
+  stepSmoothProgress,
 } from '../src/menu/bootScreen';
 import {
   buildCarSummary,
@@ -113,13 +114,20 @@ describe('Menu prefs and car summaries', () => {
     expect(text).toContain('Jose A. Bernat Bacete');
   });
 
-  it('clamps loading progress and maps it cleanly to route silhouette dashoffset', () => {
+  it('clamps loading progress, interpolates smoothly toward milestones, and maps to route dashoffset', () => {
     expect(clampProgress(-0.5)).toBe(0);
     expect(clampProgress(1.8)).toBe(1);
     expect(clampProgress(Number.NaN)).toBe(0);
     expect(routeDashOffset(400, 0)).toBe(400);
     expect(routeDashOffset(400, 0.5)).toBe(200);
     expect(routeDashOffset(400, 1)).toBe(0);
+
+    // Smoothly catches up to milestone target, then creeps gently without crossing ceiling
+    let p = 0.06;
+    for (let i = 0; i < 30; i++) p = stepSmoothProgress(p, 0.42, 0.72, 0.05);
+    expect(p).toBeGreaterThan(0.42);
+    expect(p).toBeLessThan(0.72);
+    expect(stepSmoothProgress(1, 1, 1, 0.05)).toBe(1);
   });
 
   it('projects real altai-course.json points into a closed SVG loop within bounds', () => {
