@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu';
 import { length, mix, smoothstep, texture, uv, vec2, vec3 } from 'three/tsl';
 import { uniform } from '../look/shared';
+import { routeMap, type Point } from '../world/routeMap';
 
 const W = 512, H = 352;
 const YELLOW = new THREE.Color('#ffc629'), INK = new THREE.Color('#191b1a');
@@ -13,23 +14,27 @@ export class Tablet {
   private readonly to: (x: number, z: number) => [number, number];
   private wait = 0;
 
-  constructor(route: { x: number; z: number }[]) {
+  constructor(route: readonly Point[]) {
     const map = document.createElement('canvas');
     map.width = W;
     map.height = H;
-    const xs = route.map((p) => p.x), zs = route.map((p) => p.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
-    const scale = Math.min((W - 60) / (x1 - x0), (H - 60) / (z1 - z0));
-    this.to = (x, z) => [W / 2 + (x - (x0 + x1) / 2) * scale, H / 2 + (z - (z0 + z1) / 2) * scale];
+    const lap = routeMap(route, W, H, 30);
+    this.to = lap.to;
     const g = map.getContext('2d')!;
     g.fillStyle = '#191b1a';
     g.fillRect(0, 0, W, H);
     g.beginPath();
-    for (const p of route) g.lineTo(...this.to(p.x, p.z));
+    for (const p of lap.line) g.lineTo(...p);
     g.closePath();
     g.lineJoin = 'round';
     g.lineWidth = 9;
     g.strokeStyle = '#efece2';
     g.stroke();
+    // start and thirds as in the menu
+    const spot = ([x, y]: [number, number], r: number, colour: string) => { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = colour; g.fill(); };
+    for (const p of lap.sectors) { spot(p, 12, '#191b1a'); spot(p, 8, '#efece2'); }
+    spot(lap.start, 15, '#191b1a');
+    spot(lap.start, 11, '#e04533');
     const picture = new THREE.CanvasTexture(map);
     picture.colorSpace = THREE.SRGBColorSpace;
     const shell = new THREE.Mesh(new THREE.BoxGeometry(.262, .184, .012), new THREE.MeshStandardNodeMaterial({ color: 0x151515, roughness: 1 }));
@@ -40,7 +45,7 @@ export class Tablet {
     const face = new THREE.Mesh(new THREE.PlaneGeometry(.244, .168), glow);
     face.position.z = .0066;
     this.root.add(shell, face);
-    this.update(0, route[0].x, route[0].z);
+    this.update(0, ...route[0]);
   }
 
   /** A few times a second is plenty. */

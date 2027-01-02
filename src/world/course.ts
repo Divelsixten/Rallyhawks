@@ -40,6 +40,8 @@ export interface CourseData {
 }
 
 export interface Course {
+  /** The control points of the file, for the map of the lap (routeMap.ts). */
+  points: [number, number][];
   loop: Station[];
   forks: Station[][];
   length: number;
@@ -129,5 +131,5 @@ export function buildCourse(data: CourseData, ground: Height): Course {
   });
   const [x, z, r, island] = data.square, round = data.forks.findIndex((f) => f.name === 'square'), { from, to } = data.forks[round];
   const lens = [...loop.filter((q) => q.s >= from && q.s <= to), ...forks[round].slice(6, -6).reverse()].map((q): [number, number] => [q.x, q.z]);
-  return { square: { x, z, r, island, lens, path: forks[round], from, to }, loop, forks, length, airstrip: data.airstrip, crests: data.crests.map(([s]) => s), village: data.village, bridge: snapToTiles(data.bridge, length) };
+  return { square: { x, z, r, island, lens, path: forks[round], from, to }, points: data.points, loop, forks, length, airstrip: data.airstrip, crests: data.crests.map(([s]) => s), village: data.village, bridge: snapToTiles(data.bridge, length) };
 }

@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { loadGlb } from '../data';
 import { Tablet } from './tablet';
+import type { Point } from '../world/routeMap';
 
 /** The seat in the car (m): front of its back, top of its cushion, middle; and his size against the model's 1.8 m. */
 const SEAT = { back: -.165, top: .435, z: .35 }, SIZE = .74;
@@ -76,7 +77,7 @@ export class Passenger {
   private readonly q = new THREE.Quaternion();
   private readonly euler = new THREE.Euler();
 
-  static async load(route: { x: number; z: number }[]): Promise<Passenger> {
+  static async load(route: readonly Point[]): Promise<Passenger> {
     const gltf = await loadGlb(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), 'assets/passenger.glb');
     return new Passenger(gltf.scene, new Tablet(route));
   }

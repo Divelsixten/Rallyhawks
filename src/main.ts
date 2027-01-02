@@ -221,7 +221,7 @@ async function runStage(
   }
   scene.add(model.root);
   const lean = new BodyLean(), dirt = new Dirt(), wipers = new Wipers();
-  const [passenger, driver] = model.seat ? await Promise.all([Passenger.load(playground.course.loop).catch((e) => (console.warn('passenger', e), null)), Driver.load().catch((e) => (console.warn('driver', e), null))]) : [null, null];
+  const [passenger, driver] = model.seat ? await Promise.all([Passenger.load(playground.course.points).catch((e) => (console.warn('passenger', e), null)), Driver.load().catch((e) => (console.warn('driver', e), null))]) : [null, null];
   for (const who of [passenger, driver]) if (who) model.board(who.root);
   const instruments = model.seat ? new Instruments() : null;
   if (instruments) model.board(instruments.root);

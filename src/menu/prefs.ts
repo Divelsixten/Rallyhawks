@@ -94,6 +94,8 @@ export function readOdoMeters(): number {
   }
 }
 
+export { buildRouteSvg, type RouteSvgData } from '../world/routeMap';
+
 export interface StageEntry {
   id: 'altai';
   name: string;
@@ -102,75 +104,6 @@ export interface StageEntry {
   surface: string;
   elevationM: number;
   note: string;
-}
-
-export interface RouteSvgData {
-  viewBox: string;
-  width: number;
-  height: number;
-  path: string;
-  start: [number, number];
-  sectors: [number, number][];
-}
-
-/** Project real course (x, z) points into a clean SVG loop (same orientation as src/car/tablet.ts). */
-export function buildRouteSvg(
-  points: readonly [number, number][],
-  width = 260,
-  height = 200,
-  pad = 14,
-): RouteSvgData {
-  if (points.length < 3) {
-    return { viewBox: `0 0 ${width} ${height}`, width, height, path: '', start: [width / 2, height / 2], sectors: [] };
-  }
-  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-  for (const [x, z] of points) {
-    if (x < x0) x0 = x;
-    if (x > x1) x1 = x;
-    if (z < z0) z0 = z;
-    if (z > z1) z1 = z;
-  }
-  const spanX = Math.max(1, x1 - x0);
-  const spanZ = Math.max(1, z1 - z0);
-  const scale = Math.min((width - pad * 2) / spanX, (height - pad * 2) / spanZ);
-  const cx = (x0 + x1) / 2;
-  const cz = (z0 + z1) / 2;
-  const to = (x: number, z: number): [number, number] => [
-    Math.round((width / 2 + (x - cx) * scale) * 10) / 10,
-    Math.round((height / 2 + (z - cz) * scale) * 10) / 10,
-  ];
-
-  // Compute cumulative arc length on full points to place exact 1/3 and 2/3 sector markers
-  let totalLen = 0;
-  const cum: number[] = [0];
-  for (let i = 1; i <= points.length; i++) {
-    const a = points[i - 1], b = points[i % points.length];
-    totalLen += Math.hypot(b[0] - a[0], b[1] - a[1]);
-    cum.push(totalLen);
-  }
-  const pointAtFrac = (frac: number): [number, number] => {
-    const target = totalLen * frac;
-    const idx = Math.max(0, cum.findIndex((d) => d >= target) - 1);
-    const p = points[idx % points.length];
-    return to(p[0], p[1]);
-  };
-
-  const step = Math.max(1, Math.floor(points.length / 210));
-  const cmds: string[] = [];
-  for (let i = 0; i < points.length; i += step) {
-    const [sx, sy] = to(points[i][0], points[i][1]);
-    cmds.push(`${i === 0 ? 'M' : 'L'}${sx} ${sy}`);
-  }
-  cmds.push('Z');
-
-  return {
-    viewBox: `0 0 ${width} ${height}`,
-    width,
-    height,
-    path: cmds.join(' '),
-    start: to(points[0][0], points[0][1]),
-    sectors: [pointAtFrac(1 / 3), pointAtFrac(2 / 3)],
-  };
 }
 
 export const STAGES: readonly StageEntry[] = [
