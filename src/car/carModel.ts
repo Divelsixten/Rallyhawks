@@ -25,6 +25,7 @@ import type { Bent } from '../game/wheelDamage';
 import { Cutout } from './cutout';
 import { setShape, SHAPE } from './shape';
 import { Dents, refine } from './dents';
+import { Cables } from './cables';
 import { Switches } from './switches';
 import { Jets, WiperArms } from './wipers';
 
@@ -47,6 +48,7 @@ export interface CarModel {
   wipers: WiperArms | null;
   jets: Jets | null;
   switches: Switches | null;
+  cables: Cables | null;
   /** Rain on its windows. */
   rain: { drops: RainDrops; cards: DropCards } | null;
   /** Put something into the cabin, placed in the car's own coordinates. */
@@ -154,6 +156,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
   let wipers: WiperArms | null = null;
   let jets: Jets | null = null;
   let switches: Switches | null = null;
+  let cables: Cables | null = null;
   let rain: CarModel['rain'] = null;
   let scratched: THREE.Mesh | null = null, glazing: Glazing | null = null, panes: THREE.Mesh[] = [];
   /** The driver's own seat would stand in front of the eyes: seen from inside its upper half is left out. */
@@ -191,6 +194,8 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       switches = new Switches(panel, lenses);
       for (const m of [switches.cabin, switches.outside]) { m.position.y -= LOW; shell.add(m); }
     }
+    const salon2 = car.id === 'vaz2108' ? gltf.scene.getObjectByName('bodysalon_2') as THREE.Mesh | undefined : undefined;
+    if (salon2) cables = new Cables(salon2);
     if (glass) {
       scratched = scratchedGlass(glass, mulberry32(31));
       const dirt = dirtyGlass(glass);
@@ -277,6 +282,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     wipers,
     jets,
     switches,
+    cables,
     wheelTurn: 0,
     rain,
     setInside(on) {

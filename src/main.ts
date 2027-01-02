@@ -314,8 +314,8 @@ async function runStage(
     model.setInside(chase.inside);
   }
   weather.onFlash = (far) => fxEvents.emit('lightning', { far });
-  fxEvents.on('landing', (e) => { chase.triggerLanding(e.strength); passenger?.jolt(e.strength); driver?.jolt(e.strength); });
-  fxEvents.on('impact', (e) => { chase.triggerImpact(Math.min(e.speed / 60, 1.5)); passenger?.jolt(Math.min(e.speed / 60, 1)); driver?.jolt(Math.min(e.speed / 60, 1)); });
+  fxEvents.on('landing', (e) => { chase.triggerLanding(e.strength); passenger?.jolt(e.strength); driver?.jolt(e.strength); model.cables?.jolt(e.strength); });
+  fxEvents.on('impact', (e) => { chase.triggerImpact(Math.min(e.speed / 60, 1.5)); passenger?.jolt(Math.min(e.speed / 60, 1)); driver?.jolt(Math.min(e.speed / 60, 1)); model.cables?.jolt(Math.min(e.speed / 60, 1.2)); });
 
   fxEvents.on('thump', (e) => { if (!e.from) chase.triggerImpact(.15 + .3 * e.strength); });
   fxEvents.on('breakable', (e) => { if (e.sound === 'stone' && !e.other) chase.triggerImpact(.2); });
@@ -700,6 +700,7 @@ async function runStage(
     camState.accel!.right = sideways * held;
     passenger?.update(dt, vehicle.accelFwd * held, sideways * held, chase.inside && mouse.yaw > .6 && mouse.yaw < 1.9);
     driver?.update(dt, model.wheelTurn, vehicle.accelFwd * held, sideways * held, vehicle.input.throttle, vehicle.input.brake, chase.inside);
+    model.cables?.update(dt, vehicle.accelFwd * held, sideways * held, (vehicle.wheels[0].compression + vehicle.wheels[1].compression) * .5, vehicle.speedKmh, vehicle.rpm, held, chase.inside);
     passenger?.tablet.update(dt, sim.renderPos.x, sim.renderPos.z);
     instruments?.update(dt, { kmh: vehicle.speedKmh, rpm: vehicle.rpm, load: vehicle.input.throttle, gear: vehicle.gear, lap: clock.elapsed }, chase.inside);
     dirt.step(vehicle, dt, playground.woodsAt);
