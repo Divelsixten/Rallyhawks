@@ -8,6 +8,10 @@ export type Rgb = readonly [number, number, number];
 type P = readonly [number, number, number];
 type Uv = readonly [number, number];
 
+/** From hundreds of metres away a face narrower than this, or smaller than that both ways, covers no pixel (m). */
+const NARROW = .1, SMALL = .35;
+const speck = (a: number, b: number) => Math.min(a, b) < NARROW || Math.max(a, b) < SMALL;
+
 export class Mesher {
   readonly pos: number[] = [];
   private readonly nor: number[] = [];
@@ -15,8 +19,8 @@ export class Mesher {
   private readonly surf: number[] = [];
   /** Colour, and metres above the ground / 8. */
   private readonly tint: number[] = [];
-  /** Triangles always drawn, only up close, and only from afar in their place. */
-  private readonly idx: Record<'all' | 'near' | 'far', number[]> = { all: [], near: [], far: [] };
+  /** Triangles always drawn, only up close, and only from afar in their place; `away`: those of all and far that still count from very far away. */
+  private readonly idx: Record<'all' | 'near' | 'far' | 'away', number[]> = { all: [], near: [], far: [], away: [] };
   private into: 'all' | 'near' | 'far' = 'all';
   private m = new THREE.Matrix4();
   private readonly n = new THREE.Matrix3();
@@ -55,12 +59,17 @@ export class Mesher {
     this.tint.push(c[0], c[1], c[2], Math.min(Math.max((v.y - this.ground) / 8, 0), 1));
   }
 
-  /** Four corners counter-clockwise seen from outside; `ns` gives each corner its own normal. */
-  quad(a: P, b: P, c: P, d: P, uv: [Uv, Uv, Uv, Uv], kind: number, tint: Rgb, seed = this.r() * 40, ns?: [P, P, P, P]): void {
+  private face(tiny: boolean, ...corners: number[]): void {
+    this.idx[this.into].push(...corners);
+    if (this.into !== 'near' && !tiny) this.idx.away.push(...corners);
+  }
+
+  /** Four corners counter-clockwise seen from outside; `ns` gives each corner its own normal. `tiny`: not seen from very far away. */
+  quad(a: P, b: P, c: P, d: P, uv: [Uv, Uv, Uv, Uv], kind: number, tint: Rgb, seed = this.r() * 40, ns?: [P, P, P, P], tiny = false): void {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
     const n: P = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], i = this.pos.length / 3;
     [a, b, c, d].forEach((p, k) => this.put(p, ns?.[k] ?? n, uv[k], seed, kind, tint));
-    this.idx[this.into].push(i, i + 1, i + 2, i, i + 2, i + 3);
+    this.face(tiny, i, i + 1, i + 2, i, i + 2, i + 3);
   }
 
   /** A box around x, y, z with its grain along `grain`; `open` leaves out faces: any of the letters lrbtnf (n = back, f = front). */
@@ -70,7 +79,7 @@ export class Mesher {
     const face = (id: string, ...q: [P, P, P, P]) => {
       if (open.includes(id)) return;
       const w = q.map(([i, j, k]) => [x + i * a, y + j * b, z + k * c] as const) as [P, P, P, P], l = q.map(([i, j, k]) => uv([i * a, j * b, k * c])) as [Uv, Uv, Uv, Uv];
-      this.quad(...w, l, kind, tint, seed);
+      this.quad(...w, l, kind, tint, seed, undefined, 'fn'.includes(id) ? speck(sx, sy) : 'lr'.includes(id) ? speck(sz, sy) : speck(sx, sz));
     };
     face('f', [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]);
     face('n', [1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]);
@@ -86,11 +95,11 @@ export class Mesher {
     for (let k = 0; k < sides; k++) {
       const p = at(k), q = at(k + 1), u = k / sides * radius * 6.28, w = (k + 1) / sides * radius * 6.28;
       const c = (x: number, n: P): P => [x, y + n[1] * radius, z + n[2] * radius];
-      this.quad(c(x0, p), c(x0, q), c(x1, q), c(x1, p), [[x0, u], [x0, w], [x1, w], [x1, u]], kind, tint, seed, [p, q, q, p]);
+      this.quad(c(x0, p), c(x0, q), c(x1, q), c(x1, p), [[x0, u], [x0, w], [x1, w], [x1, u]], kind, tint, seed, [p, q, q, p], 2 * radius < NARROW);
       if (k % 2 === 0) for (const [x, s] of [[x0, -1], [x1, 1]] as const) {
         const e = at(k + 2), pale: Rgb = [tint[0] * 1.25, tint[1] * 1.2, tint[2] * 1.1], o: P = [x, y, z], n: P = [s, 0, 0], uv: [Uv, Uv, Uv, Uv] = [[0, 0], [.02, .05], [.04, .1], [.02, .05]];
-        if (s < 0) this.quad(o, c(x, e), c(x, q), c(x, p), uv, kind, pale, seed, [n, n, n, n]);
-        else this.quad(o, c(x, p), c(x, q), c(x, e), uv, kind, pale, seed, [n, n, n, n]);
+        if (s < 0) this.quad(o, c(x, e), c(x, q), c(x, p), uv, kind, pale, seed, [n, n, n, n], 2 * radius < SMALL);
+        else this.quad(o, c(x, p), c(x, q), c(x, e), uv, kind, pale, seed, [n, n, n, n], 2 * radius < SMALL);
       }
     }
   }
@@ -99,10 +108,10 @@ export class Mesher {
   plate(outline: Uv[], z: number, thick: number, kind: number, tint: Rgb): void {
     const seed = this.r() * 40, i = this.pos.length / 3;
     for (const p of outline) this.put([p[0], p[1], z], [0, 0, 1], p, seed, kind, tint);
-    for (const t of THREE.ShapeUtils.triangulateShape(outline.map((p) => new THREE.Vector2(...p)), [])) this.idx[this.into].push(i + t[0], i + t[1], i + t[2]);
+    for (const t of THREE.ShapeUtils.triangulateShape(outline.map((p) => new THREE.Vector2(...p)), [])) this.face(false, i + t[0], i + t[1], i + t[2]);
     outline.forEach((p, k) => {
       const q = outline[(k + 1) % outline.length];
-      this.quad([p[0], p[1], z - thick], [q[0], q[1], z - thick], [q[0], q[1], z], [p[0], p[1], z], [[0, 0], [.1, 0], [.1, thick], [0, thick]], kind, tint, seed);
+      this.quad([p[0], p[1], z - thick], [q[0], q[1], z - thick], [q[0], q[1], z], [p[0], p[1], z], [[0, 0], [.1, 0], [.1, thick], [0, thick]], kind, tint, seed, undefined, speck(thick, Math.hypot(p[0] - q[0], p[1] - q[1])));
     });
   }
 
@@ -116,19 +125,22 @@ export class Mesher {
     }
   }
 
-  /** The shape seen up close and the one from afar; they share their corners. */
-  build(): [THREE.BufferGeometry, THREE.BufferGeometry] {
-    const g = new THREE.BufferGeometry(), { all, near, far } = this.idx;
+  /** The shape seen up close, the one from afar and the one from very far away; they share their corners. */
+  build(): [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry] {
+    const g = new THREE.BufferGeometry(), { all, near, far, away } = this.idx;
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.pos), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(this.nor), 3));
     g.setAttribute('aSurf', new THREE.BufferAttribute(new Float32Array(this.surf), 4));
     g.setAttribute('aTint', new THREE.BufferAttribute(new Uint8Array(this.tint.map((q) => Math.round(Math.min(Math.max(q, 0), 1) * 255))), 4, true));
     g.computeBoundingSphere();
-    const h = new THREE.BufferGeometry();
-    for (const [k, a] of Object.entries(g.attributes)) h.setAttribute(k, a);
-    h.boundingSphere = g.boundingSphere;
+    const other = (index: number[]) => {
+      const h = new THREE.BufferGeometry();
+      for (const [k, a] of Object.entries(g.attributes)) h.setAttribute(k, a);
+      h.boundingSphere = g.boundingSphere;
+      h.setIndex(index);
+      return h;
+    };
     g.setIndex(all.concat(near));
-    h.setIndex(all.concat(far));
-    return [g, h];
+    return [g, other(all.concat(far)), other(away)];
   }
 }

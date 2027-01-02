@@ -25,6 +25,8 @@ const LOGS: Rgb[] = [[.46, .4, .35], [.55, .5, .46], [.38, .32, .28]];
 
 /** Parked vehicles and fences are drawn this far (m): beyond they are a few pixels in the haze. */
 const SHOWN = 380;
+/** And from here on the houses go without their window bars, the sides of their boards and the like (mesher.ts): at most a sixth of a pixel wide on a screen of 1080 lines. */
+const AWAY = 600;
 
 export class Village {
   readonly group = new THREE.Group();
@@ -34,7 +36,7 @@ export class Village {
   readonly trees: Tree[] = [];
   /** Where the downloaded models stand. */
   readonly spots: Spot[] = [];
-  private readonly lots: { near: THREE.Mesh; far: THREE.Mesh; x: number; z: number; wide: number; top: number }[] = [];
+  private readonly lots: { near: THREE.Mesh; far: THREE.Mesh; away: THREE.Mesh; x: number; z: number; wide: number; top: number }[] = [];
   private readonly settled = new THREE.Vector3(Infinity, 0, 0);
   private reach = 80;
   private readonly props: { mesh: THREE.Object3D; spots: Spot[] }[] = [];
@@ -70,16 +72,16 @@ export class Village {
     let m = new Mesher(r);
     const flush = () => {
       if (!m.pos.length) return;
-      const [near, far] = m.build().map((g, i) => {
+      const [near, far, away] = m.build().map((g, i) => {
         const mesh = new THREE.Mesh(g, wood);
-        mesh.name = i ? 'houses-far' : 'houses';
+        mesh.name = ['houses', 'houses-far', 'houses-away'][i];
         mesh.castShadow = mesh.receiveShadow = true;
+        mesh.visible = i === 1;
         this.group.add(mesh);
         return mesh;
       }), { center: { x, z }, radius: wide } = near.geometry.boundingSphere!;
       near.geometry.computeBoundingBox();
-      near.visible = false;
-      this.lots.push({ near, far, x, z, wide, top: near.geometry.boundingBox!.max.y });
+      this.lots.push({ near, far, away, x, z, wide, top: near.geometry.boundingBox!.max.y });
       m = new Mesher(r);
     };
     /** Something small at x, z on the ground, if there is room. */
@@ -246,8 +248,10 @@ export class Village {
     if (this.settled.distanceTo(eye) < 3) return;
     this.settled.copy(eye);
     for (const l of this.lots) {
-      l.near.visible = Math.hypot(l.x - eye.x, l.z - eye.z) < this.reach;
-      l.far.visible = !l.near.visible && inSight(this.height, eye, l.x, l.z, l.wide, l.top);
+      const d = Math.hypot(l.x - eye.x, l.z - eye.z), seen = d < this.reach || inSight(this.height, eye, l.x, l.z, l.wide, l.top);
+      l.near.visible = d < this.reach;
+      l.far.visible = seen && d >= this.reach && d < AWAY;
+      l.away.visible = seen && d >= this.reach && d >= AWAY;
     }
     for (const { mesh, spots } of this.props) mesh.visible = spots.some((s) => Math.hypot(s.x - eye.x, s.z - eye.z) < SHOWN && inSight(this.height, eye, s.x, s.z, 3, s.y + 4));
     this.fences.hide(eye, SHOWN);

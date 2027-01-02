@@ -6,6 +6,7 @@ import { events } from '../src/game/events';
 import { createWorld, initPhysics } from '../src/sim/physics';
 import type { Vehicle } from '../src/sim/vehicle';
 import { buildCourse, PathIndex, type Course } from '../src/world/course';
+import { Mesher } from '../src/world/mesher';
 import { Village } from '../src/world/village';
 
 let village: Village, course: Course, main: PathIndex;
@@ -44,6 +45,27 @@ describe('village', () => {
     const far = village.group.children.filter((o) => o.name === 'houses-far').reduce((n, o) => n + (o as THREE.Mesh).geometry.index!.count / 3, 0), fence = village.group.children.filter((o) => o.name.startsWith('fence')).map((o) => (o as Copies).shown + 'x' + (o as THREE.Mesh).geometry.index!.count / 3);
     console.log('far', far, village.group.children.length, fence.join(' '));
     expect(far).toBeLessThan(tris / 2.2);
+    const away = village.group.children.filter((o) => o.name === 'houses-away').reduce((n, o) => n + (o as THREE.Mesh).geometry.index!.count / 3, 0);
+    expect(away).toBeLessThan(far / 3);
+  });
+
+  it('draws each lot once at any distance, and less of it from very far away', () => {
+    const parts = ['houses', 'houses-far', 'houses-away'].map((name) => village.group.children.filter((o) => o.name === name)), { x, z } = village.built[0], camera = new THREE.PerspectiveCamera();
+    for (const [d, most] of [[0, 0], [300, 1], [3000, 2]]) {
+      camera.position.set(x, 8, z - d);
+      village.update(camera);
+      parts[0].forEach((_, i) => expect(parts.filter((list) => list[i].visible).length).toBe(1));
+      if (d === 0) expect(parts[0].some((o) => o.visible)).toBe(true);
+      if (d === 3000) expect(parts[most].every((o) => o.visible)).toBe(true);
+    }
+  });
+
+  it('leaves out from very far away only what is narrower than a pixel', () => {
+    const m = new Mesher(() => 0);
+    m.box(0, 0, 0, 3, 2, .05, 0, [1, 1, 1]); // a board: front and back stay
+    m.box(0, 0, 0, 2, .06, .06, 0, [1, 1, 1]); // a bar
+    m.either(() => m.box(0, 0, 0, 3, 2, 3, 0, [1, 1, 1]), () => m.box(0, 0, 0, 3, 2, 3, 0, [1, 1, 1], 'x', 'b')); // only what stands for it from afar
+    expect(m.build().map((g) => g.index!.count / 3)).toEqual([36, 34, 14]);
   });
 
   it('gives in where a car drives through a fence, and stands again later', () => {
