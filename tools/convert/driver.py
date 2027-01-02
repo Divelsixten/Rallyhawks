@@ -3,8 +3,8 @@
 # (src/car/driver.ts seats him with it) and hands that are closed around a steering wheel.
 # pip install bpy scipy pillow && cd <empty folder> && python <repo>/tools/convert/driver.py VazhanGrid.glb
 # leaves driver-raw.glb there, which tools/convert/driver.mjs packs.
-import bmesh
 import bpy
+import bmesh
 import math
 import os
 import re
