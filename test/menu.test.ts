@@ -3,6 +3,10 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { CarData } from '../src/data';
 import {
+  clampProgress,
+  routeDashOffset,
+} from '../src/menu/bootScreen';
+import {
   buildCarSummary,
   CREDITS,
   DEFAULT_PREFS,
@@ -98,5 +102,14 @@ describe('Menu prefs and car summaries', () => {
     expect(text).toContain('Animal Animator');
     expect(text).toContain('Poly Haven');
     expect(text).toContain('Jose A. Bernat Bacete');
+  });
+
+  it('clamps loading progress and maps it cleanly to route silhouette dashoffset', () => {
+    expect(clampProgress(-0.5)).toBe(0);
+    expect(clampProgress(1.8)).toBe(1);
+    expect(clampProgress(Number.NaN)).toBe(0);
+    expect(routeDashOffset(400, 0)).toBe(400);
+    expect(routeDashOffset(400, 0.5)).toBe(200);
+    expect(routeDashOffset(400, 1)).toBe(0);
   });
 });

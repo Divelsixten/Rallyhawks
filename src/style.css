@@ -25,14 +25,17 @@ html, body {
   position: fixed;
   inset: 0;
   z-index: 20;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background: var(--paper);
-  color: var(--ink);
+  background: radial-gradient(ellipse at 50% 42%, #1d2024 0%, #141618 70%, #0f1113 100%);
+  color: #f6f4ee;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
   transition: opacity 0.45s ease;
+}
+
+#boot[data-mode='dossier'] {
+  background:
+    radial-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 0) 0 0 / 18px 18px,
+    linear-gradient(108deg, #111315 0%, #171a1c 56%, #1c1f21 100%);
 }
 
 #boot.gone {
@@ -40,24 +43,173 @@ html, body {
   pointer-events: none;
 }
 
-.boot-title {
-  font-size: 20px;
-  font-weight: 600;
+.boot-kino,
+.boot-dossier {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(24px, 4vh, 42px) clamp(28px, 5vw, 64px) clamp(28px, 4.5vh, 48px);
+  box-sizing: border-box;
+}
+
+#boot[data-mode='kino'] .boot-dossier,
+#boot[data-mode='dossier'] .boot-kino {
+  display: none;
+}
+
+.boot-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.boot-brand {
+  font: 600 clamp(22px, 2.4vw, 30px)/1 Inter, system-ui, sans-serif;
+  letter-spacing: 0.2em;
+  color: #f6f4ee;
+}
+
+.boot-meta,
+.boot-d-meta {
+  font-size: 12px;
+  font-weight: 500;
   letter-spacing: 0.14em;
+  color: rgba(246, 244, 238, 0.56);
 }
 
-.boot-sub {
-  font-size: 13px;
-  color: var(--ink-soft);
-}
-
-.boot-credit {
-  margin-top: 28px;
-  padding: 0 20px;
+.boot-d-kicker {
   font-size: 11px;
-  line-height: 1.6;
-  text-align: center;
-  opacity: .55;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  color: #e04533;
+}
+
+.boot-d-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  align-items: center;
+  gap: clamp(24px, 5vw, 64px);
+  max-width: 1080px;
+  width: 100%;
+  margin: auto 0;
+}
+
+.boot-d-info {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.boot-d-title {
+  margin: 0;
+  font-size: clamp(34px, 4.6vw, 56px);
+  font-weight: 600;
+  line-height: 1.06;
+  letter-spacing: -0.02em;
+}
+
+.boot-d-note {
+  margin: 0;
+  max-width: 440px;
+  font-size: 15px;
+  line-height: 1.55;
+  color: rgba(235, 232, 224, 0.7);
+}
+
+.boot-d-facts {
+  margin: 8px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 36px;
+}
+
+.boot-d-facts dt {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(246, 244, 238, 0.46);
+}
+
+.boot-d-facts dd {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: #f6f4ee;
+}
+
+.boot-d-map {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.boot-d-svg {
+  width: min(360px, 100%);
+  height: auto;
+  overflow: visible;
+}
+
+.boot-d-route-fill {
+  @media (prefers-reduced-motion: no-preference) {
+    transition: stroke-dashoffset 0.35s ease-out;
+  }
+}
+
+.boot-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.boot-status {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13px;
+}
+
+.boot-step,
+.boot-d-step {
+  color: rgba(246, 244, 238, 0.68);
+}
+
+.boot-pct,
+.boot-d-pct {
+  font-weight: 600;
+  color: #f6f4ee;
+}
+
+.boot-bar {
+  position: relative;
+  width: 100%;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.boot-bar-fill {
+  position: absolute;
+  left: 0;
+  top: -0.5px;
+  height: 2px;
+  background: #e04533;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: width 0.32s ease-out;
+  }
+}
+
+@media (max-width: 720px) {
+  .boot-d-main {
+    grid-template-columns: 1fr;
+  }
+  .boot-d-map {
+    justify-content: flex-start;
+  }
 }
 
 /* ── In-Game HUD (Direction D — Stage Chronograph Crescent & Pace Rail + Night Mode Stufe 2) ── */
