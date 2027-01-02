@@ -2,6 +2,7 @@
 // the user's volumes (localStorage), the decoded sounds, looping voices and one-shots.
 // Browser rules: the context is made suspended and resumes on the first key or click; M mutes; the
 // context suspends while the tab is hidden.
+import { order } from './samples';
 import { smoothGrains } from './rallyModel';
 import { GROUPS, attenuate, clamp, groupGain, voiceGain, type Attenuation, type Group, type MixJson } from './mix';
 import { publicUrl } from '../data';
@@ -268,6 +269,18 @@ export class AudioSystem {
     })();
     this.loading.set(name, p);
     return p;
+  }
+
+  /** A loop worked out in the worker instead of fetched; from now on it is a sound like any other. */
+  make(name: string, entry: SoundEntry, set: 'v8' | 'v4', kind: string, rate: number): void {
+    if (this.loading.has(name)) return;
+    this.manifest.sounds[name] = entry;
+    this.loading.set(name, new Promise((done) => order(set, kind, rate, (data) => {
+      const sound = this.ctx.createBuffer(1, data.length, rate);
+      sound.copyToChannel(data, 0);
+      this.buffers.set(name, sound);
+      done(sound);
+    })));
   }
 
   loadAll(names: Iterable<string>): Promise<unknown> {

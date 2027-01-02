@@ -11,6 +11,7 @@ import { CabinAudio } from './cabinAudio';
 import { CrashAudio } from './crashAudio';
 import { ExhaustAudio } from './exhaustAudio';
 import { HerdAudio } from './herdAudio';
+import { blowerSound, MADE, voiceOf } from './madeEngine';
 import { RallyAudio } from './rallyAudio';
 import { softClip } from './rallyModel';
 import { surfaceMix } from './surfaceModel';
@@ -18,6 +19,8 @@ import type { AudioSystem, Loop } from './system';
 import { Vector3 } from 'three';
 
 const CURVE_POINTS = 24;
+/** The blower from outside, and from the seat right behind it. */
+const BLOWER = 1.6, BLOWER_INSIDE = 1.9;
 /** Share of the original limiter cut: in a slide the wheels spin up to it all the time, and full cuts rattle in the ear. */
 const SOFT_CUT = .35;
 /** The rolling itself, against the stones and the engine; its hiss above this pitch only tires the ear. */
@@ -34,6 +37,8 @@ export class CarAudio {
   readonly pipe: ExhaustAudio;
   readonly herd: HerdAudio;
   private turbo: Loop | null = null;
+  /** The blower on the bonnet. */
+  private readonly blower: Loop | null = null;
   private readonly blowoff = new Blowoff();
   private readonly roll: { gravel: Loop; tarmac: Loop; skidGravel: Loop; skidTarmac: Loop };
   /** Forest floor swallows the bright part of the gravel loops. */
@@ -64,10 +69,10 @@ export class CarAudio {
   constructor(readonly sys: AudioSystem, readonly vehicle: Vehicle, readonly car: string, seed = 1) {
     const ctx = sys.ctx;
     this.bus = ctx.createGain();
-    this.rally = new RallyAudio(sys, vehicle);
+    this.rally = new RallyAudio(sys, vehicle, voiceOf(car));
     this.crash = new CrashAudio(sys, vehicle);
     this.cabin = new CabinAudio(sys);
-    this.pipe = new ExhaustAudio(sys);
+    this.pipe = new ExhaustAudio(sys, voiceOf(car));
     this.herd = new HerdAudio(sys);
     this.bus.connect(this.rally.input);
     this.detune = ctx.createConstantSource();
@@ -82,6 +87,7 @@ export class CarAudio {
     // EngineSound sorts its layers the same way (ascending ref, stable), so indices line up
     this.layers = specs.map((s) => sys.loop(s.name, 'engine', { out: this.bus, detune: this.detune }));
     if (t.turbo.enabled) this.turbo = sys.loop('A_Turbo_Whistle', 'engine', { out: this.bus });
+    if (MADE[car]?.blower) this.blower = sys.loop(MADE[car].blower, 'engine');
     this.muffle = ctx.createBiquadFilter();
     this.muffle.type = 'lowpass';
     this.muffle.frequency.value = 18000;
@@ -127,6 +133,10 @@ export class CarAudio {
     this.rally.update(dt);
     for (let i = 0; i < this.layers.length; i++) this.layers[i].set(en.weights[i] * en.volume, en.pitch[i], dt, 0.012);
     this.level = en.volume;
+    if (this.blower) {
+      const b = blowerSound(en.rpmDipped, v.t.maxRpm, v.shiftTimer > 0 ? en.load * .3 : en.load);
+      this.blower.set(b.level * (sys.inside ? BLOWER_INSIDE : BLOWER) * (1 - .4 * this.rally.hush), b.pitch, dt, .02);
+    }
 
     // limiter pops: an exhaust pop (fx draws the flame, exhaustAudio.ts plays it)
     while (this.popsSeen < en.limiterPops) {
@@ -213,6 +223,7 @@ export class CarAudio {
   dispose(): void {
     for (const l of this.layers) l.dispose();
     this.turbo?.dispose();
+    this.blower?.dispose();
     for (const l of Object.values(this.roll)) l.dispose();
     this.rally.dispose();
     this.crash.dispose();

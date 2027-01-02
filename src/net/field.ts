@@ -2,6 +2,7 @@
 // it travels is session.ts and peer.ts.
 import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three/webgpu';
+import { farVoice, makeVoice } from '../audio/madeEngine';
 import type { AudioSystem, Loop } from '../audio/system';
 import type { CarData } from '../data';
 import type { CircuitClock } from '../game/circuit';
@@ -204,16 +205,17 @@ export class Field {
 
   /** Its engine, from where it is. */
   private hum(f: Foe, dt: number): void {
-    const sys = this.audio, c = f.rival.state;
+    const sys = this.audio, c = f.rival.state, far = farVoice(f.player.car);
     if (!sys?.running || !c) return;
     if (!f.voice) {
       const pan = sys.ctx.createStereoPanner ? sys.ctx.createStereoPanner() : null;
       pan?.connect(sys.groups.engine);
-      f.voice = { pan, loop: sys.loop(ENGINE, 'engine', pan ? { out: pan } : {}) };
+      if (far) makeVoice(sys, f.player.car, true);
+      f.voice = { pan, loop: sys.loop(far?.name ?? ENGINE, 'engine', pan ? { out: pan } : {}) };
     }
     const at = sys.spatial(f.rival.position, sys.mix.attenuation.world);
     f.voice.pan?.pan.setTargetAtTime(at.pan, sys.ctx.currentTime, .05);
-    f.voice.loop.set(at.gain * (.35 + .45 * c.throttle) * (f.rival.age > 1.5 ? 0 : 1), Math.max(900, c.rpm) / AT, dt);
+    f.voice.loop.set(at.gain * (.35 + .45 * c.throttle) * (f.rival.age > 1.5 ? 0 : 1), Math.max(900, c.rpm) / (far?.rpm ?? AT), dt);
   }
 
   private rank(): void {

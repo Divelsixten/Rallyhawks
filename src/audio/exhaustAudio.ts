@@ -1,5 +1,6 @@
 // The bangs from the exhaust: every `backfire` event (fx/exhaust.ts on lift-off and shifts, the rev limiter in carAudio.ts).
 import { events } from '../game/events';
+import { PLAIN, type RallyVoice } from './madeEngine';
 import { popMix } from './popModel';
 import { softClip } from './rallyModel';
 import { Samples } from './samples';
@@ -17,7 +18,7 @@ export class ExhaustAudio {
   private readonly round: WaveShaperNode;
   private readonly out: GainNode;
 
-  constructor(private readonly sys: AudioSystem) {
+  constructor(private readonly sys: AudioSystem, private readonly voice: RallyVoice = PLAIN) {
     const { ctx } = sys;
     this.samples = new Samples(sys, 'exhaust');
     this.floor = ctx.createBiquadFilter();
@@ -29,6 +30,7 @@ export class ExhaustAudio {
     this.floor.connect(this.round).connect(this.out).connect(sys.groups.engine);
     this.off = events.on('backfire', (e) => {
       const m = popMix(e.intensity, e.antilag, Math.random);
+      m.pitch *= voice.deep;
       this.hush = Math.max(this.hush, m.level * (e.antilag ? .5 : .9));
       this.samples.play(m.big ? 'bang' : 'crackle', { level: m.level, pitch: m.pitch, out: this.floor, pos: e.pos });
       for (const [late, level] of m.after) this.samples.play('crackle', { level: m.level * level, pitch: m.pitch * (.9 + .3 * Math.random()), out: this.floor, pos: e.pos, late });
@@ -39,7 +41,7 @@ export class ExhaustAudio {
     const { inside, ctx } = this.sys;
     this.hush *= Math.exp(-dt / .07);
     this.floor.frequency.setTargetAtTime(inside ? FLOOR : 18000, ctx.currentTime, .05);
-    this.out.gain.setTargetAtTime(inside ? LEVEL_INSIDE : LEVEL, ctx.currentTime, .05);
+    this.out.gain.setTargetAtTime(this.voice.bangs * (inside ? LEVEL_INSIDE : LEVEL), ctx.currentTime, .05);
   }
 
   dispose(): void {
