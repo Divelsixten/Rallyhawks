@@ -379,6 +379,10 @@ export class MainMenu {
             <span class="rh-slider-val" data-vol-out>${Math.round(p.masterVolume * 100)} %</span>
           </div>
         </div>
+        <div class="rh-set-row">
+          <span class="rh-set-name">Beifahrer-Ansagen</span>
+          <button type="button" class="rh-toggle" data-act="toggle-pref" data-key="coDriver" aria-pressed="${p.coDriver}"><strong>${p.coDriver ? 'Ein' : 'Aus'}</strong></button>
+        </div>
       `;
     }
 
@@ -504,7 +508,7 @@ export class MainMenu {
         this.renderSettings();
         return;
       case 'toggle-pref': {
-        const key = el.dataset.key as 'post' | 'tractionAssist' | 'muted';
+        const key = el.dataset.key as 'post' | 'tractionAssist' | 'muted' | 'coDriver';
         this.prefs[key] = !this.prefs[key];
         savePrefs(this.prefs);
         this.renderSettings();

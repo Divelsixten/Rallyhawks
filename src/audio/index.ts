@@ -5,11 +5,13 @@ import { publicUrl } from '../data';
 import type { MixJson } from './mix';
 import { AudioSystem, type AudioManifest } from './system';
 import { CarAudio } from './carAudio';
+import { PacenotesAudio } from './pacenotesAudio';
 import { WeatherAudio } from './weatherAudio';
 
 export interface AudioHandle {
   sys: AudioSystem;
   car: CarAudio;
+  pacenotes: PacenotesAudio;
 }
 
 export async function startPlaygroundAudio(vehicle: Vehicle, carId: string, camera: THREE.Camera, params: URLSearchParams, inside: () => boolean = () => false): Promise<AudioHandle | null> {
@@ -21,7 +23,7 @@ export async function startPlaygroundAudio(vehicle: Vehicle, carId: string, came
   });
   const [manifest, mix] = await Promise.all([get<AudioManifest>('manifest.json'), get<MixJson>('mix.json')]);
   const sys = new AudioSystem(manifest, mix, base);
-  const car = new CarAudio(sys, vehicle, carId), rain = new WeatherAudio(sys, vehicle);
+  const car = new CarAudio(sys, vehicle, carId), rain = new WeatherAudio(sys, vehicle), pacenotes = new PacenotesAudio(sys);
 
   const unlock = () => {
     if (!sys.running) sys.unlock();
@@ -54,5 +56,5 @@ export async function startPlaygroundAudio(vehicle: Vehicle, carId: string, came
     rain.update(dt, car.crash.open);
   };
   requestAnimationFrame(frame);
-  return { sys, car };
+  return { sys, car, pacenotes };
 }

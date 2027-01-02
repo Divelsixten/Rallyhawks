@@ -74,6 +74,7 @@ import { BootScreen } from './menu/bootScreen';
 import { MainMenu } from './menu/mainMenu';
 import { AVAILABLE_CARS, buildCarSummary, buildRouteSvg, isCarId, loadPrefs, readOdoMeters, STAGES, type CarId, type LaunchConfig, type RouteSvgData } from './menu/prefs';
 import { WorkshopScene } from './menu/workshop';
+import { buildPacenotes, PacenoteCaller } from './game/pacenotes';
 
 const params = new URLSearchParams(location.search);
 /** Longest wait behind the boot screen for auto quality to settle (ms). */
@@ -419,12 +420,15 @@ async function runStage(
   const debugHud = new FrameHud(document.body, backend);
   const recorder = new Recorder(document.body, () => ({ backend, gpu, tier: look.qualityName, scale: look.scale, width: innerWidth, height: innerHeight, pixelRatio: renderer.getPixelRatio(), car: carId }));
   let audioHandle: AudioHandle | null = null;
+  let coDriverOn = cfg.prefs.coDriver;
+  const pacenotes = new PacenoteCaller(buildPacenotes(playground.course, courseData), playground.course.length);
   void startPlaygroundAudio(vehicle, car.sounds_like ?? carId, chase.camera, params, () => chase.inside).then((h) => {
     audioHandle = h;
     if (h) {
       h.sys.volumes.muted = cfg.prefs.muted;
       h.sys.volumes.master = cfg.prefs.masterVolume;
       h.sys.applyVolumes(false, false);
+      h.pacenotes.enabled = coDriverOn;
       h.sys.setPaused(pause.on);
     }
   }).catch(() => {});
@@ -436,6 +440,8 @@ async function runStage(
     onRestart: () => {
       repair();
       restart();
+      pacenotes.reset();
+      audioHandle?.pacenotes.clear();
       roadHint = 0;
       stageDistM = 0;
     },
@@ -446,6 +452,14 @@ async function runStage(
       audioHandle.sys.volumes.muted = !audioHandle.sys.volumes.muted;
       audioHandle.sys.applyVolumes(false, false);
       return audioHandle.sys.volumes.muted;
+    },
+    onToggleCoDriver: () => {
+      coDriverOn = !coDriverOn;
+      if (audioHandle) {
+        audioHandle.pacenotes.enabled = coDriverOn;
+        if (!coDriverOn) audioHandle.pacenotes.clear();
+      }
+      return coDriverOn;
     },
     onCycleCamera: () => {
       chase.cycle();
@@ -468,6 +482,7 @@ async function runStage(
   pause.attach(window);
   pause.watch((on) => {
     audioHandle?.sys.setPaused(on);
+    if (on) audioHandle?.pacenotes.clear();
     if (on && document.pointerLockElement) document.exitPointerLock();
     if (on) mouse.on = false;
     hands?.update(0, chase.camera, model.root, false); // no click may reach the switch last looked at
@@ -487,6 +502,7 @@ async function runStage(
       cameraName: chase.presetName,
       assistOn: vehicle.tractionAssist,
       weather: weather.kind,
+      coDriverOn,
     });
   });
 
@@ -708,6 +724,11 @@ async function runStage(
     roadHint = proj.index;
     // the car starts a little before the line, where the last lap would end
     stageDistM = clock.elapsed < 10 && proj.s > playground.road.length * .9 ? 0 : proj.s;
+    if (!curtain && audioHandle) {
+      for (const note of pacenotes.step(stageDistM, vehicle.forwardSpeed)) {
+        audioHandle.pacenotes.say(note.tokens);
+      }
+    }
     const board = switches?.board;
     const pedals = { brake: vehicle.input.brake > .05, reverse: vehicle.gear < 0, handbrake: vehicle.input.handbrake };
     pgHud.update({
