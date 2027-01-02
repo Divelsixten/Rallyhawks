@@ -111,7 +111,7 @@ async function main() {
   document.body.classList.add('in-menu');
   const workshop = new WorkshopScene(renderer);
   const summaries = AVAILABLE_CARS.map((id) => buildCarSummary(id, carMap[id], tuningJson));
-  await workshop.setCar(carMap[prefs.carId], prefs.liveryIndex);
+  await Promise.all([workshop.setCar(carMap[prefs.carId], prefs.liveryIndex), workshop.furnish().catch((e) => console.warn('garage', e))]);
   workshop.render(0);
 
   let menuRaf = 0;
