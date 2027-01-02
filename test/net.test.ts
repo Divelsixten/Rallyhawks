@@ -15,7 +15,7 @@ import { packState, readWord, unpackState, type CarState } from '../src/net/wire
 import { stateOf } from '../src/net/state';
 
 const json = (f: string) => JSON.parse(readFileSync(`public/data/${f}.json`, 'utf8'));
-const some = (o: Partial<CarState> = {}): CarState => ({ id: 1, time: 1.7e9 + .125, x: 12.5, y: 3, z: -900.25, qx: 0, qy: .6, qz: 0, qw: .8, vx: 30, vy: -1, vz: 4, wx: 0, wy: 1.5, wz: 0, steer: -.4, omega: [90, 91, 92, 93], rpm: 6000, throttle: 1, brake: false, lights: true, reverse: false, jump: 3, lap: 2, s: 4000, best: 210.5, ...o });
+const some = (o: Partial<CarState> = {}): CarState => ({ id: 1, time: 1.7e9 + .125, x: 12.5, y: 3, z: -900.25, qx: 0, qy: .6, qz: 0, qw: .8, vx: 30, vy: -1, vz: 4, wx: 0, wy: 1.5, wz: 0, steer: -.4, omega: [90, 91, 92, 93], rpm: 6000, throttle: 1, brake: false, lights: true, handbrake: true, gear: 3, reverse: false, jump: 3, lap: 2, s: 4000, best: 210.5, ...o });
 
 describe('what travels', () => {
   it('a state survives the way', () => {

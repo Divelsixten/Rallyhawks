@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { bend, type Dent } from '../car/dents';
 import { Driver } from '../car/driver';
+import { STEERING_RATIO } from '../car/carModel';
 import { SHAPES } from '../car/shape';
 import { loadGlb, type CarData } from '../data';
 import { cm } from '../ue';
@@ -43,6 +44,10 @@ export class OtherCar {
   private readonly skins: { mesh: THREE.Mesh; whole: Float32Array; facing: Float32Array; to: THREE.Matrix4; back: THREE.Matrix4; turn: THREE.Matrix3; home: THREE.Matrix3 }[] = [];
   private readonly radius: number;
   private seed = 0;
+  private readonly driver: Driver | null;
+  private readonly steering: { wheel: THREE.Object3D; rest: THREE.Quaternion } | null;
+  /** What he feels, worked out from the news about his car. */
+  private readonly felt = { wheel: 0, ahead: 0, right: 0, speed: 0, look: { yaw: 0, pitch: 0 } };
 
   static async load(car: CarData): Promise<OtherCar> {
     const gltf = await loadGlb(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), `assets/cars/${car.id}.glb`);
@@ -66,6 +71,9 @@ export class OtherCar {
       mesh.receiveShadow = !m.transparent;
       if (SMALL.test(m.name)) this.small.push(mesh);
     });
+    this.driver = driver;
+    const wheel = body.getObjectByName('steering_wheel');
+    this.steering = wheel ? { wheel, rest: wheel.quaternion.clone() } : null;
     if (driver) { root.add(driver.root); this.small.push(driver.root); }
     const named = (n: string) => body.getObjectByName(n);
     this.wheels = KEYS.map((k) => named(`wheel_${k}`)!);
@@ -96,7 +104,7 @@ export class OtherCar {
   }
 
   /** `ground`: height of the ground, which the wheels stand on. `dark`: 0 by day .. 1 at night. */
-  update(state: CarState, at: THREE.Vector3, turned: THREE.Quaternion, rolled: readonly number[], eye: THREE.Vector3, ground: (x: number, z: number) => number, dark: number): void {
+  update(state: CarState, at: THREE.Vector3, turned: THREE.Quaternion, rolled: readonly number[], eye: THREE.Vector3, ground: (x: number, z: number) => number, dark: number, dt = 0): void {
     const { root } = this, far = at.distanceTo(eye);
     root.visible = far < FAR;
     if (!root.visible) return;
@@ -109,11 +117,24 @@ export class OtherCar {
       P.set(h.position.x, this.rest[i], h.position.z).applyQuaternion(turned).add(at);
       h.position.y = this.rest[i] + Math.min(UP, Math.max(-DOWN, ground(P.x, P.z) + this.radius - P.y));
     });
+    if (far < NEAR && dt > 0) this.drive(state, turned, dt);
     const shines = state.lights ? .5 + 2.5 * dark : 0, red = state.brake ? 2.4 : state.lights ? .5 : 0;
     this.head.visible = shines > 0;
     this.tail.visible = red > 0;
     (this.head.material as THREE.MeshBasicMaterial).color.set(0xfff0d6).multiplyScalar(shines);
     (this.tail.material as THREE.MeshBasicMaterial).color.set(0xff2210).multiplyScalar(red);
+  }
+
+  /** He steers, shifts and looks into the bends as the one in the player's own car does. */
+  private drive(state: CarState, turned: THREE.Quaternion, dt: number): void {
+    const { felt, driver, steering } = this, ease = 1 - Math.exp(-dt * 12), f = P.set(1, 0, 0).applyQuaternion(turned), speed = state.vx * f.x + state.vz * f.z;
+    felt.wheel += (state.steer * STEERING_RATIO - felt.wheel) * ease;
+    felt.ahead += (Math.min(12, Math.max(-12, (speed - felt.speed) / dt)) - felt.ahead) * ease * .4;
+    felt.speed = speed;
+    felt.right += (-speed * state.wy - felt.right) * ease;
+    felt.look.yaw = Math.abs(speed) > 3 ? Math.min(.7, Math.max(-.7, felt.wheel * .12 - state.wy * .3)) : 0;
+    if (steering) steering.wheel.quaternion.copy(steering.rest).multiply(ROLL.setFromAxisAngle(AXLE, felt.wheel));
+    driver?.update(dt, { wheel: felt.wheel, ahead: felt.ahead, right: felt.right, throttle: state.throttle, brake: state.brake ? .7 : 0, gear: state.gear, handbrake: state.handbrake, inside: false, look: felt.look });
   }
 
   /** It was hit there: its metal goes where that of its own driver went. */
@@ -177,4 +198,5 @@ export class OtherCar {
   }
 }
 
+const ROLL = new THREE.Quaternion(), AXLE = new THREE.Vector3(1, 0, 0);
 const P = new THREE.Vector3(), N = new THREE.Vector3(), A = new THREE.Vector3(), B = new THREE.Vector3(), V = new THREE.Vector3();

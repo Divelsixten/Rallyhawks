@@ -60,6 +60,7 @@ import { carAxis } from './world/meadow';
 import { Forest } from './world/forest';
 import { RearMirrors } from './car/rearMirrors';
 import { SHAPE } from './car/shape';
+import { gaze } from './car/gaze';
 import { HerbField } from './world/herbs';
 import { GrassField } from './world/grass';
 import { PoppyField } from './world/poppies';
@@ -418,7 +419,9 @@ async function runStage(
     velocity: vehicle.velocity,
     ground: feel,
     accel: { ahead: 0, right: 0 },
+    neck: driver?.eyes,
   };
+  const gazing = { yaw: 0, pitch: 0 };
 
   // Warm shaders once before hiding the boot screen
   camState.forward.set(1, 0, 0).applyQuaternion(sim.renderRot);
@@ -699,7 +702,12 @@ async function runStage(
     camState.accel!.ahead = vehicle.accelFwd * held;
     camState.accel!.right = sideways * held;
     passenger?.update(dt, vehicle.accelFwd * held, sideways * held, chase.inside && mouse.yaw > .6 && mouse.yaw < 1.9);
-    driver?.update(dt, model.wheelTurn, vehicle.accelFwd * held, sideways * held, vehicle.input.throttle, vehicle.input.brake, chase.inside);
+    if (driver) {
+      const { s, lateral, halfWidth } = playground.road.project(sim.renderPos, roadHint), back = vehicle.gear < 0; // backwards the two pedals have changed places
+      gaze(playground.road, sim.renderPos, camState.forward, vehicle.velocity, s, Math.max(0, Math.abs(lateral) - halfWidth), gazing);
+      driver.update(dt, { wheel: model.wheelTurn, ahead: vehicle.accelFwd * held, right: sideways * held, throttle: back ? vehicle.input.brake : vehicle.input.throttle, brake: back ? vehicle.input.throttle : vehicle.input.brake, gear: vehicle.gear, handbrake: vehicle.input.handbrake, inside: chase.inside, look: gazing });
+      model.levers?.move(driver.moves);
+    }
     model.cables?.update(dt, vehicle.accelFwd * held, sideways * held, (vehicle.wheels[0].compression + vehicle.wheels[1].compression) * .5, vehicle.speedKmh, vehicle.rpm, held, chase.inside);
     passenger?.tablet.update(dt, sim.renderPos.x, sim.renderPos.z);
     instruments?.update(dt, { kmh: vehicle.speedKmh, rpm: vehicle.rpm, load: vehicle.input.throttle, gear: vehicle.gear, lap: clock.elapsed }, chase.inside);

@@ -23,6 +23,7 @@ import { dirtyGlass, scratchedGlass } from './windscreen';
 import { rubber, stand, type Tyres } from './tyres';
 import type { Bent } from '../game/wheelDamage';
 import { Cutout } from './cutout';
+import { Levers } from './levers';
 import { setShape, SHAPE } from './shape';
 import { Dents, refine } from './dents';
 import { Cables } from './cables';
@@ -49,6 +50,7 @@ export interface CarModel {
   jets: Jets | null;
   switches: Switches | null;
   cables: Cables | null;
+  levers: Levers | null;
   /** Rain on its windows. */
   rain: { drops: RainDrops; cards: DropCards } | null;
   /** Put something into the cabin, placed in the car's own coordinates. */
@@ -68,7 +70,7 @@ export interface CarModel {
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 /** Turns of the steering wheel per turn of the front wheels. */
-const STEERING_RATIO = 9;
+export const STEERING_RATIO = 9;
 /** What the driver has around him (cabin.ts), and what else is shaded by the roof. */
 const SHADED = /^stickers$/, SHADE = .85, SEATS = /^(salon_\d|things)$/, CABIN = /^(salon_\d|things|tubes|carcass_inner)$/;
 /** Parts the road throws its dirt on. */
@@ -157,6 +159,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
   let jets: Jets | null = null;
   let switches: Switches | null = null;
   let cables: Cables | null = null;
+  let levers: Levers | null = null;
   let rain: CarModel['rain'] = null;
   let scratched: THREE.Mesh | null = null, glazing: Glazing | null = null, panes: THREE.Mesh[] = [];
   /** The driver's own seat would stand in front of the eyes: seen from inside its upper half is left out. */
@@ -171,6 +174,9 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
       if ((o as THREE.Mesh).isMesh && ((o as THREE.Mesh).material as THREE.Material).name === 'glass') glass = o as THREE.Mesh;
     });
     if (detail) dressCabin(inside, (m) => { let f: THREE.Object3D = m; while (f.parent && f !== steeringWheel && f !== root) f = f.parent; return f; }, detail, shell);
+    levers = new Levers(inside);
+    levers.root.position.y -= LOW;
+    shell.add(levers.root);
     const p = new THREE.Vector3(), hides = (g: THREE.BufferGeometry, i: number, m: THREE.Matrix4) => {
       p.fromBufferAttribute(g.attributes.position, i).applyMatrix4(m);
       return Math.abs(p.z - eye![1] / 100) < .3 && p.x > -.6 && p.x < -.05 && p.y > .5 && p.y < 1.21;
@@ -283,6 +289,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     jets,
     switches,
     cables,
+    levers,
     wheelTurn: 0,
     rain,
     setInside(on) {

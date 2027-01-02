@@ -12,6 +12,18 @@ type Box = readonly [number, number, number, number, number, number];
 export interface Dial { name: string; at: Three; r: number; from: number; to: number; step: number; minor: number; red?: [number, number]; unit: string }
 export interface Hinging { pivot: Three; arm: Three; face: Three; spread: number }
 
+/** A lever or pedal: it turns about `pivot` across the car. `parts`: whole pieces of that material whose middles lie in the box. */
+export interface Lever { parts: RegExp; box: Box; pivot: Three }
+/** One for a hand: the middle of the grip, which way the thumb points along it, and how far it goes (rad). */
+export interface Handle extends Lever { grip: Three; along: Three; throw: number }
+/** One for a foot: where the ball of the foot pushes, and how far it goes (rad). */
+export interface Pedal extends Lever { pad: Three; throw: number }
+export interface Controls {
+  gear: Handle; handbrake: Handle; gas: Pedal; brake: Pedal; clutch: Pedal;
+  /** Where the left foot rests, and the height of the floor under the heels. */
+  rest: Three; floor: number;
+}
+
 export interface CarShape {
   /** How high the body stands over its drawn height, and the free space over the tyres front and rear (m). */
   ride: number; room: { f: number; r: number };
@@ -63,8 +75,10 @@ export interface CarShape {
   switches: Record<SwitchId, { at: Three; size: readonly [number, number] }>; proud: number;
   /** Driver: hips, steering wheel, his size against the model's 1.85 m and how far he leans back (rad; + = forward), so that his
    * helmet stays below the roof. Co-driver: front of his seat's back, its top, its middle. */
-  hips: Three; build: { /** How far his shoulders come forward to the wheel (model units), and how far out from his middle there is room for an elbow at the door (m). */ size: number; lean: number; forward: number; room: number }; /** Of its rim: the middle, the tilt, how far out its core runs and how thick it is (radius). */ wheel: { at: Three; tilt: number; rim: number; thick: number };
+  hips: Three; build: { /** How far his shoulders come forward to the wheel (model units), and how far out from his middle there is room for an elbow at the door (m). */ size: number; lean: number; forward: number; room: number; /** How much longer his legs are than the model's, to reach the pedals. */ legs: number }; /** Of its rim: the middle, the tilt, how far out its core runs and how thick it is (radius). */ wheel: { at: Three; tilt: number; rim: number; thick: number };
   seat: { back: number; top: number; z: number };
+  /** What he works with hands and feet (levers.ts, driver.ts). */
+  controls: Controls;
   /** What moves with each panel: whole pieces of these materials that lie within the box. */
   panels: Record<Panel, { box: Box; parts: RegExp; pane?: Pane; glued?: { parts: RegExp; box: Box } }>;
   /** Corners closer than this are one, when its parts are told apart (m). */
@@ -144,8 +158,16 @@ const VAZ: CarShape = {
     horn: { at: [.43, .826, -.351], size: [.035, .035] },
   },
   proud: .0165,
-  hips: [-.055, .535, -.351], build: { size: .83, lean: -.08, forward: .05, room: .25 }, wheel: { at: [.439, .83, -.351], tilt: -.262, rim: .1484, thick: .0155 },
+  hips: [-.055, .535, -.351], build: { size: .83, lean: -.08, forward: .05, room: .25, legs: 1.17 }, wheel: { at: [.439, .83, -.351], tilt: -.262, rim: .1484, thick: .0155 },
   seat: { back: -.165, top: .435, z: .35 },
+  controls: {
+    gear: { parts: /^salon_2$/, box: [.13, .55, -.02, .18, .75, .02], pivot: [.155, .47, 0], grip: [.155, .718, 0], along: unit([.15, .45, -.88]), throw: .2 },
+    handbrake: { parts: /^salon_2$/, box: [.02, .48, -.08, .06, .52, -.05], pivot: [-.036, .478, -.068], grip: [.045, .503, -.068], along: unit([.94, .34, 0]), throw: .4 },
+    gas: { parts: /^salon_3$/, box: [.84, .33, -.2, .94, .45, -.15], pivot: [.975, .462, -.178], pad: [.852, .372, -.178], throw: .2 },
+    brake: { parts: /^salon_3$/, box: [.84, .33, -.3, .94, .45, -.24], pivot: [.975, .462, -.27], pad: [.868, .362, -.27], throw: .13 },
+    clutch: { parts: /^salon_3$/, box: [.78, .33, -.4, .91, .45, -.34], pivot: [.975, .462, -.371], pad: [.802, .385, -.371], throw: .24 },
+    rest: [.795, .375, -.5], floor: .272,
+  },
   panels: {
     // the frames of the sliding windows are glued to them, like the writing to the rear window
     doorRight: { box: VAZ_DOOR, parts: VAZ_DOOR_PARTS, pane: 'doorRight', glued: { parts: /^salon_2$/, box: [-.2, .9, .6, .28, 1.13, .74] } },
@@ -234,8 +256,16 @@ const FULVIA: CarShape = {
     { name: 'left', part: /^chrome$/, at: [.8315, .837, -.728], faces: [-.997, .066, 0], wide: .047, high: .047, round: .047, bulge: 2.2, toward: [-1, -.05, -.16], view: [36, 32] },
     { name: 'right', part: /^chrome$/, at: [.8315, .837, .728], faces: [-.997, .066, 0], wide: .047, high: .047, round: .047, bulge: 2.2, toward: [-1, -.05, .16], view: [36, 32] },
   ],
-  hips: [-.085, .517, -.343], build: { size: .79, lean: -.12, forward: 0, room: .14 }, wheel: { at: [.2715, .8249, -.343], tilt: -.319, rim: .1492, thick: .0137 },
+  hips: [-.085, .517, -.343], build: { size: .79, lean: -.12, forward: 0, room: .14, legs: 1 }, wheel: { at: [.2715, .8249, -.343], tilt: -.319, rim: .1492, thick: .0137 },
   seat: { back: -.19, top: .44, z: .343 },
+  controls: {
+    gear: { parts: /^salon_1$/, box: [.05, .5, -.03, .16, .75, .02], pivot: [.17, .45, -.012], grip: [.08, .71, -.012], along: unit([.1, .45, -.88]), throw: .17 },
+    handbrake: { parts: /^salon_1$/, box: [-.2, .43, -.02, .03, .57, .02], pivot: [-.28, .42, 0], grip: [-.04, .524, 0], along: unit([.9, .36, 0]), throw: .22 },
+    gas: { parts: /^salon_1$/, box: [.6, .33, -.29, .68, .39, -.24], pivot: [.6, .29, -.262], pad: [.643, .378, -.262], throw: -.16 },
+    brake: { parts: /^salon_1$/, box: [.57, .36, -.38, .7, .56, -.32], pivot: [.74, .655, -.35], pad: [.592, .405, -.35], throw: .12 },
+    clutch: { parts: /^salon_1$/, box: [.57, .36, -.475, .7, .56, -.415], pivot: [.74, .655, -.445], pad: [.592, .405, -.445], throw: .2 },
+    rest: [.635, .37, -.525], floor: .275,
+  },
   panels: {
     doorRight: { box: FULVIA_DOOR, parts: FULVIA_DOOR_PARTS, pane: 'doorRight' },
     doorLeft: { box: left(FULVIA_DOOR), parts: FULVIA_DOOR_PARTS, pane: 'doorLeft' },
