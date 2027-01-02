@@ -1,5 +1,7 @@
 // What the cabin's shaders cannot know by themselves, worked out once for every corner: how much daylight comes in
 // through the windows, how closed in the place is, and what it is made of. car.mjs stores it as _LIGHT.
+import { availableParallelism } from 'node:os';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 export const CABIN = /^(salon_\d|things|tubes|carcass_inner)$/;
 /** Edges longer than this are halved, so that light can change across a panel (m). */
 const FINE = .075;
@@ -99,8 +101,34 @@ function tracer(tris) {
   };
 }
 
+/** For each corner (place and normal, 6 numbers): daylight and openness. */
+function look(tris, corners) {
+  const hit = tracer(tris), RAYS = 72, NEAR = .3, out = new Float32Array(corners.length / 3);
+  // the same spread of directions everywhere, more of them straight ahead (cosine)
+  const fan = Array.from({ length: RAYS }, (_, i) => { const r = Math.sqrt((i + .5) / RAYS), a = i * 2.39996; return [r * Math.cos(a), r * Math.sin(a), Math.sqrt(1 - r * r)]; });
+  for (let c = 0; c < corners.length; c += 6) {
+    const p = [...corners.subarray(c, c + 3)], n = [...corners.subarray(c + 3, c + 6)];
+    const t = Math.abs(n[1]) < .9 ? [n[2], 0, -n[0]] : [0, -n[2], n[1]], l = Math.hypot(...t), a = t.map((v) => v / l), b = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]];
+    let sky = 0, open = 0;
+    for (const face of [1, -1]) { // some sheets are modelled inside out: they take the light of their other side
+      const o = p.map((v, k) => v + n[k] * .006 * face);
+      let s0 = 0, o0 = 0;
+      for (const f of fan) {
+        const d = a.map((_, k) => a[k] * f[0] + b[k] * f[1] + n[k] * f[2] * face), s = hit(o, d);
+        if (s === Infinity) s0 += d[1] > 0 ? 1 : .45; // the ground outside sends back less than the sky
+        o0 += Math.min(s / NEAR, 1);
+      }
+      if (o0 > open) [sky, open] = [s0, o0];
+      if (open > RAYS * .3) break;
+    }
+    out.set([Math.sqrt(sky / RAYS), open / RAYS], c / 3);
+  }
+  return out;
+}
+if (!isMainThread && workerData?.cabinLight) parentPort.postMessage(look(workerData.tris, workerData.corners));
+
 /** Adds `light` to every cabin mesh: daylight from the windows, openness of the near surroundings, 0, material. */
-export function lightCabin(groups) {
+export async function lightCabin(groups) {
   const tris = [], cabin = [];
   for (const [group, mats] of groups) for (const [mat, g] of mats) {
     const name = mat.getName();
@@ -108,29 +136,15 @@ export function lightCabin(groups) {
     else if (!/^(carcass_2108R|carcass_2)$/.test(name)) continue;
     for (const i of g.index) tris.push(...g.position[i]);
   }
-  const hit = tracer(Float32Array.from(tris)), RAYS = 72, NEAR = .3;
-  // the same spread of directions everywhere, more of them straight ahead (cosine)
-  const fan = Array.from({ length: RAYS }, (_, i) => { const r = Math.sqrt((i + .5) / RAYS), a = i * 2.39996; return [r * Math.cos(a), r * Math.sin(a), Math.sqrt(1 - r * r)]; });
-  let count = 0;
-  for (const [name, group, g] of cabin) {
-    const kind = kinds(name, group, g);
-    g.light = g.position.map((p, i) => {
-      count++;
-      const n = g.normal[i], t = Math.abs(n[1]) < .9 ? [n[2], 0, -n[0]] : [0, -n[2], n[1]], l = Math.hypot(...t), a = t.map((v) => v / l), b = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]];
-      let sky = 0, open = 0;
-      for (const face of [1, -1]) { // some sheets are modelled inside out: they take the light of their other side
-        const o = p.map((v, k) => v + n[k] * .006 * face);
-        let s0 = 0, o0 = 0;
-        for (const f of fan) {
-          const d = a.map((_, k) => a[k] * f[0] + b[k] * f[1] + n[k] * f[2] * face), s = hit(o, d);
-          if (s === Infinity) s0 += d[1] > 0 ? 1 : .45; // the ground outside sends back less than the sky
-          o0 += Math.min(s / NEAR, 1);
-        }
-        if (o0 > open) [sky, open] = [s0, o0];
-        if (open > RAYS * .3) break;
-      }
-      return [Math.sqrt(sky / RAYS), open / RAYS, 0, kind[i] / 15];
-    });
-  }
-  console.log('cabin light:', count, 'corners against', tris.length / 9, 'triangles');
+  // small things have many corners in one spot that all see the same; the rest is shared out among the processors
+  const spots = new Map(), spot = (g, i) => g.position[i].map((v) => Math.round(v * 250)).join() + g.normal[i].map((v) => Math.round(v * 3)).join();
+  for (const [, , g] of cabin) g.position.forEach((p, i) => { const k = spot(g, i); if (!spots.has(k)) spots.set(k, [...p, ...g.normal[i]]); });
+  const all = [...spots.values()], parts = availableParallelism();
+  const lit = await Promise.all(Array.from({ length: parts }, (_, w) => new Promise((done, fail) => {
+    const mine = Float32Array.from(all.filter((_, i) => i % parts === w).flat());
+    new Worker(new URL(import.meta.url), { workerData: { cabinLight: true, tris: Float32Array.from(tris), corners: mine } }).on('message', done).on('error', fail);
+  })));
+  [...spots.keys()].forEach((k, i) => { const w = i % parts, at = 2 * Math.floor(i / parts); spots.set(k, [lit[w][at], lit[w][at + 1]]); });
+  for (const [name, group, g] of cabin) { const kind = kinds(name, group, g); g.light = g.position.map((_, i) => [...spots.get(spot(g, i)), 0, kind[i] / 15]); }
+  console.log('cabin light:', all.length, 'spots against', tris.length / 9, 'triangles');
 }

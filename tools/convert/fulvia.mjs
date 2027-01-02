@@ -158,7 +158,7 @@ const ring = extra.ring;
 tag.steering_wheel = ring.middle;
 const { lean } = ring;
 console.log('steering wheel at', ring.middle.map((v) => v.toFixed(4)).join(' '), 'leans', (lean * 180 / Math.PI).toFixed(1), 'deg, rim', ring.radius.toFixed(4));
-if (!process.env.DARK) lightCabin(groups); // (it takes a minute)
+if (!process.env.DARK) await lightCabin(groups); // (it takes a minute)
 
 for (const n of root.listNodes()) n.dispose();
 for (const m of root.listMeshes()) m.dispose();

@@ -31,6 +31,8 @@ const SURFACES: Surface[] = [
   { size: .3, relief: .35, tone: .3, gloss: .7, fuzz: 0, tint: [1, 1, 1] }, // bare metal
   { size: .12, relief: 1.8, tone: 1.4, gloss: .06, fuzz: .4, tint: [1, 1, 1] }, // belts
   { size: .3, relief: .12, tone: .08, gloss: .5, fuzz: 0, tint: [1, 1, 1] }, // paint
+  { size: .3, relief: .05, tone: .05, gloss: 1.5, fuzz: 0, tint: [1, 1, 1] }, // lacquered wood
+  { size: .14, relief: .5, tone: .3, gloss: .5, fuzz: .15, tint: [1, 1, 1] }, // leather
 ];
 
 export async function loadCabinDetail(): Promise<THREE.DataArrayTexture> {
@@ -145,7 +147,7 @@ function dressed(old: THREE.MeshStandardMaterial, detail: THREE.DataArrayTexture
   const belt = (old.name === 'salon_2' ? smoothstep(.04, .12, base.r.sub(base.g)) : float(0)).toVar() as unknown as N;
   const m = SURFACES[METAL], b = SURFACES[BELT], also = (v: N, metals: number, belts: number): N => mix(mix(v, float(belts), step(.5, belt)), float(metals), step(.5, metal)) as unknown as N;
   const size = also(own.x as unknown as N, m.size, b.size), relief = also(own.y as unknown as N, m.relief, b.relief), tone = also(own.z as unknown as N, m.tone, b.tone);
-  const column = also(min(layer, 8).sub(step(7.5, layer).mul(3)) as unknown as N, METAL, BELT).round().toInt();
+  const column = also(min(layer, 8).sub(step(7.5, layer).mul(3)).mul(step(layer, 9.5)) as unknown as N, METAL, BELT).round().toInt();
 
   // each spot takes the picture from the side it faces most
   const at = varying(attribute('aMetres', 'vec3')) as unknown as V3, n = normalLocal as unknown as V3, a = n.abs();
