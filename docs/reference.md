@@ -6,7 +6,7 @@ The lap measures 6,757 m in plan and lies on the shore of the Bukhtarma reservoi
 
 About 16 bends have a radius of 12 to 15 m. Between them the road runs fast, so that they surprise. On the outside of each bend stands a higher earth wall, which shows the bend early and catches a car; the inside stays low.
 
-Lines lead through the open steppe: earth banks beside the road (`bank` in `playground.ts`), old fences and snow screens on their crowns (`fences`), a power line (`wires`, `src/world/wayside.ts`), rows of birches (`birches`, planted by `forest.ts`) and whitewashed posts wherever the ground falls away (`courseMarks.ts`).
+Lines lead through the open steppe: earth banks beside the road (`bank` in `playground.ts`), old fences and snow screens on their crowns (`fences`), a power line (`wires`, `src/world/wayside.ts`), rows of birches (`birches`, planted by `forest.ts`) and whitewashed posts wherever the ground falls away (`courseMarks.ts`). Arrow signs, marker posts and stakes are breakables of `fences.ts` (`Mark`): the car knocks them over whole, and they stand again once it is far away. `markLook.ts` gives them their shapes, rust, flaked paint and mud; their reflective faces throw the headlights back (`thrownBack` in `lamps.ts`), strongly in the dark, hardly by day.
 
 ## The field airstrip
 
