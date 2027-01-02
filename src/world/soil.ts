@@ -1,7 +1,7 @@
 // Soil that remembers. A 4 cm height map in road coordinates (s along, l across) is the ground of every road.
 // Every wheel presses, digs and pushes it; the picture, the wheels and the plants all read the same map.
 // Only the 320 m around the car are in memory, as a ring of tiles. soilMaker.ts makes each tile when it is needed;
-// what wheels changed is kept and laid over it again.
+// what wheels changed is kept and laid over it again. A side road has a map only while a car is near (see `rest`).
 import { textureWriter } from '../look/textureWriter';
 import type { Trodden } from './trodden';
 import * as THREE from 'three/webgpu';
@@ -30,16 +30,19 @@ interface Saved { from: number; wide: number; h: Int16Array; rest: Uint8Array }
 export interface Pass { s: number; l: number; ds: number; dl: number; hs: number; hl: number; lat: number; long: number; share: number; dt: number; odo: number }
 /** So many passes of others are kept for a tile that is not in memory. */
 const KEPT = 72;
+/** A side road keeps its map this long after the last wheel was on it (ms), however far away I am. */
+const LINGER = 20000;
+const NOTHING = new Float32Array(0);
 interface Patch { i0: number; i1: number; j0: number; j1: number }
 
 export class Soil implements SoilContact, Layers {
   /** Height over the plain road (m), then 0..1: freshly torn up, packed hard, still overgrown. Row j of the road lies in row j % (ring * ROWS). */
-  readonly h: Float32Array;
-  readonly fresh: Float32Array;
-  readonly pack: Float32Array;
-  readonly cover: Float32Array;
+  h = NOTHING;
+  fresh = NOTHING;
+  pack = NOTHING;
+  cover = NOTHING;
   /** Lowest the soil can get: deep on the road, nothing at the map's rim, rock and roots in between. */
-  readonly floor: Float32Array;
+  floor = NOTHING;
   readonly texture: THREE.DataTexture;
   readonly track: Track;
   /** How soaked it is, 0..1. */
@@ -48,13 +51,15 @@ export class Soil implements SoilContact, Layers {
   readonly puddles: PuddleField;
   /** Called with each patch of ground a wheel worked: position, travel direction (road coordinates), slip (m/s). */
   onWork: ((s: number, l: number, ds: number, dl: number, slip: number) => void) | null = null;
-  /** Called when a tile takes its place in the ring, with the number of the one it replaces (or -1). */
-  readonly onTile: ((tile: Tile, replaced: number) => void)[] = [];
+  /** Called when a tile takes its place in the ring, with the number of the one it replaces (or -1); null = that one only leaves. */
+  readonly onTile: ((tile: Tile | null, replaced: number) => void)[] = [];
 
   /** Which tile lies in each slot of the ring. */
   private readonly held: Int32Array;
   private readonly size: number;
   private readonly last: (Spot & { odo: number } | null)[] = [null, null, null, null];
+  /** When a wheel was last here (ms). */
+  private used = -Infinity;
   /** Passes of others' cars over tiles that are not in memory. */
   private readonly missed = new Map<number, Pass[]>();
   private readonly dirty = new Map<number, Patch>();
@@ -72,14 +77,19 @@ export class Soil implements SoilContact, Layers {
     const track = this.track = new Track(data), rows = track.ring * ROWS;
     this.puddles = new PuddleField(track, base, data.ford ? DRY_FROM : -Infinity);
     this.size = rows * NL;
-    [this.h, this.fresh, this.pack, this.cover, this.floor] = LAYERS.map(() => new Float32Array(this.size)) as [Float32Array, Float32Array, Float32Array, Float32Array, Float32Array];
     this.held = new Int32Array(track.ring).fill(-1);
-    this.texture = new THREE.DataTexture(new Uint16Array(4 * this.size), NL, rows, THREE.RGBAFormat, THREE.HalfFloatType);
+    this.texture = new THREE.DataTexture(null, 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
     this.texture.magFilter = this.texture.minFilter = THREE.LinearFilter;
     this.texture.wrapT = THREE.RepeatWrapping;
     this.texture.colorSpace = THREE.NoColorSpace;
-    this.texture.needsUpdate = true;
-    this.texture.onUpdate = () => { this.texture.image.data = null; }; // everything goes through `upload`
+    if (track.closed) {
+      this.texture.image.data = new Uint16Array(4 * this.size);
+      this.texture.onUpdate = () => { this.texture.image.data = null; }; // everything goes through `upload`
+      this.wake();
+    } else {
+      Object.assign(this.texture, { isStorageTexture: true }); // three makes it empty and sends nothing, which it would do while driving
+      this.texture.needsUpdate = true;
+    }
     if (typeof Worker !== 'undefined') {
       this.worker = new Worker(new URL('./soilWorker.ts', import.meta.url), { type: 'module' });
       this.worker.onmessage = ({ data: tile }: MessageEvent<Tile>) => { this.ready.push(tile); };
@@ -89,6 +99,42 @@ export class Soil implements SoilContact, Layers {
   }
 
   // ---------------------------------------------------------------- the ring
+
+  /** Is there memory for tiles? */
+  get awake(): boolean { return this.h.length > 0; }
+  /** Somebody else drives here. */
+  get driven(): boolean { return performance.now() - this.used < LINGER; }
+
+  private wake(): void {
+    for (const k of LAYERS) this[k] = new Float32Array(this.size);
+    this.stretch(NL, this.size / NL);
+  }
+
+  private stretch(width: number, height: number): void {
+    this.texture.dispose();
+    Object.assign(this.texture.image, { width, height });
+    this.texture.needsUpdate = true;
+  }
+
+  /** Once per frame while nobody is near a side road: give its memory back, tile by tile. What wheels changed stays in `saved`. */
+  rest(): void {
+    if (this.track.closed || this.driven) return;
+    for (const t of this.ready) this.asked.delete(t.tile);
+    this.ready.length = 0;
+    if (!this.awake) return;
+    for (let slot = 0; slot < this.held.length; slot++) {
+      const t = this.held[slot];
+      if (t < 0) continue;
+      this.save(t, slot * TILE);
+      this.held[slot] = -1;
+      this.dirty.delete(t);
+      this.made.delete(t);
+      for (const f of this.onTile) f(null, t);
+      return;
+    }
+    for (const k of LAYERS) this[k] = NOTHING;
+    this.stretch(1, 1);
+  }
 
   has(tile: number): boolean { return this.held[tile % this.track.ring] === tile; }
 
@@ -124,6 +170,7 @@ export class Soil implements SoilContact, Layers {
   }
 
   private place(tile: Tile): void {
+    if (!this.awake) this.wake();
     const slot = tile.tile % this.track.ring, before = this.held[slot], to = slot * TILE;
     if (before >= 0) this.save(before, to);
     for (const k of LAYERS) this[k].set(tile[k], to);
@@ -215,6 +262,7 @@ export class Soil implements SoilContact, Layers {
       const t = Math.floor(at.s / this.track.step / ROWS);
       if (this.track.bare(t)) return null;
       for (let k = -1; k <= 1; k++) this.need(t + k);
+      this.used = performance.now();
     }
     return at;
   }
@@ -325,6 +373,7 @@ export class Soil implements SoilContact, Layers {
     if (track.bare(t) || track.slabs && track.slabs.top(at.s, at.l) > -.02) return;
     const ds = last ? track.way(last.s, at.s) : 0, dl = last ? at.l - last.l : 0, moved = Math.hypot(ds, dl);
     this.last[i] = { ...at, odo: last ? (last.odo + moved) % 1e4 : 0 };
+    this.used = performance.now();
     if (!last || moved > 4 || moved < .005 && Math.abs(long) < 1) return;
     const f = track.frame(at.s, this.f), hs = fx * f.tx + fz * f.tz, hl = fz * f.tx - fx * f.tz, n = Math.hypot(hs, hl) || 1;
     const p: Pass = { s: last.s, l: last.l, ds, dl, hs: hs / n, hl: hl / n, lat, long, share: 1, dt, odo: last.odo };

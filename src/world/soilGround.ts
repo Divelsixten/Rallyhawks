@@ -17,7 +17,7 @@ const PLAIN_REACH = 75; // m: on the low tier the plain ribbon takes over from h
 const FADE = [85, 170], PLAIN_FADE = [36, 70]; // m from the camera: the soil turns into the plain ribbon's look before that starts
 const AHEAD = 14, FORGET = 100; // m: when a finer level is built before it is needed, and when it is dropped
 const BEHIND = 18; // tiles of the ring kept behind the camera; the rest lies ahead
-const NEAR = 260; // m: a road further away needs no height map
+const NEAR = 260, AWAY = 330; // m: a road further away needs no height map, and a side road gives its own back from here on
 const GROUP = 40; // tiles per plain mesh
 const CLOSE = 150; // m: parts of the plain ribbon as near as this are always drawn
 const ROUGH = 300; // m: and from here on with a third of the triangles
@@ -67,9 +67,10 @@ export class SoilGround {
     this.floor.setPlain(plain);
   }
 
-  private swap(tile: Tile, replaced: number): void {
+  private swap(tile: Tile | null, replaced: number): void {
     for (const mesh of this.chunks.get(replaced)?.levels ?? []) if (mesh) this.drop(mesh);
     this.chunks.delete(replaced);
+    if (!tile) return;
     const { track } = this.soil, [x, z] = track.world((tile.tile + .5) * ROWS * track.step, 0);
     this.chunks.set(tile.tile, { x, y: this.base(x, z), z, levels: LEVELS.map(() => null) });
   }
@@ -106,13 +107,14 @@ export class SoilGround {
     const { soil } = this, { track } = soil, { tile: here, dist } = track.closest(eye.x, eye.z);
     let spare = 1; // one costly thing per frame
     let from = here, to = here; // the unbroken run of tiles around the camera
-    if (dist < NEAR) {
+    if (dist > AWAY) soil.rest();
+    if (dist < NEAR || (!track.closed && soil.driven)) {
       const first = track.closed ? here - BEHIND : 0, last = first + track.ring - 1;
       // many at first, then no more than the frame can bear. At a low frame rate the car covers more ground per frame:
       // what it is about to reach must not be missing, or the physics has to wait for it.
       const late = !soil.has(track.tile(here + 10));
-      if (soil.follow(first, last, here + 4, this.chunks.size < track.ring ? 5 : late ? 3 : 1)) spare = 0;
-      if (soil.has(here)) {
+      if (soil.follow(first, last, here + 4, track.closed && this.chunks.size < track.ring ? 5 : late ? 3 : 1)) spare = 0;
+      if (dist < NEAR && soil.has(here)) {
         while (from > first && soil.has(track.tile(from - 1))) from--;
         to = here + 1;
         while (to <= last && soil.has(track.tile(to))) to++;

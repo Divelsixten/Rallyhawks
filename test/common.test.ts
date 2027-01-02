@@ -1,6 +1,6 @@
 // One world for all in a race: what one car knocks over lies there in every browser, and so do its ruts.
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DataTexture, Vector3 } from 'three';
 import { Ruts, shareWorld } from '../src/net/common';
 import { Session, type Link } from '../src/net/session';
@@ -12,7 +12,7 @@ import { Felling } from '../src/world/felling';
 import { Fences } from '../src/world/fences';
 import type { Tree } from '../src/world/forest';
 import { Soil, Soils } from '../src/world/soil';
-import { ROWS } from '../src/world/soilTrack';
+import { NL, ROWS } from '../src/world/soilTrack';
 
 const DT = 1 / 120;
 function wire(): [Link, Link] {
@@ -144,5 +144,49 @@ describe('ruts of others', () => {
     const hop = rut(true, (t) => (t < -.3 || t > -.2 ? 0 : .5));
     expect(hop).toBeCloseTo(rut(true), 3);
     expect(Math.abs(rut(true, (t) => (t < -.25 ? 0 : .5)))).toBeLessThan(.001);
+  }, 30_000);
+});
+
+describe('the map of a side road', () => {
+  const course = buildCourse(JSON.parse(readFileSync('public/data/altai-course.json', 'utf8')), () => 5), S = 120, L = 1;
+  const pass = (soil: Soil, long = 9) => { // a wheel of somebody else rolls over S
+    for (let k = 0; k <= 60; k++) { const [x, z] = soil.track.world(S - 1 + k / 30, L), [x1, z1] = soil.track.world(S + k / 30, L); soil.other(4, x, z, x1 - x, z1 - z, 0, long, DT); }
+    soil.other(4, Infinity, Infinity, 1, 0, 0, 0, DT);
+  };
+  const side = () => new Soil({ stations: course.forks[0], forest: [0, -99], forks: [], road: course.loop }, () => 5);
+
+  it('takes no memory until somebody comes, and none once all are gone; the ruts stay', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000), soil = side(), here = Math.floor(S / soil.track.step / ROWS), all = [here - 2, here - 1, here, here + 1, here + 2], left: number[] = [];
+    soil.onTile.push((tile, before) => { if (!tile) left.push(before); });
+    try {
+      expect(soil.awake).toBe(false);
+      expect(soil.water(...soil.track.world(S, L), 1)).toBeLessThanOrEqual(0);
+      for (const t of all) soil.need(t);
+      expect([soil.awake, soil.texture.image.width]).toEqual([true, NL]);
+      const at = () => Array.from({ length: 20 }, (_, i) => soil.h[soil.index(S - .4 + i * .04, L)]), plain = at();
+      pass(soil);
+      const worn = at();
+      expect(Math.min(...worn.map((h, i) => h - plain[i]))).toBeLessThan(-.01);
+      for (let i = 0; i < 20; i++) soil.rest();
+      expect(soil.awake).toBe(true); // a wheel has just been there
+      now.mockReturnValue(60_000);
+      for (let i = 0; i < 20; i++) soil.rest();
+      expect([soil.awake, soil.h.length, soil.texture.image.width]).toEqual([false, 0, 1]);
+      expect(left.sort((a, b) => a - b)).toEqual(all);
+      pass(soil); // while it is away
+      soil.need(here);
+      at().forEach((h, i) => expect(h).toBeCloseTo(worn[i], 3)); // the neighbours are missing: the new one waits
+      for (const t of all) soil.need(t);
+      expect(Math.min(...at().map((h, i) => h - worn[i]))).toBeLessThan(-.002);
+    } finally { now.mockRestore(); }
+  }, 30_000);
+
+  it('is there as soon as a wheel touches the ground', () => {
+    const soil = side(), [x, z] = soil.track.world(S, 0), hit = () => soil.contact(new Vector3(x, 5.5, z), new Vector3(0, -1, 0), 1)!.distance, before = hit(), now = vi.spyOn(performance, 'now').mockReturnValue(1e9);
+    try {
+      for (let i = 0; i < 20; i++) soil.rest();
+      expect(soil.awake).toBe(false);
+      expect(hit()).toBe(before);
+    } finally { now.mockRestore(); }
   }, 30_000);
 });

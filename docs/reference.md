@@ -98,7 +98,7 @@ Every road is a height map that wheels change (`src/world/soil.ts`). It has 4 cm
 - Only changed cells are sent to the GPU, tile by tile.
 - The body of the car has its own ground 0.2 m below the road; the terrain mesh lies 0.45 m lower and is cut away under the map (`inside`).
 
-A fork gets a map of its own. It ends where the map of the road begins, and `Soils` hands all of them to the wheels as one ground.
+A fork gets a map of its own. It ends where the map of the road begins, and `Soils` hands all of them to the wheels as one ground. Its memory (28 to 59 MB, and 11 to 24 MB on the graphics card) is there only while I am within 330 m or somebody else drove on it in the last 20 seconds (`rest` in `soil.ts`, `AWAY` in `soilGround.ts`); what wheels changed is kept, as on the lap.
 
 The outer hills follow a coarser survey of the region. The ranges on the skyline are procedural. These distant meshes are scenery only. Yellow posts mark the crests. Direction boards sit outside bends.
 

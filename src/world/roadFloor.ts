@@ -335,14 +335,16 @@ export class RoadFloor {
       litter: [mergeGeometries([stick(r, .34, .0055, .06, 5, 4), stick(r, .16, .0035, .04, 4, 3).translate(.07, 0, .05)]), stick(r, .22, .004, .05, 4, 4), cone(r)],
       root: [stick(r, 2.5, .034, .22, 26, 7)],
     };
-    soil.onTile.push(({ tile, lots }, replaced) => {
+    soil.onTile.push((made, replaced) => {
       this.strip(replaced);
       this.lots.delete(replaced);
-      this.lots.set(tile, lots);
-      for (const old of [replaced, tile]) {
+      for (const old of [replaced, made?.tile ?? replaced]) {
         for (const b of this.rocks.get(old) ?? []) if (b) boulders.remove(b);
         this.rocks.delete(old);
       }
+      if (!made) return;
+      const { tile, lots } = made;
+      this.lots.set(tile, lots);
       const rock = lots.rock ?? [], mine: (Boulder | null)[] = [];
       for (let o = 0; o < rock.length; o += LOT) {
         const [x, z] = soil.track.world(rock[o], rock[o + 1]), size = rock[o + 2];

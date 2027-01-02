@@ -8,7 +8,7 @@ import { fogU } from '../look/fog';
 import { carShade } from './meadow';
 import { buildCrumbMap } from './crumbs';
 import type { Soil } from './soil';
-import { CELL } from './soilTrack';
+import { CELL, NL, ROWS } from './soilTrack';
 import { keepOutside } from '../look/carSpace';
 import { loweredU, mirroring, steepness, wetTone } from '../look/wetLook';
 import { weatherU } from './weather';
@@ -47,7 +47,7 @@ class Earth extends THREE.MeshStandardNodeMaterial {
 function ground(soil: Soil, detail: THREE.DataTexture, plain: V3, shown: Shown, beyond: boolean): THREE.MeshStandardNodeMaterial {
   const mat = new Earth({ metalness: 0 });
   const at = uv() as unknown as V2, map = soil.texture, { track } = soil;
-  const step = vec2(1 / map.image.width, 1 / map.image.height);
+  const step = vec2(1 / NL, 1 / (track.ring * ROWS)); // not read off the texture: a side road's is a single dot until somebody is near
   // skirts hang below the ground to hide the seams between levels of detail
   const spot = attribute('aSpot', 'vec4') as unknown as V4, drop = spot.x; // drop, metres from the centreline, metres from the other road's map, forest floor
   const way = attribute('aWay', 'vec3') as unknown as V3, earth = saturate(spot.w) as unknown as N, bed = saturate(spot.w.negate()) as unknown as N; // metres along, across, outside the driven width
