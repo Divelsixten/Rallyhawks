@@ -8,8 +8,9 @@ import type { N, V2, V3, V4 } from './vegetation';
 import { villageMaterial } from './villageLook';
 
 /** Kinds of face beyond those of the village: an arrow sign, old paint over concrete or wood, a reflector. */
-const SIGN = 8, CHIPPED = 9, REFLECTOR = 10;
-const WHITE: Rgb = [.74, .72, .66], BLACK: Rgb = [.035, .037, .04], AMBER: Rgb = [1, .62, .06], GREY: Rgb = [.42, .41, .38];
+const SIGN = 8;
+export const CHIPPED = 9, REFLECTOR = 10, /** A guard rail's beam: zinc or paint, and as much rust as it is worn. */ STEEL = 11;
+export const WHITE: Rgb = [.74, .72, .66], BLACK: Rgb = [.035, .037, .04], AMBER: Rgb = [1, .62, .06], GREY: Rgb = [.42, .41, .38];
 /** Half the width and height of the arrow's plate, and the height of its middle (m). */
 export const PLATE = { x: .4, y: .375, up: 1.34 };
 
@@ -32,7 +33,7 @@ export function arrow(m: Mesher): void {
 }
 
 /** A post in rings: height and colour of each, its outline (x, z) and how much the rings fall towards +x and +z. */
-function ringed(m: Mesher, outline: [number, number][], rings: [number, number, number, number][], tints: Rgb[]): void {
+export function ringed(m: Mesher, outline: [number, number][], rings: [number, number, number, number][], tints: Rgb[]): void {
   const n = outline.length, seed = m.r() * 40, at = (k: number, j: number): [number, number, number] => {
     const [x, z] = outline[k % n], [y, thick, fallX, fallZ] = rings[j];
     return [x * thick, y - x * fallX - z * fallZ, z * thick];
@@ -46,10 +47,12 @@ function ringed(m: Mesher, outline: [number, number][], rings: [number, number, 
   const top = rings.length - 1;
   for (let k = 1; k + 1 < n; k += 2) m.quad(at(0, top), at((k + 2) % n, top), at(k + 1, top), at(k, top), [[0, 0], [.03, 0], [.03, .03], [0, .03]], CHIPPED, tints[top - 1], seed);
 }
+/** A rectangle `2a` x `2b` with its corners cut by `c`. */
+export const cornered = (a: number, b: number, c: number): [number, number][] => [[a, -b + c], [a, b - c], [a - c, b], [c - a, b], [-a, b - c], [-a, c - b], [c - a, -b], [a - c, -b]];
 /** A marker post, .13 m wide, with its band cut on the slant and a reflector on both sides. */
 export function marker(m: Mesher): void {
-  const a = .065, b = .05, c = .018, outline: [number, number][] = [[a, -b + c], [a, b - c], [a - c, b], [c - a, b], [-a, b - c], [-a, c - b], [c - a, -b], [a - c, -b]];
-  ringed(m, outline, [[-.28, 1.06, 0, 0], [.02, 1.05, 0, 0], [.6, 1, .9, 0], [.83, .985, .9, 0], [.97, .97, .9, -.45], [.985, .84, .9, -.45]], [WHITE, WHITE, BLACK, WHITE, WHITE]);
+  const b = .05;
+  ringed(m, cornered(.065, b, .018), [[-.28, 1.06, 0, 0], [.02, 1.05, 0, 0], [.6, 1, .9, 0], [.83, .985, .9, 0], [.97, .97, .9, -.45], [.985, .84, .9, -.45]], [WHITE, WHITE, BLACK, WHITE, WHITE]);
   for (const side of [1, -1]) m.at(0, .715, side * b * .99, side > 0 ? 0 : Math.PI, () => {
     m.box(0, 0, .002, .058, .116, .008, TIN, [.12, .12, .12], 'x', 'n');
     m.box(0, 0, .006, .046, .104, .008, REFLECTOR, [1, 1, 1], 'x', 'n');
@@ -103,8 +106,15 @@ export function markMaterial(detail: THREE.DataTexture): THREE.MeshLambertNodeMa
   const cell = s.x.mul(620).sin().mul(s.y.mul(620).sin()).mul(smoothstep(6, 2, positionWorld.distance(cameraPosition))).mul(.25).add(.8) as unknown as N;
   const plastic = mix(glassy.mul(.42).mul(cell), mud, veil.mul(.5)) as unknown as V3;
 
-  mat.colorNode = mix(mix(mix(base, sign, is(SIGN)), old, is(CHIPPED)), plastic, is(REFLECTOR));
+  // ---- a beam: x along it, y across. Rust starts at the edges and seams and eats its way along
+  const pull = texture(detail, vec2(s.y.div(.7).add(seed), s.x.div(6).add(seed.mul(.3))) as never).g as unknown as N;
+  const eaten = big.g.mul(.42).add(small.g.mul(.33)).add(pull.mul(.25)).add(smoothstep(.1, .16, s.y.abs()).mul(.05)).add(grit.g.sub(.5).mul(.12)).add(worn.mul(.27)) as unknown as N;
+  const stain = smoothstep(.6, .7, eaten) as unknown as N, deep = smoothstep(.69, .73, eaten) as unknown as N;
+  const skin = c.rgb.mul(pull.mul(.5).add(.72)).mul(grit.r.mul(.16).add(.92)) as unknown as V3;
+  const beam = mix(mix(mix(skin, skin.mul(vec3(.78, .5, .32)), stain.mul(.75)), rust.mul(1.15), deep.mul(.93)), mud, splash.mul(.35).add(big.r.mul(.1))) as unknown as V3;
+
+  mat.colorNode = mix(mix(mix(mix(base, sign, is(SIGN)), old, is(CHIPPED)), plastic, is(REFLECTOR)), beam, is(STEEL));
   const shine = mix(vec3(.95, .43, .008).mul(stripe).mul(clean).mul(is(SIGN)).mul(is(CHIPPED).oneMinus()), glassy.mul(veil.mul(.6).oneMinus()).mul(cell).mul(1.8), is(REFLECTOR)) as unknown as V3;
-  (mat as unknown as { emissiveNode: THREE.Node }).emissiveNode = shine.mul(thrownBack(positionWorld as unknown as V3, normalWorld as unknown as V3));
+  (mat as unknown as { emissiveNode: THREE.Node }).emissiveNode = shine.mul(is(STEEL).oneMinus()).mul(thrownBack(positionWorld as unknown as V3, normalWorld as unknown as V3));
   return mat;
 }
