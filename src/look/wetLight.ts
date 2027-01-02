@@ -35,16 +35,17 @@ const waves = Fn(([p, far]: [V2, N]) => {
   const q = p.add(vec2(sin(p.y.mul(3.1).add(t)), sin(p.x.mul(2.7).sub(t.mul(1.3)))).mul(.16)).toVar();
   out.addAssign(vec2(sin(q.x.mul(17).add(q.y.mul(7)).sub(t.mul(5))).add(sin(q.x.mul(9).sub(q.y.mul(23)).sub(t.mul(6.3)))), sin(q.y.mul(15).sub(q.x.mul(8)).add(t.mul(4.1))).add(sin(q.y.mul(11).add(q.x.mul(21)).add(t.mul(5.2))))).mul(breeze));
   const rain = weatherU.rain as unknown as N;
-  If(rain.greaterThan(.01).and(far.lessThan(22)), () => {
+  If(rain.greaterThan(.01).and(far.lessThan(30)), () => {
     // every drop makes one ring that runs out and dies; each square of the ground gets its next drop somewhere else
     for (const [size, shift] of [[.21, 0], [.27, 17.3], [.34, 41.7]] as const) {
       const c = p.div(size).add(shift).toVar(), cell = c.floor().toVar(), seed = hash(cell.x.mul(157.31).add(cell.y.mul(311.7)).add(shift)).toVar();
       const clock = t.mul(1.35).add(seed.mul(7)).toVar(), turn = clock.floor(), age = fract(clock).toVar(), lot = hash(turn.mul(13.7).add(seed.mul(953))).toVar();
       const mid = vec2(fract(lot.mul(7.13)), fract(lot.mul(31.7))).mul(.4).add(.3), d = c.sub(cell).sub(mid).mul(size).toVar(), r = length(d).max(1e-4).toVar();
-      const ring = r.sub(age.mul(size * .34)).toVar(), high = exp(ring.mul(ring).mul(-9000)).mul(sin(ring.mul(330))).mul(float(1).sub(age)).mul(select(lot.lessThan(rain.mul(.65)), 1, 0));
+      const ring = r.sub(age.mul(size * .34)).toVar(), high = exp(ring.mul(ring).mul(-9000)).mul(sin(ring.mul(330))).mul(float(1).sub(age)).mul(select(lot.lessThan(rain.mul(.25).add(.25)), 1, 0));
       out.addAssign(d.div(r).mul(high).mul(.6));
     }
-    out.mulAssign(float(1).sub(smoothstep(12, 22, far).mul(.7)));
+    // from afar the rings are finer than a pixel: the sheet stays a mirror instead of turning into noise that looks like gravel
+    out.mulAssign(float(1).sub(smoothstep(2.5, 11, far).mul(.88)));
   });
   const off = p.sub(tankAt).abs().toVar(), edge = Ripples.span / 2;
   If(max(off.x, off.y).lessThan(edge - .4), () => {
