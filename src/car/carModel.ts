@@ -86,6 +86,20 @@ const BEHIND = /^(glass|(inn|out)er_glass_\w+|lamp_bulbs|carcass_inner|salon_1|t
 /** Parts of a textured car that close its outline in the shadow maps; the rest would only cost triangles. */
 const CASTS = /^(chrome|carcass_2108R|carcass_2|outer|wheels|salon_[23]|tubes)$/;
 
+function lower(scene: THREE.Object3D, { part, from, to, by }: NonNullable<typeof SHAPE.lower>): void {
+  const box = new THREE.Box3(new THREE.Vector3(...from), new THREE.Vector3(...to)), v = new THREE.Vector3();
+  const mesh = scene.getObjectByName(`body${part}`) as THREE.Mesh | undefined;
+  if (!mesh) return;
+  mesh.updateWorldMatrix(true, false);
+  const back = mesh.matrixWorld.clone().invert(), at = mesh.geometry.attributes.position;
+  for (let i = 0; i < at.count; i++) {
+    if (!box.containsPoint(v.fromBufferAttribute(at, i).applyMatrix4(mesh.matrixWorld))) continue;
+    v.y -= by;
+    v.applyMatrix4(back);
+    at.setXYZ(i, v.x, v.y, v.z);
+  }
+}
+
 export async function loadCarModel(car: CarData): Promise<CarModel> {
   const [gltf, detail] = await Promise.all([loadGlb(loader, `assets/cars/${car.id}.glb`), loadCabinDetail().catch((e) => (console.warn('cabin detail', e), null))]);
   setShape(car.id); // nothing may be waited for from here on: another car could come in between
@@ -123,6 +137,7 @@ export async function loadCarModel(car: CarData): Promise<CarModel> {
     wheels[k] = w;
   }
   root.updateMatrixWorld(true);
+  if (SHAPE.lower) lower(gltf.scene, SHAPE.lower);
   const shelled = !!gltf.scene.getObjectByName('hub_fl'), dents = shelled ? new Dents() : null;
   if (shelled) gltf.scene.traverse((o) => {
     const m = o as THREE.Mesh, slot = m.isMesh && /^body/.test(m.name) ? (m.material as THREE.Material).name : '';

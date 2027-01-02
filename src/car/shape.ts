@@ -93,6 +93,8 @@ export interface CarShape {
   flank: readonly [number, number]; belt: readonly [number, number]; roof: readonly [number, number];
   /** Nose, tail, half width and height of the skin. */
   skin: { nose: number; tail: number; wide: number; high: number };
+  /** What lies in the very plane of another sheet in the model and would show through it in flecks: whose corners, where, how far down. */
+  lower?: { part: string; from: Three; to: Three; by: number };
   /** Dirt stays outside: beyond these z, above these y, ahead of and behind these x (each from, to). */
   outside: { side: readonly [number, number]; top: readonly [number, number]; nose: readonly [number, number]; tail: readonly [number, number] };
 }
@@ -280,6 +282,7 @@ const FULVIA: CarShape = {
     bonnet: { pivot: [.868, .878, 0], arm: [.52, -.08, 0], face: [0, 1, 0], spread: .38 },
   },
   engine: { from: [.94, .29, 0], to: [.9, .215, 0], scale: .85 },
+  lower: { part: 'suspention', from: [1.61, .15, -.68], to: [1.8, .32, .68], by: .025 }, // the strut under the radiator
   axles: [1.1725, -1.1725], hub: .303, flank: [.52, .76], belt: [.88, 1.1], roof: [1.1, 1.29],
   skin: { nose: 1.97, tail: -1.95, wide: .78, high: 1.31 },
   outside: { side: [.42, .48], top: [1.19, 1.23], nose: [.6, .68], tail: [-1, -1.08] },
