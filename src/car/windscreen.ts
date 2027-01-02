@@ -132,6 +132,9 @@ export function dirtyGlass(glass: THREE.Mesh): THREE.Mesh {
   const covered = step(0, dot(view, normalize(n))).mul(step(STRIP, q.y)).mul(step(.5, wiped)) as unknown as N;
   const rain = fineRain(covered).toVar() as unknown as V4, hides = a.add(over.mul(a.oneMinus())).mul(covered.mul(.4).oneMinus()).toVar() as unknown as N, all = float(1).sub(hides.oneMinus().mul(rain.w.oneMinus())) as unknown as N;
   const plain = mix(tone, water, over.div(max(a.add(over), .001))).mul(covered.mul(.72).oneMinus()).toVar() as unknown as V3;
+  // the print of the sun strip stands a few millimetres before the glass: seen from outside the dirt lies on the print
+  const outward = attribute('normal', 'vec3') as unknown as V3, outside = step(0, dot(cameraPosition.sub((modelWorldMatrix.mul(vec4(at, 1)) as unknown as V4).xyz) as unknown as V3, modelWorldMatrix.mul(vec4(outward, 0)).xyz as unknown as V3)) as unknown as N;
+  mat.positionNode = at.add(outward.mul(outside.mul(attribute('aWiped', 'float') as unknown as N).mul(.006))) as unknown as V3;
   mat.opacityNode = all;
   mat.colorNode = mix(plain, rain.rgb, rain.w.div(max(all, .001))) as unknown as V3;
   const mesh = new THREE.Mesh(panes(glass, -9, -.003), mat);
