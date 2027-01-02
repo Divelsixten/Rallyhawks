@@ -1,11 +1,17 @@
-// Matte charcoal wayfinding, yellow painted chevrons and paired crest stakes.
+// The finish gate, and the marks beside the road: arrow signs in bends, marker posts where the ground falls away, stakes at
+// crests and through the ford. The car knocks the marks over (fences.ts).
 // X = along the road and Z = to the driver's right in all local coordinates.
 import * as THREE from 'three/webgpu';
 import { float } from 'three/tsl';
 import { occluder } from '../look/materials';
 import type { Course, Station } from './course';
+import { Fences, MARK_HALF, type Mark } from './fences';
+import { markMaterial } from './markLook';
+import { mulberry32 } from './relief';
 import { WATER_Y } from './terrain';
 
+/** Marks are drawn in parts of this many metres of road. */
+const PART = 450;
 type Ground = (x:number, z:number) => number;
 
 const carbon = new THREE.Color('#252b30');
@@ -57,11 +63,10 @@ function finishBanner(width: number) {
   return face;
 }
 
-export function courseMarks({ loop, crests, village, bridge }: Course, ground: Ground, soil: [number, number], railed: (s: number, side: number) => boolean = () => false) {
+export function courseMarks({ loop, crests, village, bridge }: Course, ground: Ground, soil: [number, number], railed: (s: number, side: number) => boolean, detail: THREE.DataTexture): { group: THREE.Group; marks: Fences } {
   const group = new THREE.Group();
   group.name = 'course-marks';
   const posts: THREE.Matrix4[] = [], colours: THREE.Color[] = [];
-  const arrows: number[] = [];
   const dummy = new THREE.Object3D();
   const frame = new THREE.Object3D();
   const station = (s:Station, lateral:number, angle=0) => {
@@ -94,66 +99,43 @@ export function courseMarks({ loop, crests, village, bridge }: Course, ground: G
   banner.applyMatrix4(frame.matrix);
   group.add(banner);
 
-  // One reflective face per marker. Each stripe points into the actual bend.
-  const v = new THREE.Vector3();
+  const marks = new Fences(detail, () => markMaterial(detail), true), r = mulberry32(6021);
+  /** Stands `lateral` m to the driver's right, facing the driver, turned by `angle`. `right`: points there, or has a red reflector. */
+  const mark = (kind: Mark, s: Station, lateral: number, right: boolean, angle = 0) => {
+    const x = s.x - s.tz * lateral, z = s.z + s.tx * lateral, a = Math.atan2(s.tz, s.tx) - angle + (r() - .5) * .12, w = MARK_HALF[kind], ux = -Math.sin(a) * w, uz = Math.cos(a) * w;
+    marks.add(kind, [x - ux, z - uz], [x + ux, z + uz], ground, [right ? 1 : 0, r(), r() ** 1.5], r, ` ${Math.floor(s.s / PART)}`);
+  };
   for (let i=6; i<loop.length; i+=2) {
     const s=loop[i];
     // a sharp bend has a whole row of them
     if (onBridge(s) || (i%6 && Math.abs(s.curvature)<.03)) continue;
     if (Math.abs(s.curvature)<.0085 || (s.s>village[0]-15 && s.s<village[1]+15) || crests.some(crest => Math.abs(crest-s.s)<7)) continue;
     const turn = Math.sign(s.curvature);
-    station(s,-turn*(s.half+1.84),turn*.21);
-    box(.08,.52,0,.104,1.55,.104,carbon);
-    box(.08,.81,0,.108,.12,.108,linen);
-    box(0,1.32,0,.095,.79,.84,carbon);
-    // Triangle pairs avoid the post showing through the face of the sign.
-    const point = (u:number,y:number) => {
-      v.set(-.053,1.32+y,u*turn).applyMatrix4(frame.matrix);
-      arrows.push(v.x,v.y,v.z);
-    };
-    for (const y of [-.323,.323]) {
-      point(-.293,y); point(-.014,y); point(.293,0);
-      point(-.293,y); point(.293,0); point(.014,0);
-    }
+    mark('arrow',s,-turn*(s.half+1.84),turn>0,turn*.21);
   }
-  // whitewashed posts wherever the ground falls away beside the road
-  const chalk = new THREE.Color('#d9d3c0');
   for (let i=0; i<loop.length; i+=2) {
     const s=loop[i];
     if (onBridge(s)) continue;
     // tall stakes show the way through the ford
     if (ground(s.x,s.z)<WATER_Y-.05) {
-      if (i%4===0) for (const side of [-1,1]) {
-        station(s,side*(s.half+.9));
-        box(0,.7,0,.13,2.3,.13,chalk);
-        box(0,1.55,0,.136,.3,.136,carbon);
-      }
+      if (i%4===0) for (const side of [-1,1]) mark('stake',s,side*(s.half+.9),false);
       continue;
     }
     if (s.s>soil[0]-20 && s.s<soil[1]+20 || s.s>village[0]-15 && s.s<village[1]+15) continue;
     for (const side of [-1,1]) {
       const low=(l:number) => s.y-ground(s.x-s.tz*side*(s.half+l),s.z+s.tx*side*(s.half+l));
       if (low(15)<2.2 || railed(s.s,side)) continue;
-      station(s,side*(s.half+1.25));
-      box(0,.36,0,.17,1.0,.17,chalk);
-      box(0,.7,0,.176,.16,.176,carbon);
+      mark('marker',s,side*(s.half+1.25),side>0);
     }
   }
   for (const distance of crests) {
     const s = loop.reduce((a,b) => Math.abs(a.s-distance) < Math.abs(b.s-distance) ? a : b);
-    for (const side of [-1,1]) {
-      station(s,side*(s.half+1.06));
-      box(0,.57,0,.103,1.56,.103,carbon);
-      box(0,1.47,0,.114,.4,.114,yellow);
-      box(0,1.135,0,.114,.094,.114,linen);
-    }
+    for (const side of [-1,1]) mark('stake',s,side*(s.half+1.06),false);
   }
+  group.add(...marks.meshes());
   const fixtures = new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshLambertNodeMaterial(),posts.length);
   posts.forEach((m,i)=>{ fixtures.setMatrixAt(i,m); fixtures.setColorAt(i,colours[i]); });
   fixtures.castShadow = fixtures.receiveShadow = true;
   group.add(fixtures);
-  const face = new THREE.BufferGeometry();
-  face.setAttribute('position',new THREE.Float32BufferAttribute(arrows,3));
-  group.add(new THREE.Mesh(face,new THREE.MeshBasicMaterial({ color:yellow,side:THREE.DoubleSide })));
-  return group;
+  return { group, marks };
 }

@@ -55,3 +55,15 @@ export const lampLight = (hdr: V3, world: V3): V3 => Fn(() => {
   });
   return out;
 })() as unknown as V3;
+
+/**
+ * What a reflector at `world` throws back to whoever sits behind the lamps, whatever the light around it: it returns the
+ * light to where it came from. Strong in the dark, a mere glint by day.
+ */
+export const thrownBack = (world: V3, normal: V3): N => {
+  const p = (toCar.mul(vec4(world, 1)) as unknown as V4).xyz.toVar() as unknown as V3, b = lampU.beam as unknown as V3, ahead = p.x.sub(1.6).max(.5).toVar() as unknown as N;
+  const aside = p.z.div(ahead), high = p.y.sub(.7).div(ahead), fanned = (wide: number) => exp(aside.div(wide).mul(aside.div(wide)).add(high.mul(high).mul(18)).negate()) as unknown as N;
+  const faces = smoothstep(.08, .45, (toCar.mul(vec4(normal, 0)) as unknown as V4).x.negate()) as unknown as N, far = ahead.div(38) as unknown as N;
+  const much = fanned(.85).mul(b.x.add(b.y)).mul(.5).add(fanned(.38).mul(b.z)).mul(faces).mul(smoothstep(1.6, 4, p.x)).div(far.mul(far).add(1)).mul(mix(float(.25), float(5), lampU.dark as unknown as N)) as unknown as N;
+  return much.div(much.mul(.3).add(1)) as unknown as N; // bright, but not white
+};

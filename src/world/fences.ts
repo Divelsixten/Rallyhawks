@@ -13,20 +13,28 @@ import { Mesher, PAINT, TIN, WOOD, type Rgb } from './mesher';
 import { mulberry32, noise } from './relief';
 import { Copies, forCopies } from '../look/instances';
 import { villageMaterial } from './villageLook';
+import { arrow, arrowPlate, marker, PLATE, stake } from './markLook';
 
-export type FenceKind = 'picket' | 'tall' | 'rail' | 'iron' | 'logs' | 'snow' | 'gate';
-const HEIGHT: Record<FenceKind, number> = { picket: 1.1, tall: 1.75, rail: 1.15, iron: .75, logs: 1.2, snow: 1.7, gate: 2.3 };
-const PITCH: Record<FenceKind, number> = { picket: 1.1, tall: .85, rail: 1.1, iron: 1.9, logs: .7, snow: .95, gate: .75 };
+export type FenceKind = 'picket' | 'tall' | 'rail' | 'iron' | 'logs' | 'snow' | 'gate' | Mark;
+/** What stands alone by the road: an arrow sign, a marker post, a tall stake. */
+export type Mark = 'arrow' | 'marker' | 'stake';
+const MARKS: Mark[] = ['arrow', 'marker', 'stake'];
+/** Half as wide as they are (m). */
+export const MARK_HALF: Record<Mark, number> = { arrow: PLATE.x, marker: .065, stake: .05 };
+const isMark = (kind: FenceKind): kind is Mark => kind in MARK_HALF;
+const HEIGHT: Record<FenceKind, number> = { picket: 1.1, tall: 1.75, rail: 1.15, iron: .75, logs: 1.2, snow: 1.7, gate: 2.3, arrow: 1.7, marker: 1, stake: 1.75 };
+const PITCH: Record<FenceKind, number> = { picket: 1.1, tall: .85, rail: 1.1, iron: 1.9, logs: .7, snow: .95, gate: .75, arrow: 1.25, marker: 1.3, stake: 1.15 };
 /** Share of the speed a panel costs, driven through head on; scraped along it is a third of that. */
-const COST = .045;
-const KINDS: FenceKind[] = ['picket', 'tall', 'rail', 'iron', 'logs', 'snow', 'gate'];
+const COST = .045, MARK_COST = .018;
+const KINDS: FenceKind[] = ['picket', 'tall', 'rail', 'iron', 'logs', 'snow', 'gate', ...MARKS];
 const AGAIN = 160; // m
 const OLD: Rgb = [.5, .5, .5];
 /** Boxes of one material, and lumps of them, that can lie about. */
 const BOXES = 384, LUMPS = 110;
 const G = 9.81;
 
-type Stuff = 'wood' | 'paint' | 'tin';
+/** `plate`, `marker` and `stake` are whole things, the others plain boxes. */
+type Stuff = 'wood' | 'paint' | 'tin' | 'plate' | 'marker' | 'stake';
 interface Panel {
   kind: FenceKind; matrix: THREE.Matrix4; paint: Rgb; x: number; y: number; z: number; ux: number; uz: number; half: number; index: number; down: boolean;
   /** Pulled askew by a neighbour that broke. */
@@ -59,6 +67,10 @@ interface Piece extends Lump {
 function panel(kind: FenceKind, r: () => number, nth: number): THREE.BufferGeometry {
   const m = new Mesher(r), raw = (): Rgb => { const k = .38 + r() * .2; return [k, k, k]; };
   const post = (h: number) => m.box(-1, h / 2 - .2, -.05, .12, h + .5, .12, WOOD, raw(), 'y', 'b');
+  if (isMark(kind)) {
+    ({ arrow, marker, stake })[kind](m);
+    return m.build()[0].scale(1 / MARK_HALF[kind], 1, 1);
+  }
   if (kind === 'picket') {
     post(1.05);
     for (const y of [.3, .78]) m.box(0, y, -.02, 2, .07, .045, WOOD, raw());
@@ -148,7 +160,12 @@ export function timber(kind: FenceKind, half: number, paint: Rgb, rnd: () => num
   const out = { posts: [] as Box[], rails: [] as Box[], pales: [] as Box[] };
   const box = (to: Box[], x: number, y: number, z: number, a: number, b: number, c: number, stuff: Stuff = 'wood', tint = paint, heavy = PINE) => { to.push({ at: V(x, y, z), size: V(a, b, c), in: stuff, paint: tint, heavy }); };
   const l = 2 * half;
-  if (kind === 'picket' || kind === 'tall') {
+  if (kind === 'arrow') {
+    box(out.posts, 0, .66, -.075, .085, 2, .085);
+    box(out.pales, 0, PLATE.up, 0, 2 * PLATE.x, 2 * PLATE.y, .05, 'plate', paint, 190); // a steel sheet of 6 kg
+  } else if (kind === 'marker') box(out.posts, 0, .36, 0, .14, 1.28, .11, 'marker', paint, 420);
+  else if (kind === 'stake') box(out.posts, 0, .71, 0, .11, 2.12, .11, 'stake');
+  else if (kind === 'picket' || kind === 'tall') {
     const tall = kind === 'tall', h = tall ? 1.6 : 1.05, n = Math.max(2, Math.round(half * (tall ? 12 : 15)));
     box(out.posts, -half, h / 2 - .2, -.05, .12, h + .5, .12);
     for (const y of tall ? [.35, 1.3] : [.3, .78]) box(out.rails, 0, y, -.03, l, tall ? .1 : .07, .05);
@@ -282,7 +299,7 @@ export class Fences {
   /** Everything that broke off, oldest first. */
   private readonly pieces: Piece[] = [];
   /** Pieces in the air and on the ground, by what they are made of. */
-  private readonly flying: Record<Stuff, Copies>;
+  private readonly flying: Partial<Record<Stuff, Copies>>;
   /** A piece came or went: each needs its places anew. */
   private changed = false;
   private height: (x: number, z: number) => number = () => 0;
@@ -294,21 +311,32 @@ export class Fences {
   private close: Panel[] = [];
   private readonly round = new THREE.Vector3(Infinity, 0, 0);
 
-  constructor(detail: THREE.DataTexture) {
-    this.material = forCopies(villageMaterial(detail, true));
-    const loose = forCopies(villageMaterial(detail, true));
+  /** `look`: the material, and whether these are marks by the road. */
+  constructor(detail: THREE.DataTexture, look = () => villageMaterial(detail, true), marks = false) {
+    this.material = forCopies(look());
+    const loose = forCopies(look());
     keepOutside(loose);
-    const pieces = (surface: number, tint: Rgb) => {
-      const m = new Mesher(mulberry32(5));
-      m.box(0, 0, 0, 1, 1, 1, surface, tint);
-      const [g] = m.build();
-      const mesh = new Copies(g, loose, BOXES, { aPaint: new THREE.InstancedBufferAttribute(new Float32Array(BOXES * 3).fill(1), 3) });
+    const copies = (g: THREE.BufferGeometry, most: number) => {
+      const mesh = new Copies(g, loose, most, { aPaint: new THREE.InstancedBufferAttribute(new Float32Array(most * 3).fill(1), 3) });
       mesh.visible = false;
       mesh.castShadow = true;
       mesh.frustumCulled = false;
       return mesh;
     };
-    this.flying = { wood: pieces(WOOD, [.47, .45, .42]), paint: pieces(PAINT, [1, 1, 1]), tin: pieces(TIN, [.35, .35, .33]) };
+    const pieces = (surface: number, tint: Rgb) => {
+      const m = new Mesher(mulberry32(5));
+      m.box(0, 0, 0, 1, 1, 1, surface, tint);
+      return copies(m.build()[0], BOXES);
+    };
+    /** The whole thing in a box of 1 x 1 x 1. */
+    const whole = (kind: Mark, draw: (m: Mesher) => void) => {
+      const m = new Mesher(mulberry32(6)), { pales, posts } = timber(kind, MARK_HALF[kind], [1, 1, 1]), { at, size } = (kind === 'arrow' ? pales : posts)[0];
+      draw(m);
+      const g = m.build()[0];
+      if (kind !== 'arrow') g.translate(-at.x, -at.y, -at.z);
+      return copies(g.scale(1 / size.x, 1 / size.y, 1 / size.z), 40);
+    };
+    this.flying = { wood: pieces(WOOD, [.47, .45, .42]), paint: pieces(PAINT, [1, 1, 1]), tin: pieces(TIN, [.35, .35, .33]), ...(marks ? { plate: whole('arrow', arrowPlate), marker: whole('marker', marker), stake: whole('stake', stake) } : {}) };
   }
 
   add(kind: FenceKind, a: [number, number], b: [number, number], height: (x: number, z: number) => number, paint: Rgb, r: () => number, part = ''): void {
@@ -316,7 +344,8 @@ export class Fences {
     const ya = height(...a), yb = height(...b), dx = b[0] - a[0], dz = b[1] - a[1], long = Math.hypot(dx, dz), x = (a[0] + b[0]) / 2, z = (a[1] + b[1]) / 2, y = (ya + yb) / 2, ux = dx / long, uz = dz / long;
     // the panel follows the slope by shearing, so that its pales stay upright; old ones lean
     const sway = kind === 'rail' || kind === 'snow', lean = kind === 'logs' || kind === 'gate' ? 0 : (r() - .5) * .14 + (sway ? (noise(x / 6, z / 6) - .5) * .75 : 0), k = long / 2;
-    const matrix = new THREE.Matrix4().set(ux * k, uz * lean, -uz, x, (yb - ya) / 2, 1, 0, y, uz * k, -ux * lean, ux, z, 0, 0, 0, 1);
+    const mark = isMark(kind), tilt = mark ? (r() - .5) * .16 : 0; // a post alone stands upright on a slope, and leans to any side
+    const matrix = new THREE.Matrix4().set(ux * k, uz * lean + ux * tilt, -uz, x, mark ? 0 : (yb - ya) / 2, 1, 0, y, uz * k, -ux * lean + uz * tilt, ux, z, 0, 0, 0, 1);
     this.panels.push({ kind, matrix, paint, x, y, z, ux, uz, half: k, index: -1, down: false, bent: null, part });
   }
 
@@ -324,7 +353,7 @@ export class Fences {
   meshes(): THREE.Object3D[] {
     const r = mulberry32(77), out: THREE.Object3D[] = Object.values(this.flying);
     for (const kind of KINDS) {
-      const shapes = kind === 'rail' || kind === 'snow' ? 6 : 3, shape = Array.from({ length: shapes }, (_, i) => panel(kind, r, i)), all = this.panels.filter((p) => p.kind === kind);
+      const shapes = kind === 'rail' || kind === 'snow' ? 6 : isMark(kind) ? 2 : 3, shape = Array.from({ length: shapes }, (_, i) => panel(kind, r, i)), all = this.panels.filter((p) => p.kind === kind);
       for (const part of new Set(all.map((p) => p.part))) this.drawn.set(kind + part, shape.map((whole, k) => {
         const own = all.filter((p) => p.part === part).filter((_, i) => i % shapes === k), mesh = new Copies(whole, this.material, Math.max(1, own.length), { aPaint: new THREE.InstancedBufferAttribute(new Float32Array(own.length ? own.flatMap((p) => [...p.paint]) : [1, 1, 1]), 3) });
         own.forEach((p, i) => { p.index = i * shapes + k; mesh.place(i, p.matrix); });
@@ -381,10 +410,10 @@ export class Fences {
       if (!hit) continue;
       const was = p.bent ?? p.matrix;
       this.show(p, false);
-      const across = Math.abs(v.x * -p.uz + v.z * p.ux) / Math.max(speed, .1), kept = 1 - COST * (.33 + .67 * across), slow = car.body.linvel();
+      const across = Math.abs(v.x * -p.uz + v.z * p.ux) / Math.max(speed, .1), kept = 1 - (isMark(p.kind) ? MARK_COST : COST) * (.33 + .67 * across), slow = car.body.linvel();
       car.body.setLinvel({ x: slow.x * kept, y: slow.y, z: slow.z * kept }, true);
       this.burst(p, was, car);
-      events.emit('breakable', { pos: this.near.set(p.x, p.y + .5, p.z).clone(), mesh: p.kind, category: 'fence', reaction: 'fly', speed: car.speedKmh, sound: p.kind === 'iron' ? 'iron' : 'wood', volume: Math.min(1, .3 + speed / 18), pitch: PITCH[p.kind] });
+      events.emit('breakable', { pos: this.near.set(p.x, p.y + .5, p.z).clone(), mesh: p.kind, category: 'fence', reaction: 'fly', speed: car.speedKmh, sound: p.kind === 'iron' || p.kind === 'arrow' ? 'iron' : 'wood', volume: Math.min(1, .3 + speed / 18), pitch: PITCH[p.kind] });
     }
     this.fly(car, dt);
   }
@@ -439,6 +468,17 @@ export class Fences {
       return x1 - x0 < .01 || c - a < .01 ? null : { ...b, at: V((x0 + x1) / 2, (a + c) / 2, b.at.z), size: V(x1 - x0, c - a, b.size.z) };
     };
 
+    if (isMark(kind)) {
+      const earth = (n: number) => { for (let i = 0; i < n; i++) { const q = .04 + Math.random() * .06; loose([{ at: V(rnd() * .25, .06, rnd() * .25), size: V(q * 1.3, q, q), in: 'paint', paint: [.13, .09, .06], heavy: 1400 }], .1 + .2 * Math.random(), true); } };
+      if (kind !== 'arrow') { loose(posts, .3 + .12 * Math.random()); earth(4); this.trim(); return; }
+      // the post snaps at the ground; the plate stays on it or is torn off
+      const at = .05 + Math.random() * .15, stump = loose([part(posts[0], -9, 9, -9, at)!], 0), rest = part(posts[0], -9, 9, at + .01)!;
+      if (stump) { stump.held = 'stump'; stump.awake = false; }
+      if (Math.random() < .55 - .4 * fast) loose([rest, ...pales], .32); else { loose([rest], .28 + .1 * Math.random()); loose(pales, .3 + .15 * Math.random()); }
+      earth(2);
+      this.trim();
+      return;
+    }
     for (let k = 0; k + 1 < cuts.length; k++) {
       const from = cuts[k], to = cuts[k + 1], hit = (Math.max(from, -half) + Math.min(to, half)) / 2 > lo && (Math.max(from, -half) + Math.min(to, half)) / 2 < hi;
       const bars = rails.map((b) => part(b, from, to)).filter((b) => b !== null), stakes = posts.filter((b) => b.at.x >= from && b.at.x < to), boards = pales.filter((b) => b.at.x >= from && b.at.x < to);
@@ -486,6 +526,10 @@ export class Fences {
         pull *= .8;
       }
     }
+    this.trim();
+  }
+
+  private trim(): void {
     while (this.pieces.length > LUMPS) this.pieces.splice(Math.max(0, this.pieces.findIndex((b) => b.splinter || !b.awake)), 1);
     this.changed = true;
   }
@@ -570,8 +614,8 @@ export class Fences {
       this.changed = false;
       for (const m of meshes) m.shown = 0;
       for (const b of pieces) {
-        b.slots = b.boxes.map((x) => flying[x.in].shown < BOXES ? flying[x.in].shown++ : -1);
-        b.boxes.forEach((x, k) => { if (b.slots[k] >= 0) (flying[x.in].geometry.getAttribute('aPaint') as THREE.InstancedBufferAttribute).setXYZ(b.slots[k], ...x.paint); });
+        b.slots = b.boxes.map((x) => { const m = flying[x.in]!; return m.shown < m.matrices.count ? m.shown++ : -1; });
+        b.boxes.forEach((x, k) => { if (b.slots[k] >= 0) (flying[x.in]!.geometry.getAttribute('aPaint') as THREE.InstancedBufferAttribute).setXYZ(b.slots[k], ...x.paint); });
         this.draw(b);
       }
       for (const m of meshes) { m.visible = m.shown > 0; m.geometry.getAttribute('aPaint').needsUpdate = true; }
@@ -587,10 +631,10 @@ export class Fences {
       o.quaternion.copy(b.q);
       o.scale.copy(size);
       // the grain of the picture runs along x
-      if (size.y > size.x && size.y >= size.z) { o.quaternion.multiply(UPRIGHT); o.scale.set(size.y, size.x, size.z); } else if (size.z > size.x) { o.quaternion.multiply(THROUGH); o.scale.set(size.z, size.y, size.x); }
+      if (x.in === 'plate' || x.in === 'marker' || x.in === 'stake') { /* drawn as it stands */ } else if (size.y > size.x && size.y >= size.z) { o.quaternion.multiply(UPRIGHT); o.scale.set(size.y, size.x, size.z); } else if (size.z > size.x) { o.quaternion.multiply(THROUGH); o.scale.set(size.z, size.y, size.x); }
       o.scale.multiplyScalar(small);
       o.updateMatrix();
-      this.flying[x.in].place(b.slots[k], o.matrix);
+      this.flying[x.in]!.place(b.slots[k], o.matrix);
     });
   }
 }
