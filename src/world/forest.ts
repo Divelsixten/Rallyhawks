@@ -17,7 +17,7 @@ import { U } from '../look/uniforms';
 import type { PathIndex, Station } from './course';
 import { barkPhoto, foliageAtlas, mipChain, pictureTexture } from './foliage';
 import { WAYS, type Felling, type Solid } from './felling';
-import { groveAt } from './grove';
+import type { Grove } from './grove';
 import { mulberry32, noise, sat } from './relief';
 import { HALF_WORLD } from './terrain';
 import { BIRCH, LARCH, SNAG, TREES, VIEWS, frame, portraits, treeGeometry, type Detail } from './trees';
@@ -57,7 +57,7 @@ function birchAt(x: number, z: number, gap: number, or: number): number {
 
 /** The same trees for every player, with a collider wherever a car can get to. */
 export function plantForest(height: Height, roads: PathIndex[], rng: () => number, rapier: typeof RAPIER, world: RAPIER.World,
-  avenue: { loop: Station[]; rows: [number, number, number][] }): Tree[] {
+  avenue: { loop: Station[]; grove: Grove; deep: Station[]; rows: [number, number, number][] }): Tree[] {
   const trees: Tree[] = [], own = mulberry32(6143);
   for (let i = 0; i < 36000; i++) {
     const x = 180 + rng() * (HALF_WORLD - 190), z = -HALF_WORLD + 10 + rng() * (HALF_WORLD + 330);
@@ -74,7 +74,7 @@ export function plantForest(height: Height, roads: PathIndex[], rng: () => numbe
     else if (pick < .2 + open * .55) variant = 2;
     else if (group > .56) variant = which < .55 ? 3 : 4;
     // the deep wood is dark: no birches, and old ragged trees between the full ones
-    if (groveAt(roads[0].nearest(x, z)) > .5) variant = TREES[variant].kind === BIRCH ? 9 : variant === 1 || variant > 2 && variant < 5 ? 8 : variant;
+    if (avenue.grove(x, z) > .5) variant = TREES[variant].kind === BIRCH ? 9 : variant === 1 || variant > 2 && variant < 5 ? 8 : variant;
     const o = TREES[variant];
     let scale = .68 + size * .58;
     if (o.foot < 2 && o.kind !== SNAG) scale = Math.min(scale, (gap + .5) / o.reach); // no boughs in the driver's face
@@ -84,13 +84,13 @@ export function plantForest(height: Height, roads: PathIndex[], rng: () => numbe
     if (gap < 40) tree.solid = world.createCollider(rapier.ColliderDesc.cylinder(2, Math.max(.1, o.trunk * scale)).setTranslation(x, h + 1.8, z));
   }
   // its young trees, which fill the space between floor and crowns
-  const young = mulberry32(2203), deep = avenue.loop.filter((s) => groveAt({ dist: 0, s: s.s }) > .2), old = trees.filter((t) => groveAt(roads[0].nearest(t.x, t.z)) > 0);
-  for (let i = 0; i < 2400; i++) {
+  const young = mulberry32(2203), deep = avenue.deep, old = trees.filter((t) => avenue.grove(t.x, t.z) > 0);
+  for (let i = 0; i < deep.length * 32; i++) {
     const s = deep[Math.floor(young() * deep.length)], out = (young() < .5 ? -1 : 1) * (s.half + 2.2 + young() ** .9 * 44), x = s.x - s.tz * out, z = s.z + s.tx * out, size = young(), lanky = young() < .4, yaw = young() * 6.283, tone = .8 + young() * .3;
     const gap = Math.min(...roads.map((r) => { const q = r.nearest(x, z); return q.dist - q.half; })), variant = lanky ? 9 : 2, o = TREES[variant];
     // low beside the road, so that the next bend stays in sight
     const scale = Math.min(lanky ? .5 + size * .9 : .16 + size ** 2 * .5, (gap + .3) / o.reach, gap * .5 / o.tall + .12), tall = o.tall * scale;
-    if (gap < 1.8 || lanky && gap < 5 || old.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < (.5 + tall * .22) ** 2)) continue;
+    if (gap < (Math.abs(s.curvature) > .012 ? 3.4 : 1.8) || lanky && gap < 5 || forestAt(x, z, height(x, z)) < .3 || old.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < (.5 + tall * .22) ** 2)) continue;
     const y = height(x, z), tree: Tree = { x, y: y - .05, z, yaw, scale, stretch: .9 + size * .3, tone, lean: (young() - .5) * .12, variant };
     trees.push(tree);
     old.push(tree);
@@ -122,6 +122,7 @@ export function plantForest(height: Height, roads: PathIndex[], rng: () => numbe
 
 /** The low sun throws the middle of a tree's shadow this far (m); its distance decides whether the shadow is drawn. */
 const THROW = 25;
+const FRAMES = TREES.map(frame);
 
 /** Per tree: aAt = foot and yaw, aHow = scale, height scale, tone, lean, aKind = kind, picture, half width and height of its frame (m). */
 const FLOATS = { aAt: 4, aHow: 4, aKind: 4 } as const;
@@ -154,7 +155,7 @@ class Copies {
     if (!anew && trees.length === shown.length && trees.every((t, i) => t === shown[i])) return;
     shown.length = trees.length;
     trees.forEach((t, i) => {
-      const f = frame(TREES[t.variant]);
+      const f = FRAMES[t.variant];
       shown[i] = t;
       aAt.setXYZW(i, t.x, t.y, t.z, t.yaw);
       aHow.setXYZW(i, t.scale, t.scale * t.stretch, t.tone, t.fall ?? t.lean);
@@ -293,7 +294,8 @@ function modelMaterial(atlas: THREE.DataTexture, detail: Detail, from: [number, 
 
 function pictureMaterial(strip: THREE.DataTexture, from: [number, number]): THREE.MeshLambertNodeMaterial {
   const mat = new THREE.MeshLambertNodeMaterial();
-  const q = positionGeometry as unknown as V3, wide = kind.z.mul(how.x).mul(felled.oneMinus()), h = q.y.mul(kind.w).mul(how.y);
+  // all trees have one all the time, and where the model stands it has no size: choosing them anew while driving would make the game stutter
+  const there = step(from[0] * .98, range()).toVar(), q = positionGeometry as unknown as V3, wide = kind.z.mul(how.x).mul(felled.oneMinus()).mul(there), h = q.y.mul(kind.w).mul(how.y).mul(there);
   const toward = normalize(vec3(U.camPos.x.sub(at.x), 0, U.camPos.z.sub(at.z))), right = cross(vec3(0, 1, 0), toward);
   const gust = gustAt(at.xz as unknown as V2, own.mul(2) as unknown as N).toVar() as unknown as N;
   const local = right.mul(q.x.mul(wide)).add(vec3(0, h, 0)) as unknown as V3;
@@ -345,6 +347,7 @@ export class Forest {
   /** In view by kind, as models and as coarse models. */
   private readonly nearby: Tree[][] = TREES.map(() => []);
   private readonly beyond: Tree[][] = TREES.map(() => []);
+  private readonly dark: Tree[][] = TREES.map(() => []);
 
   private stamp = 0;
 
@@ -388,12 +391,14 @@ export class Forest {
     if (moved) this.stamp = this.felling!.stamp;
     if (moved || !(Math.hypot(this.settled.x - eye.x, this.settled.z - eye.z) < SLACK)) {
       this.settled.copy(eye);
-      const near = this.trees.filter((t) => from(t) < Math.max(reach.mid, reach.shade + THROW) + SLACK);
+      const wide = (Math.max(reach.mid, reach.shade + THROW) + SLACK) ** 2, near = this.trees.filter((t) => (t.x - eye.x) ** 2 + (t.z - eye.z) ** 2 < wide);
       const sun = fogU.toSun.value, k = THROW / Math.hypot(sun.x, sun.z), shadow = (t: Tree) => Math.hypot(t.x - sun.x * k - eye.x, t.z - sun.z * k - eye.z);
       this.around = near;
-      this.far.fill(this.trees.filter((t) => from(t) > reach.mid * .8 - SLACK), moved);
+      if (moved || !this.far.mesh.visible) this.far.fill(this.trees, moved);
       this.back.fill(near.filter((t) => from(t) < reach.mid + SLACK), moved);
-      this.shade.forEach((c, v) => c.fill(near.filter((t) => t.variant === v && shadow(t) < (TREES[v].tall * t.scale < 3 ? Math.min(45, reach.shade) : reach.shade) + SLACK), moved));
+      for (const list of this.dark) list.length = 0;
+      for (const t of near) if (shadow(t) < (TREES[t.variant].tall * t.scale < 3 ? Math.min(45, reach.shade) : reach.shade) + SLACK) this.dark[t.variant].push(t);
+      this.shade.forEach((c, v) => c.fill(this.dark[v], moved));
     }
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
