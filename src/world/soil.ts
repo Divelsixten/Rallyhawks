@@ -2,6 +2,8 @@
 // Every wheel presses, digs and pushes it; the picture, the wheels and the plants all read the same map.
 // Only the 320 m around the car are in memory, as a ring of tiles. soilMaker.ts makes each tile when it is needed;
 // what wheels changed is kept and laid over it again.
+import { textureWriter } from '../look/textureWriter';
+import type { Trodden } from './trodden';
 import * as THREE from 'three/webgpu';
 import type { SoilContact, SoilHit, WheelState } from '../sim/vehicle';
 import { blend, cellHash as hash, sat, toHalf } from './numbers';
@@ -470,31 +472,11 @@ export class Soil implements SoilContact, Layers {
   }
 }
 
-/**
- * Writes half floats, four to a texel, into a part of a texture that is on the GPU already. three can only copy from another
- * texture, which it would first send whole: 400 kB and a submit of its own for the few cells under a wheel, in every frame.
- */
-function textureWriter(renderer: THREE.Renderer, texture: THREE.Texture): (texels: Uint16Array, x: number, y: number, wide: number, high: number) => void {
-  const backend = renderer.backend as unknown as {
-    device?: { queue: { writeTexture(to: object, data: Uint16Array, layout: object, size: number[]): void } };
-    gl?: WebGL2RenderingContext; state?: { bindTexture(type: number, t: unknown): void; unbindTexture(): void };
-    get(t: THREE.Texture): { texture?: unknown; textureGPU?: unknown };
-  };
-  renderer.initTexture(texture);
-  const { device, gl, state } = backend, { texture: inGpu, textureGPU } = backend.get(texture);
-  if (device) return (texels, x, y, wide, high) => device.queue.writeTexture({ texture: inGpu, origin: [x, y] }, texels.subarray(0, 4 * wide * high), { bytesPerRow: 8 * wide }, [wide, high]);
-  return (texels, x, y, wide, high) => {
-    state!.bindTexture(gl!.TEXTURE_2D, textureGPU);
-    gl!.pixelStorei(gl!.UNPACK_FLIP_Y_WEBGL, false);
-    gl!.pixelStorei(gl!.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl!.pixelStorei(gl!.UNPACK_ALIGNMENT, 8);
-    gl!.texSubImage2D(gl!.TEXTURE_2D, 0, x, y, wide, high, gl!.RGBA, gl!.HALF_FLOAT, texels.subarray(0, 4 * wide * high));
-    state!.unbindTexture();
-  };
-}
-
 /** Several maps as one ground for the wheels. Where two meet, the first one counts. */
 export class Soils implements SoilContact {
+  /** What grows beside the roads gets run over too. */
+  grass: Trodden | null = null;
+
   constructor(readonly maps: Soil[]) {}
 
   set wet(share: number) { for (const m of this.maps) m.wet = share; }
@@ -514,6 +496,7 @@ export class Soils implements SoilContact {
   /** See Soil.other. */
   other(i: number, x: number, z: number, fx: number, fz: number, lat: number, long: number, dt: number): void {
     for (const m of this.maps) m.other(i, x, z, fx, fz, lat, long, dt);
+    this.grass?.wheel(i, x, z, long);
   }
 
   /** Depth of a puddle (m), see puddles.ts. */

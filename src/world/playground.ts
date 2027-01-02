@@ -35,6 +35,7 @@ import { HALF as SOIL_HALF } from './soilTrack';
 import { Wayside } from './wayside';
 import { setPuddles } from './puddles';
 import { weather } from './weather';
+import { Trodden } from './trodden';
 import { soak } from '../look/wetLook';
 import { DEM_RES, HALF_WORLD, HEIGHT_RES, TerrainMesh, WATER_Y, WORLD_SIZE, gridNormals, gridToWorld, heightOn, heightfieldCollider } from './terrain';
 
@@ -334,6 +335,8 @@ export interface Playground {
   spawn(): { position: THREE.Vector3; yawDeg: number };
   /** After the camera moved: choose the terrain's levels of detail. */
   boulders: Boulders;
+  /** The grass that was run over. */
+  trodden: Trodden;
   update(camera: THREE.Camera): void;
   setQuality(q: PlantQuality): void;
   /** Before each physics step: fences and loose stones in the car's way. */
@@ -383,6 +386,12 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const soils = new Soils([soil, ...course.forks.map((stations, i) => new Soil({
     square, stations, forest: dem.course.forks[i].from > forest[0] && dem.course.forks[i].to < forest[1] ? wild : [0, -99], forks: [], road: course.loop,
   }, heightAt))]);
+
+  // where plants grow: `growth` in vegetation.ts
+  const trodden = soils.grass = new Trodden((px, pz) => {
+    const at = (v: number) => Math.min(DEM_RES, Math.max(0, Math.round((v / WORLD_SIZE + .5) * DEM_RES))), m = baked.maskTex.image.data as Uint8Array, k = 4 * (at(px) + at(pz) * HEIGHT_RES);
+    return m[k] < 16 || Math.abs(m[k + 1] / 255 - .5) * 32 > 4;
+  });
 
   const detail = buildDetailMap();
   const slopeTex = bakeSlope(baked);
@@ -441,7 +450,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   setPuddles((x, z) => soils.water(x, z, weather.puddles));
   soak(group);
   return {
-    group, boulders, things: { tree: [felling], fence: [village.fences, wayside.fences, scenery.marks], stone: [boulders] }, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, marks: scenery.marks, runs, fenced: [...village.fences.line, ...wayside.fences.line, ...scenery.marks.line], surfaceAt, heightAt,
+    group, trodden, boulders, things: { tree: [felling], fence: [village.fences, wayside.fences, scenery.marks], stone: [boulders] }, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, marks: scenery.marks, runs, fenced: [...village.fences.line, ...wayside.fences.line, ...scenery.marks.line], surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,
@@ -467,6 +476,6 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
       if (up) car.body.setLinvel({ x: v.x, y: Math.max(v.y, 0) + up, z: v.z }, true);
       soil.track.slabs?.step(dt);
     },
-    upload: (renderer) => soils.upload(renderer),
+    upload: (renderer) => { soils.upload(renderer); trodden.upload(renderer); },
   };
 }

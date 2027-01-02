@@ -17,7 +17,7 @@ import type { PlantQuality } from '../look/quality';
 import { TUFTS, grassAtlas, pictureTexture } from './foliage';
 import { canopyTone, coverTone, covers, featherCover, grassPatches, grassTint, perCover, plantReach, plumeTone } from './meadow';
 import {
-  Field, GroundIndex, TileLayer, acrossView, bent, carContact, cellRandom, groundNormal, growth, groundHeight, gustAt, litLikeGround, maskAt, plantLean,
+  Field, GroundIndex, TileLayer, acrossView, belowLens, bent, carContact, cellRandom, groundNormal, growth, groundHeight, gustAt, litLikeGround, maskAt, plantLean,
   rangeFade, woodAt, worldCell, type Ground, type N, type V2, type V3, type V4,
 } from './vegetation';
 import { keepOutside } from '../look/carSpace';
@@ -130,8 +130,7 @@ function grassMaterial(g: Ground, atlas: THREE.DataTexture, o: Range): THREE.Mes
   if (o.from) size = size.mul(float(1).sub(rangeFade(distance, o.from[0], o.from[1], seed)));
   // under the trees only thin tufts find light, on the knolls every third tussock stays small
   size = size.mul(float(1).sub(smoothstep(0, .12, wood.mul(.86).sub(rnd.x)))).mul(float(1).sub(kinds.x.mul(step(.62, fract(rnd.y.mul(5.7).add(rnd.x)))).mul(o.low ? 0 : .5)));
-  // never a blade across the lens
-  size = size.mul(smoothstep(.9, 2.6, distance)).toVar() as unknown as typeof size;
+  size = size.toVar() as unknown as typeof size;
   // Low beside the road, so that the next bend stays in sight. The packed distance jumps halfway between two roads: a look three metres on tells such a jump from a road.
   const lateral = (dx: number, dz: number) => maskAt(g, centre.add(vec2(dx, dz)) as unknown as V2).g.sub(.5).mul(32).abs().sub(Math.abs(dx + dz));
   const open = smoothstep(8, 14, mask.g.sub(.5).mul(32).abs().max(lateral(3, 0)).max(lateral(0, 3))) as unknown as N;
@@ -139,7 +138,7 @@ function grassMaterial(g: Ground, atlas: THREE.DataTexture, o: Range): THREE.Mes
     .mul(rnd.x.mul(.36).add(.83)).mul(patches.x.mul(-.25).add(patches.z.mul(.14)).add(1)).mul(mask.a.mul(-.2).add(1)).mul(wood.mul(-.35).add(1));
   // seen from the road a bank stands upright, so what grows there has to reach further up to cover it
   const n = groundNormal(g, centre).toVar() as unknown as V3;
-  const height = stem.z.mul(float(1).div(n.y).min(1.8)).mul(size).mul(o.low ? mix(float(.15), float(.24), rnd.x).mul(open.mul(.4).add(.8)) : tall).toVar() as unknown as N;
+  const height = stem.z.mul(float(1).div(n.y).min(1.8)).mul(size).mul(o.low ? mix(float(.15), float(.24), rnd.x).mul(open.mul(.4).add(.8)) : tall).min(belowLens(distance, groundHeight(g, centre))).toVar() as unknown as N;
 
   const turn = stem.x.add(rnd.z.mul(Math.PI * 2)), dir = vec2(cos(turn), sin(turn)).toVar() as unknown as V2;
   const view = acrossView(eye).toVar() as unknown as V2, own = vec2(dir.y.negate(), dir.x);
@@ -169,7 +168,8 @@ function grassMaterial(g: Ground, atlas: THREE.DataTexture, o: Range): THREE.Mes
   // Light only reaches down so far between the stems. Looking into the sun, tips and plumes glow.
   const depth = mix(smoothstep(-.12, .8, t).mul(.62).add(.38), float(1), edge.oneMinus().mul(.45).max(o.merge * .5));
   const into = pow(saturate(dot(normalize(vec3(foot.x, ground, foot.y).sub(cameraPosition)), fogU.toSun)), 3).mul(t.sub(.2).max(0)).mul(airU.sun);
-  const lit = depth.mul(look.y).mul(rnd.z.mul(.28).add(.86)).mul(vec3(.5, .42, .1).mul(into).add(1));
+  // what was run over lies in the shade of what still stands
+  const lit = depth.mul(look.y).mul(float(1).sub(contact.y.mul(.38))).mul(rnd.z.mul(.28).add(.86)).mul(vec3(.5, .42, .1).mul(into).add(1));
   const tint = grassTint(patches), far = canopyTone(kinds, featherCover(kinds, mask.a as unknown as N) as unknown as N, gust).mul(tint).mul(1.12);
   const green = varying(mix(coverTone(kinds).mul(tint).mul(gust.mul(t).mul(.5).add(.82)), far, o.merge).mul(lit));
   const ripe = varying(mix(plumeTone(kinds).mul(gust.mul(.5).add(.72)), far, o.merge * .7).mul(lit));

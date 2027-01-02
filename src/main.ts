@@ -57,7 +57,7 @@ import { SwitchControls } from './car/switches';
 import { showFilm, Wipers } from './car/wipers';
 import { Tyres } from './car/tyres';
 import { WheelDamage } from './game/wheelDamage';
-import { carAxis } from './world/meadow';
+import { carAxis, carGoing } from './world/meadow';
 import { Forest } from './world/forest';
 import { RearMirrors } from './car/rearMirrors';
 import { SHAPE } from './car/shape';
@@ -773,6 +773,11 @@ async function runStage(
     camState.bodySlipDeg = vehicle.bodySlipDeg;
 
     carAxis.value.set(camState.forward.x,camState.forward.z).normalize();
+    if (Math.hypot(vehicle.velocity.x, vehicle.velocity.z) > .5) carGoing.value.set(vehicle.velocity.x, vehicle.velocity.z).normalize();
+    const { trodden } = playground;
+    for (const [i, w] of vehicle.wheels.entries()) if (w.inContact) trodden.wheel(i, w.contactPoint.x, w.contactPoint.z, w.longSlipCms / 100); else trodden.lift(i);
+    if (vehicle.wheelsInContact) trodden.floor(0, sim.renderPos.x, sim.renderPos.z); else trodden.lift(-1);
+    trodden.step(dt, sim.renderPos.x, sim.renderPos.z);
     mouse.update(dt);
     chase.update(dt, camState);
     playground.update(chase.camera);
