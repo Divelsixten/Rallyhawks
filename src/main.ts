@@ -68,6 +68,8 @@ import { loadPuffs } from './fx/materials';
 import { loadStones } from './world/stones';
 import { loadMountains } from './world/mountains';
 import { loadFoliage } from './world/foliage';
+import { loadBirches } from './world/trees';
+import { loadWoodFloor } from './world/woodsArt';
 import { loadSky } from './world/sky';
 import { chooseWeather, firstWeather, WEATHER_NAMES, weather } from './world/weather';
 import { Clouds } from './world/clouds';
@@ -228,7 +230,7 @@ async function runStage(
   // a village without its parked cars, a sky without clouds or painted twigs is no reason not to drive
   const [model, passenger, driver] = await Promise.all([loadCarModel(car),
     Passenger.load(playground.course.points).catch((e) => (console.warn('passenger', e), null)), Driver.load().catch((e) => (console.warn('driver', e), null)),
-    playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e)), horses.load().catch((e) => console.warn('horses', e))]);
+    playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), playground.understorey.furnish().catch((e) => console.warn('woods', e)), loadWoodFloor().catch((e) => console.warn('wood floor', e)), loadSky().catch((e) => console.warn('sky', e)), loadBirches().catch((e) => console.warn('birches', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e)), horses.load().catch((e) => console.warn('horses', e))]);
   boot.setProgress(0.76, 'Vegetation, Wetter & Shader werden vorbereitet…', 0.9);
   if (car.liveries.length > 0) {
     model.setLivery(car.liveries[cfg.prefs.liveryIndex % car.liveries.length]);
@@ -365,7 +367,7 @@ async function runStage(
   look.setCondition('afternoon');
 
   const forest = new Forest(playground.trees, look.quality.plants, playground.felling);
-  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), forest, playground.reeds, playground.deadwood, playground.village, playground.airfield];
+  const plants = [new GrassField(playground, look.quality.plants), new PoppyField(playground, look.quality.plants), new HerbField(playground, look.quality.plants), forest, playground.reeds, playground.deadwood, playground.understorey, playground.village, playground.airfield];
   scene.add(...plants.map((p) => p.group));
   steady(playground.group, ...plants.map((p) => p.group));
   for (const p of plants) soak(p.group);
@@ -400,7 +402,7 @@ async function runStage(
 
   playground.setQuality(look.quality.plants);
   // these were built before the tier was known
-  for (const p of [playground.reeds, playground.deadwood, playground.village, playground.airfield]) p.setQuality(look.quality.plants);
+  for (const p of [playground.reeds, playground.deadwood, playground.understorey, playground.village, playground.airfield]) p.setQuality(look.quality.plants);
   look.onQuality = (q, name) => {
     playground.setQuality(q.plants);
     for (const p of plants) p.setQuality(q.plants);
@@ -771,6 +773,7 @@ async function runStage(
     playground.upload(renderer);
     for (const p of plants) p.update(chase.camera);
     horses.update(dt, chase.camera, { x: sim.renderPos.x, z: sim.renderPos.z, s: playground.road.project(sim.renderPos).s, speed: vehicle.forwardSpeed });
+    look.deep = playground.groveAt(sim.renderPos.x, sim.renderPos.z);
     look.update(dt, sim.renderPos, innerWidth, innerHeight, chase.lens);
     fx.update(dt, vehicle, sim.renderPos, sim.renderRot, { sun: look.sun, sky: look.sky, cond: look.cond, eye: chase.camera.position });
 

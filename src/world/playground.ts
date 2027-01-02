@@ -36,6 +36,8 @@ import { Wayside } from './wayside';
 import { setPuddles } from './puddles';
 import { weather } from './weather';
 import { Trodden } from './trodden';
+import { groveAt } from './grove';
+import { Understorey, strew } from './understorey';
 import { soak } from '../look/wetLook';
 import { DEM_RES, HALF_WORLD, HEIGHT_RES, TerrainMesh, WATER_Y, WORLD_SIZE, gridNormals, gridToWorld, heightOn, heightfieldCollider } from './terrain';
 
@@ -337,6 +339,9 @@ export interface Playground {
   boulders: Boulders;
   /** The grass that was run over. */
   trodden: Trodden;
+  understorey: Understorey;
+  /** 0..1: in the deep piece of the forest. */
+  groveAt(x: number, z: number): number;
   update(camera: THREE.Camera): void;
   setQuality(q: PlantQuality): void;
   /** Before each physics step: fences and loose stones in the car's way. */
@@ -416,7 +421,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   const trees = [...plantForest(heightAt, [main, forks], mulberry32(4127), rapier, world, { loop: course.loop, rows: dem.course.birches }), ...village.trees];
   for (const t of trees) if (!t.solid) nearby.tree(t);
   whenHills((h) => { trees.push(...hillTrees(h, HALF_WORLD, heightAt)); });
-  const felling = new Felling(trees, heightAt);
+  const felling = new Felling(trees, heightAt), understorey = new Understorey(strew(heightAt, main, [main, forks], course.loop, trees), rapier, world);
   const ripples = new Ripples(), lake = buildLake(ground, reach * .75, ripples);
   const bridge = new Bridge(course, heightAt, detail, rapier, world);
   const shore = buildShore(heightAt, [main, forks], course.bridge, stones, rapier, world);
@@ -450,7 +455,7 @@ export function buildPlayground(dem: SteppeDem, rapier: typeof RAPIER, world: RA
   setPuddles((x, z) => soils.water(x, z, weather.puddles));
   soak(group);
   return {
-    group, trodden, boulders, things: { tree: [felling], fence: [village.fences, wayside.fences, scenery.marks], stone: [boulders] }, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, marks: scenery.marks, runs, fenced: [...village.fences.line, ...wayside.fences.line, ...scenery.marks.line], surfaceAt, heightAt,
+    group, trodden, understorey, groveAt: (x, z) => groveAt(main.nearest(x, z)), boulders, things: { tree: [felling], fence: [village.fences, wayside.fences, scenery.marks], stone: [boulders] }, ...ground, woodsAt: (x, z) => heightOn(baked.wood, x, z), course, soil, soils, trees, nearby, stones, felling, reeds: shore.reeds, ripples, dry: [lake, ...soilGrounds.map((g) => g.group)], deadwood, village, airfield, marks: scenery.marks, runs, fenced: [...village.fences.line, ...wayside.fences.line, ...scenery.marks.line], surfaceAt, heightAt,
     waterAt: (p) => p.y < WATER_Y + .7 && heightAt(p.x, p.z) < WATER_Y - .1 ? WATER_Y : null,
     road: buildRoad(course, heightAt),
     lapLengthM: course.length,

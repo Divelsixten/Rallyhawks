@@ -163,6 +163,7 @@ export class Look {
     this.fogHeight = this.fogHeight === null ? target : interpTo(this.fogHeight, target, dt, this.cond.fog.followSpeed);
     fogU.height.value = this.fogHeight;
     this.air.update(dt, this.cond, weather.air, weather.flash, this.sun, this.sky, this.calib, () => this.setCondition(this.cond.name));
+    this.under(dt);
     const sunny = airU.sun.value;
     this.shadows.off = sunny < .01;
     this.sun.target.position.copy(carPos);
@@ -172,7 +173,7 @@ export class Look {
     const ahead = this.tmp.copy(this.cond.sun.dir).negate().dot(cam.getWorldDirection(new THREE.Vector3()));
     const sunAt = this.tmp.copy(this.cond.sun.dir).multiplyScalar(-1000).add(cam.position).project(cam);
     if (ahead > .05) postU.sunAt.value.set(sunAt.x * .5 + .5, this.sunRow(sunAt.y));
-    postU.shafts.value = .4 * sunny * THREE.MathUtils.smoothstep(ahead, .3, .85);
+    postU.shafts.value = (.4 + .55 * this.shade) * sunny * THREE.MathUtils.smoothstep(ahead, .3, .85);
     if (lens) {
       postU.motionBlur.value = lens.motionBlur;
       postU.chroma.value = lens.chroma;
@@ -191,6 +192,34 @@ export class Look {
       clear: true,
       scale: (this.opts.dof.scale ?? 1) * gameplayScale,
     });
+  }
+
+  /** 0..1: how deep in the forest the car is. */
+  deep = 0;
+  private shade = 0;
+
+  /** Under a closed canopy little sky gets down, mist hangs between the trunks, and only the sun's own beams are bright. */
+  private under(dt: number): void {
+    const was = this.shade, k = this.shade = was + (this.deep - was) * (1 - Math.exp(-dt * 1.1)), { cond: c, calib } = this, f = c.fog;
+    if (Math.max(was, this.deep) < .002) { this.shade = 0; if (!was) return; }
+    // a clear evening leaves these alone once they are set; the weather writes them anew each time
+    if (airU.grey.value === 0 && airU.shut.value === 0) {
+      fogU.density.value = f.density;
+      fogU.start.value = f.start;
+      fogU.color.value.copy(f.inscatter);
+      fogU.dirColor.value.copy(f.dirInscatter);
+      fogU.dirStart.value = f.dirStart;
+      this.sky.intensity = c.sky.intensity * calib.sky;
+      postU.saturation.value.copy(c.post.saturation);
+    }
+    const mix = THREE.MathUtils.lerp;
+    fogU.density.value *= mix(1, 4.2, k);
+    fogU.start.value = mix(fogU.start.value, 9, k);
+    fogU.dirStart.value = mix(f.dirStart, 5, k);
+    fogU.color.value.multiplyScalar(mix(1, .8, k));
+    fogU.dirColor.value.multiplyScalar(mix(1, 1.5, k));
+    this.sky.intensity *= mix(1, .62, k);
+    postU.saturation.value.multiplyScalar(mix(1, .86, k));
   }
 
   freezeShadows = (on: boolean): void => this.shadows.freeze(on);

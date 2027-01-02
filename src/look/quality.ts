@@ -28,8 +28,8 @@ export interface Quality extends PostQuality {
 
 export const QUALITY: Record<string, Quality> = {
   high: {
-    ao: 0.5, aoSamples: 12, dofTaps: 12, shaftTaps: 20, mirrorSteps: 14, bloom: true, msaa: 4, cascades: 2, nightCascades: 1, headlightShadows: false,
-    shadowMap: 2048, shadowFar: 170, scale: 1, postFog: false, mirror: .5, behind: { wide: 512, every: 2 }, plants: { spacing: 1, reach: 1 }, pixels: 2, least: 1,
+    ao: 0.5, aoSamples: 10, dofTaps: 12, shaftTaps: 20, mirrorSteps: 14, bloom: true, msaa: 4, cascades: 2, nightCascades: 1, headlightShadows: false,
+    shadowMap: 2048, shadowFar: 170, scale: 1, postFog: false, mirror: .5, behind: { wide: 512, every: 2 }, plants: { spacing: 1, reach: 1 }, pixels: 1.5, least: .7,
   },
   medium: {
     ao: 0.5, aoSamples: 8, dofTaps: 8, shaftTaps: 14, mirrorSteps: 10, bloom: true, msaa: 0, cascades: 2, nightCascades: 1, headlightShadows: false,
