@@ -5,6 +5,7 @@ import {
   attribute, cameraPosition, dot, float, length, mix, normalize, positionGeometry, pow, saturate, smoothstep, texture,
   vec2, vec3,
 } from 'three/tsl';
+import { airU } from '../look/airLight';
 import { fogU } from '../look/fog';
 import type { PlantQuality } from '../look/quality';
 import { poppyCover } from './meadow';
@@ -111,7 +112,7 @@ function poppyMaterial(g: Ground, spacing: number, from: [number, number] | null
   const petal = mix(vec3(.27, .016, .02), vec3(.43, .042, .026), rnd.x);
   const head = mix(vec3(.05, .012, .014), petal, smoothstep(HEART, .9, part));
   const eye = vec3(root.x, ground, root.y);
-  const into = pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 3).mul(smoothstep(.5, 1, part));
+  const into = pow(saturate(dot(normalize(eye.sub(cameraPosition)), fogU.toSun)), 3).mul(smoothstep(.5, 1, part)).mul(airU.sun);
   mat.colorNode = mix(vec3(.12, .14, .055).mul(t.mul(.7).add(.3)), head, smoothstep(.15, .35, part))
     .mul(into.mul(vec3(.7, .4, .3)).add(1)).mul(gust.mul(.2).add(.9)).toVarying('v_poppyCol');
   keepOutside(mat);

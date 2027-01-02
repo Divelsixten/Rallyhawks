@@ -2,6 +2,7 @@
 // the plain ones made here, not survey data, stand in for them if their picture does not load.
 import * as THREE from 'three/webgpu';
 import { attribute, float, length as distance, mix, positionWorld, smoothstep, texture, vec2, vec3 } from 'three/tsl';
+import { inWeather } from '../look/airLight';
 import { breeze } from './meadow';
 import { mountains, whenMountains } from './mountains';
 import { blend, ease, noise, sat } from './relief';
@@ -106,7 +107,7 @@ export function buildPanorama(half: number, grid: number, edge: Sample, dem: Sam
   const light = terrace.r.sub(.5).mul(.52).add(streaks.r.sub(.5).mul(.32))
     .add(streaks.g.sub(.5).mul(.28)).add(gusts.mul(.044));
   const grass = pigment.mul(light.add(1)).add(vec3(.022,.017,.008).mul(smoothstep(-.8,.97,gusts)));
-  mat.colorNode = mix(pigment,grass,plains);
+  mat.colorNode = inWeather(mix(pigment,grass,plains) as THREE.Node<'vec3'>);
   // in sectors, so that what lies behind the camera costs nothing
   const SECTORS = 9, p = new THREE.Vector3();
   for (let s=0;s<SECTORS;++s) {

@@ -22,6 +22,7 @@ import { fogPixel } from './fog';
 import { createLensDirtTexture } from './lensDirt';
 import { wetLight } from './wetLight';
 import { toCar } from './carSpace';
+import { shadeUnderCar } from './airLight';
 import { lampLight } from './lamps';
 
 type N = THREE.Node<'float'>;
@@ -255,10 +256,13 @@ export class Post {
       const view = getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3;
       const world = (postU.camWorld.mul(vec4(view, 1)).xyz as unknown as V3).toVar() as unknown as V3;
       // the headlights light the ground, the fog lies over it
-      hdr = lampLight(hdr, world);
+      hdr = lampLight(shadeUnderCar(hdr, world), world);
       // The sky dome leaves depth at the clear value and already includes atmospheric scattering.
       hdr = mix(fogPixel(hdr, world, postU.camPos as unknown as V3),hdr,step(postU.skyDepth, depth.r)) as V3;
-    } else hdr = lampLight(hdr, postU.camWorld.mul(vec4(getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3, 1)).xyz as unknown as V3);
+    } else {
+      const world = (postU.camWorld.mul(vec4(getViewPosition(uv(), depth.r, postU.projInverse) as unknown as V3, 1)).xyz as unknown as V3).toVar() as unknown as V3;
+      hdr = lampLight(shadeUnderCar(hdr, world), world);
+    }
 
     // ---- ambient occlusion (strong, 2.5 m)
     if (quality.ao > 0) {

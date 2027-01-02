@@ -61,7 +61,9 @@ import { loadMountains } from './world/mountains';
 import { loadFoliage } from './world/foliage';
 import { loadSky } from './world/sky';
 import { chooseWeather, firstWeather, weather } from './world/weather';
-import { puddleAt } from './world/puddles';
+import { Clouds } from './world/clouds';
+import { Lightning } from './world/lightning';
+import { gloom } from './look/weatherLight';
 import { startPlaygroundAudio, type AudioHandle } from './audio';
 
 const params = new URLSearchParams(location.search);
@@ -223,6 +225,10 @@ async function main() {
   carEvents.onHit = beat;
   carEvents.waterAt = playground.waterAt;
 
+  const clouds = new Clouds(renderer, look.qualityName), lightning = new Lightning(playground.heightAt);
+  scene.add(lightning.mesh);
+  fxEvents.on('lightning', (e) => lightning.strike(e.far, chase.camera));
+
   // low plants and flying drops are too small to miss in the mirror
   const { heightAt } = playground, mirror = new Mirror(renderer, scene, WATER_Y, (x, z) => heightAt(x, z) < WATER_Y - .05, [...playground.dry, playground.reeds.models, fx.group, ...plants.slice(0, 3).map((p) => p.group)]);
   mirror.scale = look.quality.mirror;
@@ -234,6 +240,7 @@ async function main() {
     playground.setQuality(q.plants);
     for (const p of plants) p.setQuality(q.plants);
     fx.setQuality(name);
+    clouds.setQuality(name);
     mirror.scale = q.mirror;
   };
 
@@ -253,6 +260,7 @@ async function main() {
   for (const p of plants) p.update(chase.camera);
   look.update(0, sim.renderPos, innerWidth, innerHeight, chase.lens);
   fx.warmup();
+  clouds.warm();
   glazing?.rehearse();
   spareMirrors(scene);
   stirredBy(playground.ripples);
@@ -471,7 +479,7 @@ async function main() {
       board.wiping = wipers.pace !== 'off' || wipers.moving;
       board.spraying = wipers.jet > 0;
       // backwards the two pedals have changed places; the handbrake lights nothing, as in reality
-      switches.step(dt, { brake: vehicle.gear < 0 ? vehicle.input.throttle > .05 && vehicle.forwardSpeed < -.3 : vehicle.input.brake > .05, reverse: vehicle.gear < 0, handbrake: vehicle.input.handbrake, dark: Math.max(look.cond.mpc.nightGlow, .75 * Math.min(1, Math.max(0, playground.woodsAt(sim.renderPos.x, sim.renderPos.z) * 1.6 - .5))) });
+      switches.step(dt, { brake: vehicle.gear < 0 ? vehicle.input.throttle > .05 && vehicle.forwardSpeed < -.3 : vehicle.input.brake > .05, reverse: vehicle.gear < 0, handbrake: vehicle.input.handbrake, dark: Math.max(look.cond.mpc.nightGlow, gloom(weather.air), .75 * Math.min(1, Math.max(0, playground.woodsAt(sim.renderPos.x, sim.renderPos.z) * 1.6 - .5))) });
       hands?.update(dt, chase.camera, model.root, chase.inside && mouse.on);
     }
     if (dents?.busy) {
@@ -526,6 +534,8 @@ async function main() {
 
     recorder.done('world');
     const renderStart = performance.now();
+    lightning.update(dt);
+    clouds.update(dt);
     // build every shader of the chosen tier now, not in the race when a thing first comes into view
     const hideAgain = final || (rebuilt && !curtain) ? (fx.warmup(), showEverything(scene)) : null;
     mirror.render(chase.camera, dt, look.freezeShadows, rebuilt || final);
