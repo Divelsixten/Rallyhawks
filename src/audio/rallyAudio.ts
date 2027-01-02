@@ -2,6 +2,7 @@
 import { events } from '../game/events';
 import type { Vehicle } from '../sim/vehicle';
 import { slideSound, enginePush, gearWhine, stoneKnock, rasp, stoneHit, stoneRate, stoneThud } from './rallyModel';
+import { PLAIN, type RallyVoice } from './madeEngine';
 import { order } from './samples';
 import type { AudioSystem } from './system';
 
@@ -46,7 +47,7 @@ export class RallyAudio {
   private readonly slide: { src: AudioBufferSourceNode; tone: BiquadFilterNode; gain: GainNode; layer: 'dig' | 'spray' }[];
   private playing = 0;
 
-  constructor(private readonly sys: AudioSystem, private readonly vehicle: Vehicle) {
+  constructor(private readonly sys: AudioSystem, private readonly vehicle: Vehicle, private readonly voice: RallyVoice = PLAIN) {
     const { ctx } = sys, engine = sys.groups.engine;
     // half of the engine passes untouched, the other half through the rasp, with some tin in the upper middle
     const input = ctx.createGain(), clean = ctx.createGain(), drive = ctx.createGain(), shape = ctx.createWaveShaper(), wet = ctx.createGain(), tin = ctx.createBiquadFilter();
@@ -73,7 +74,7 @@ export class RallyAudio {
     body.frequency.value = 750;
     body.Q.value = .7;
     body.gain.value = 4;
-    lift.gain.value = 1.25;
+    lift.gain.value = 1.25 * voice.loud;
     const exhaust = this.exhaust = { tone: ctx.createBiquadFilter(), gain: ctx.createGain() }, block = this.block = ctx.createGain(), wall = ctx.createBiquadFilter();
     exhaust.tone.type = wall.type = 'lowpass';
     exhaust.tone.frequency.value = OPEN;
@@ -97,7 +98,7 @@ export class RallyAudio {
     floor.frequency.value = 700;
     floor.Q.value = .5;
     floor.connect(sys.groups.surface);
-    this.boom = { gain: deep, beats: ([[2, 1], [1, .55], [4, .3]] as const).map(([order, level]) => {
+    this.boom = { gain: deep, beats: voice.beats.map(([order, level]) => {
       const osc = ctx.createOscillator(), g = ctx.createGain();
       osc.frequency.value = 30 * order;
       g.gain.value = level;
@@ -210,15 +211,15 @@ export class RallyAudio {
 
     this.load += ((v.shiftTimer > 0 ? 0 : v.input.throttle) - this.load) * (1 - Math.exp(-dt * (v.input.throttle > this.load ? 14 : 7)));
     const p = enginePush(v.rpm, this.load), aside = 1 - .55 * this.hush;
-    const { inside } = this.sys, fire = Math.max(24, v.rpm / 30);
+    const { inside } = this.sys, fire = Math.max(24, v.rpm / 60 * this.voice.fires);
     this.exhaust.tone.frequency.setTargetAtTime(inside ? 1100 + 1900 * this.open : OPEN, now, .05);
     this.exhaust.gain.gain.setTargetAtTime(inside ? .45 + .2 * this.open : 1, now, .05);
     this.block.gain.setTargetAtTime(inside ? .8 : 0, now, .05);
     this.intake.beat.frequency.setTargetAtTime(fire, now, .02);
     this.intake.tone.frequency.setTargetAtTime(Math.min(1300, 180 + fire * 3.2), now, .03);
-    this.intake.gain.gain.setTargetAtTime((inside ? INTAKE_INSIDE : INTAKE) * this.load ** 1.5 * Math.min(1, v.rpm / 4500), now, .03);
+    this.intake.gain.gain.setTargetAtTime(this.voice.intake * (inside ? INTAKE_INSIDE : INTAKE) * this.load ** 1.5 * Math.min(1, v.rpm / 4500), now, .03);
     this.press.gain.setTargetAtTime(p.volume * aside, now, .02);
-    this.boom.gain.gain.setTargetAtTime(p.boom * aside * (this.sys.inside ? BOOM_INSIDE : BOOM), now, .03);
+    this.boom.gain.gain.setTargetAtTime(this.voice.push * p.boom * aside * (this.sys.inside ? BOOM_INSIDE : BOOM), now, .03);
     for (const { osc, order } of this.boom.beats) osc.frequency.setTargetAtTime(Math.max(12, v.rpm / 60 * order), now, .02);
 
     const wet = v.wheels.filter((w) => w.inContact && w.surface === 'water').length / 4, fast = Math.min(v.speedKmh / 80, 1);

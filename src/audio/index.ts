@@ -5,6 +5,7 @@ import { publicUrl } from '../data';
 import type { MixJson } from './mix';
 import { AudioSystem, type AudioManifest } from './system';
 import { CarAudio } from './carAudio';
+import { makeVoice } from './madeEngine';
 import { PacenotesAudio } from './pacenotesAudio';
 import { WeatherAudio } from './weatherAudio';
 
@@ -24,6 +25,7 @@ export async function startPlaygroundAudio(vehicle: Vehicle, carId: string, came
   const [manifest, mix] = await Promise.all([get<AudioManifest>('manifest.json'), get<MixJson>('mix.json')]);
   const sys = new AudioSystem(manifest, mix, base);
   sys.setPaused(true); // until the game says otherwise
+  makeVoice(sys, carId); // first in line: the engine is what you wait for
   const car = new CarAudio(sys, vehicle, carId), rain = new WeatherAudio(sys, vehicle), pacenotes = new PacenotesAudio(sys);
 
   const unlock = () => {
