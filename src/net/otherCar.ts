@@ -97,10 +97,15 @@ export class OtherCar {
     this.head = lamps(['frontLeft', 'frontRight', 'extraLeftTop', 'extraRightTop'], .3, 1, 0xfff0d6);
     this.tail = lamps(['rearLeft', 'rearRight'], .24, -1, 0xff2210);
     root.updateMatrixWorld(true);
+    const bent: THREE.Mesh[] = [];
     body.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (mesh.isMesh && BENDS.test((mesh.material as THREE.Material).name) && !this.wheels.some((w) => { let p: THREE.Object3D | null = mesh; while (p && p !== w) p = p.parent; return p === w; })) this.skins.push({ mesh, whole: new Float32Array(0), facing: new Float32Array(0), to: mesh.matrixWorld.clone(), back: mesh.matrixWorld.clone().invert(), turn: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld), home: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld.clone().invert()) });
+      if (mesh.isMesh && BENDS.test((mesh.material as THREE.Material).name) && !this.wheels.some((w) => { let p: THREE.Object3D | null = mesh; while (p && p !== w) p = p.parent; return p === w; })) bent.push(mesh);
     });
+    for (const mesh of bent) {
+      loosen(mesh.geometry);
+      this.skins.push({ mesh, whole: new Float32Array(0), facing: new Float32Array(0), to: mesh.matrixWorld.clone(), back: mesh.matrixWorld.clone().invert(), turn: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld), home: new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld.clone().invert()) });
+    }
   }
 
   /** `ground`: height of the ground, which the wheels stand on. `dark`: 0 by day .. 1 at night. */
@@ -143,7 +148,7 @@ export class OtherCar {
     const d: Dent = { at: new THREE.Vector3(...k.at), dir: new THREE.Vector3(...k.dir), depth: k.depth, wide: k.wide, seed: this.seed += 7.3 }, reach = (k.wide + .06) * 1.35 + .45, E = .01;
     for (const s of this.skins) {
       const g = s.mesh.geometry;
-      if (!s.whole.length) this.loosen(s);
+      if (!s.whole.length) this.keep(s);
       const pos = g.attributes.position as THREE.BufferAttribute, nor = g.attributes.normal as THREE.BufferAttribute;
       let moved = false;
       for (let i = 0; i < pos.count; i++) {
@@ -167,14 +172,10 @@ export class OtherCar {
     }
   }
 
-  /** The file packs corners into whole numbers, which cannot hold what is bent outwards. */
-  private loosen(s: (typeof this.skins)[number]): void {
-    const g = s.mesh.geometry, p = g.attributes.position, n = g.attributes.normal;
-    s.whole = new Float32Array(3 * p.count);
-    s.facing = new Float32Array(3 * p.count);
-    for (let i = 0; i < p.count; i++) { V.fromBufferAttribute(p, i).toArray(s.whole, 3 * i); V.fromBufferAttribute(n, i).toArray(s.facing, 3 * i); }
-    g.setAttribute('position', new THREE.BufferAttribute(s.whole.slice(), 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(s.facing.slice(), 3));
+  /** As it is before the first hit. */
+  private keep(s: (typeof this.skins)[number]): void {
+    s.whole = (s.mesh.geometry.attributes.position.array as Float32Array).slice();
+    s.facing = (s.mesh.geometry.attributes.normal.array as Float32Array).slice();
   }
 
   repair(): void {
@@ -200,3 +201,15 @@ export class OtherCar {
 
 const ROLL = new THREE.Quaternion(), AXLE = new THREE.Vector3(1, 0, 0);
 const P = new THREE.Vector3(), N = new THREE.Vector3(), A = new THREE.Vector3(), B = new THREE.Vector3(), V = new THREE.Vector3();
+
+/**
+ * The file packs corners into whole numbers, which cannot hold what is bent outwards. This has to happen before the car is
+ * drawn for the first time: WebGPU goes on reading a mesh in the format it had then, and would make a heap of splinters of it.
+ */
+export function loosen(g: THREE.BufferGeometry): void {
+  for (const name of ['position', 'normal']) {
+    const from = g.attributes[name], to = new Float32Array(3 * from.count);
+    for (let i = 0; i < from.count; i++) V.fromBufferAttribute(from, i).toArray(to, 3 * i);
+    g.setAttribute(name, new THREE.BufferAttribute(to, 3));
+  }
+}
