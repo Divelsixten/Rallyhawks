@@ -72,7 +72,7 @@ import { gloom } from './look/weatherLight';
 import { startPlaygroundAudio, type AudioHandle } from './audio';
 import { BootScreen } from './menu/bootScreen';
 import { MainMenu } from './menu/mainMenu';
-import { AVAILABLE_CARS, buildCarSummary, loadPrefs, readOdoMeters, STAGES, type CarId, type LaunchConfig } from './menu/prefs';
+import { AVAILABLE_CARS, buildCarSummary, buildRouteSvg, loadPrefs, readOdoMeters, STAGES, type CarId, type LaunchConfig, type RouteSvgData } from './menu/prefs';
 import { WorkshopScene } from './menu/workshop';
 
 const params = new URLSearchParams(location.search);
@@ -96,29 +96,31 @@ async function main() {
   if (params.get('car') === 'vaz2108') prefs.carId = 'vaz2108';
 
   const qParam = params.get('quality');
-  boot.setProgress(0.15, 'Grafik-Engine wird gestartet…');
+  boot.setProgress(0.15, 'Zündung · Grafik-Engine wird gestartet…', 0.38);
   const { renderer, backend } = await createRenderer(params, !(qParam && QUALITY[qParam]));
-  boot.setProgress(0.42, 'Fahrzeugdaten werden geladen…');
-  const [tuningJson, ...carList] = await Promise.all([
+  boot.setProgress(0.42, 'Zündung · Fahrzeugdaten werden geladen…', 0.62);
+  const [tuningJson, altaiCourse, ...carList] = await Promise.all([
     load<Record<string, unknown>>('cars_tuning.json'),
+    load<CourseData>('altai-course.json'),
     ...AVAILABLE_CARS.map((id) => loadCar(id)),
   ]);
   const carMap = Object.fromEntries(AVAILABLE_CARS.map((id, i) => [id, carList[i]])) as Record<CarId, CarData>;
+  const routeSvg = buildRouteSvg(altaiCourse.points);
 
   const directPlay = params.has('play') || params.has('debug') || params.has('damage') || params.get('hud') === '0';
   if (directPlay) {
-    await runStage(renderer, backend, { stageId: 'altai', weather: initialWeather, prefs }, tuningJson, carMap[prefs.carId], boot);
+    await runStage(renderer, backend, { stageId: 'altai', weather: initialWeather, prefs }, tuningJson, carMap[prefs.carId], boot, routeSvg);
     return;
   }
 
   document.body.classList.add('in-menu');
-  boot.setProgress(0.66, 'Zündung · 3D-Werkstatt wird aufgebaut…');
+  boot.setProgress(0.66, 'Zündung · 3D-Werkstatt wird aufgebaut…', 0.94);
   const workshop = new WorkshopScene(renderer);
   const summaries = AVAILABLE_CARS.map((id) => buildCarSummary(id, carMap[id], tuningJson));
   await Promise.all([workshop.setCar(carMap[prefs.carId], prefs.liveryIndex), workshop.furnish().catch((e) => console.warn('garage', e))]);
   workshop.orbit.snapToIntro();
   workshop.render(0);
-  boot.setProgress(1, 'Bereit');
+  boot.setProgress(1, 'Bereit', 1);
 
   let menuRaf = 0;
   let lastMenuNow = performance.now();
@@ -131,7 +133,7 @@ async function main() {
   menuRaf = requestAnimationFrame(menuTick);
 
   const launch = await new Promise<LaunchConfig>((resolve) => {
-    const menu = new MainMenu(document.body, summaries, prefs, initialWeather, readOdoMeters(), {
+    const menu = new MainMenu(document.body, summaries, prefs, initialWeather, readOdoMeters(), routeSvg, {
       onViewChange: (v) => workshop.setMode(v),
       onSelectCar: async (id, liv) => {
         await workshop.setCar(carMap[id], liv);
@@ -162,7 +164,7 @@ async function main() {
 
   workshop.dispose();
   document.body.classList.remove('in-menu');
-  await runStage(renderer, backend, launch, tuningJson, carMap[launch.prefs.carId], boot);
+  await runStage(renderer, backend, launch, tuningJson, carMap[launch.prefs.carId], boot, routeSvg);
 }
 
 async function runStage(
@@ -172,6 +174,7 @@ async function runStage(
   tuningJson: Record<string, unknown>,
   car: CarData,
   boot: BootScreen,
+  routeSvg: RouteSvgData,
 ) {
   const carId = cfg.prefs.carId;
   const stage = STAGES.find((s) => s.id === cfg.stageId) ?? STAGES[0];
@@ -179,6 +182,7 @@ async function runStage(
     stage,
     carName: car.name,
     weatherName: WEATHER_NAMES[cfg.weather],
+    route: routeSvg,
   });
   weather.set(cfg.weather, true);
   let showDebug = params.has('debug');
@@ -199,7 +203,7 @@ async function runStage(
     loadUint16('data/altai-horizon.bin'),
     load<CourseData>('altai-course.json'),
   ]);
-  boot.setProgress(0.42, 'Fahrzeug & Landschaft werden aufgebaut…');
+  boot.setProgress(0.42, 'Fahrzeug & Landschaft werden aufgebaut…', 0.72);
 
   const dem: SteppeDem = { meta: demMeta, valley: valleyDem, horizon: horizonDem, course: courseData };
   const scene = new THREE.Scene();
@@ -211,7 +215,7 @@ async function runStage(
 
   // a village without its parked cars, a sky without clouds or painted twigs is no reason not to drive
   const [model] = await Promise.all([loadCarModel(car), playground.village.furnish().catch((e) => console.warn('village models', e)), playground.airfield.furnish().catch((e) => console.warn('aeroplane', e)), loadSky().catch((e) => console.warn('sky', e)), loadFoliage().catch((e) => console.warn('twigs', e)), loadPuffs().catch((e) => console.warn('dust', e)), loadStones().catch((e) => console.warn('stones', e)), loadMountains().catch((e) => console.warn('mountains', e)), horses.load().catch((e) => console.warn('horses', e))]);
-  boot.setProgress(0.76, 'Vegetation, Wetter & Shader werden vorbereitet…');
+  boot.setProgress(0.76, 'Vegetation, Wetter & Shader werden vorbereitet…', 0.9);
   if (car.liveries.length > 0) {
     model.setLivery(car.liveries[cfg.prefs.liveryIndex % car.liveries.length]);
   }
@@ -506,11 +510,11 @@ async function runStage(
 
   // the boot screen stays until auto quality has found its tier: a change of tier builds shaders and stops the picture
   let curtain = true;
-  if (auto) boot.setProgress(0.92, 'Grafikqualität wird abgestimmt…');
+  if (auto) boot.setProgress(0.92, 'Grafikqualität wird abgestimmt…', 0.98);
   const lift = () => {
     curtain = false;
     auto?.play();
-    boot.setProgress(1, 'Startlinie bereit');
+    boot.setProgress(1, 'Startlinie bereit', 1);
     boot.hide(true);
   };
   if (!auto) lift();
