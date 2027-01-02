@@ -339,6 +339,11 @@ export class Fences {
     return out;
   }
 
+  /** Every metre of fence as a point on the ground. */
+  get line(): { x: number; z: number }[] {
+    return this.panels.flatMap((p) => { const n = Math.ceil(p.half * 2); return Array.from({ length: n + 1 }, (_, i) => { const t = (i / n * 2 - 1) * p.half; return { x: p.x + p.ux * t, z: p.z + p.uz * t }; }); });
+  }
+
   private show(p: Panel, up: boolean, bent: THREE.Matrix4 | null = null): void {
     p.down = !up;
     p.bent = bent;

@@ -94,6 +94,7 @@ export class Horses {
   private readonly cells = new Map<number, boolean>();
   private near = 1;
   private wait = 10;
+  private room: RAPIER.Cuboid | null = null;
 
   constructor(private readonly ground: Playground, private readonly rapier: typeof RAPIER, private readonly world: RAPIER.World, private readonly often?: number) {
     this.group.name = 'horses';
@@ -173,18 +174,16 @@ export class Horses {
     const { ground } = this, px = i * 4, pz = j * 4, y = ground.heightAt(px, pz), edge = HALF_WORLD - 30;
     let ok = Math.abs(px) < edge && Math.abs(pz) < edge && y > WATER_Y + .9 && ground.woodsAt(px, pz) < .12 && Math.abs(ground.heightAt(px + 3, pz) - ground.heightAt(px - 3, pz)) < 2.6 && Math.abs(ground.heightAt(px, pz + 3) - ground.heightAt(px, pz - 3)) < 2.6;
     if (ok) for (const list of [ground.course.loop, ...ground.course.forks]) for (const s of list) if ((s.x - px) ** 2 + (s.z - pz) ** 2 < 110) { ok = false; break; }
-    // houses, trunks, rocks: whatever a car would hit
-    if (ok) for (const [dx, dz] of [[0, 0], [1.3, 1.3], [-1.3, 1.3], [1.3, -1.3], [-1.3, -1.3]]) {
-      const g = ground.heightAt(px + dx, pz + dz);
-      if (this.world.castRay(new this.rapier.Ray({ x: px + dx, y: g + 9, z: pz + dz }, { x: 0, y: -1, z: 0 }), 8.4, true)) { ok = false; break; }
-    }
+    // poles, houses, trunks, rocks: whatever a car would hit, and half a horse's width around it
+    if (ok) this.world.intersectionsWithShape({ x: px, y: y + 1.2, z: pz }, { x: 0, y: 0, z: 0, w: 1 }, this.room ??= new this.rapier.Cuboid(2.8, 1.6, 2.8), () => ok = false, this.rapier.QueryFilterFlags.EXCLUDE_DYNAMIC, undefined, undefined, undefined, (c) => c.shape.type !== this.rapier.ShapeType.HeightField);
     this.cells.set(key, ok);
     return ok;
   };
 
   private begin(): Herd {
-    const { road, course, trees } = this.ground;
-    for (const t of trees) this.cells.set(Math.round(t.x / 4) * 4096 + Math.round(t.z / 4), false);
+    const { road, course, trees, fenced } = this.ground;
+    // far trees and all fences have no colliders
+    for (const t of [...trees, ...fenced]) for (const dx of [-.8, .8]) for (const dz of [-.8, .8]) this.cells.set(Math.round((t.x + dx) / 4) * 4096 + Math.round((t.z + dz) / 4), false);
     const way = { length: course.length, at: (s: number) => { const q = road.sampleAt((s % course.length + course.length) % course.length); return { x: q.p.x, z: q.p.z, tx: q.dx, tz: q.dz }; } };
     return new Herd(way, this.open, findPastures(way, this.open), COUNT, Math.floor(Math.random() * 1e6), this.often);
   }

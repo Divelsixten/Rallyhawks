@@ -58,7 +58,7 @@ const PART = 340, FAR = 330;
 
 export class Wayside {
   readonly group: THREE.Group;
-  private readonly fences: Fences;
+  readonly fences: Fences;
 
   constructor(course: Course, lines: Pick<CourseData, 'wires' | 'fences'>, height: Height, roads: PathIndex[], detail: THREE.DataTexture, rapier: typeof RAPIER, world: RAPIER.World) {
     this.group = powerLine(course, lines.wires, height, roads, detail, rapier, world);
