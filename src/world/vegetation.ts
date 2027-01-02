@@ -6,13 +6,14 @@
 import * as THREE from 'three/webgpu';
 import { ON_CHANGE } from '../look/buffers';
 import {
-  Fn, attribute, cameraPosition, cameraViewMatrix, clamp, cos, cross, dot, float, floor, fract, length, max, mix, normalize, sin,
+  Fn, attribute, cameraPosition, cameraViewMatrix, clamp, cos, cross, dot, float, floor, fract, length, max, mix, normalize, saturate, sign, sin,
   smoothstep, texture, vec2, vec3, vec4,
  varying,
 } from 'three/tsl';
 import type { PlantQuality } from '../look/quality';
 import { U } from '../look/uniforms';
-import { breeze, carAxis } from './meadow';
+import { breeze, carAxis, carGoing } from './meadow';
+import { troddenAt } from './trodden';
 import { DEM_RES, HALF_WORLD, HEIGHT_RES, WORLD_SIZE } from './terrain';
 
 export type N = THREE.Node<'float'>;
@@ -97,16 +98,26 @@ export const woodAt = (g: Ground, xz: V2): N =>
 /** 0 = lull, 1 = the crest of a gust. */
 export const gustAt = (xz: V2, phase: N): N => smoothstep(-.8, .95, breeze(xz, phase)) as N;
 
-/** Pushed aside and down under the chassis (x, z = push direction × strength, y = strength). Zero in the air. */
+/** Half the length and half the width of what touches the grass (m). */
+const NOSE = 1.98, FLANK = .78;
+
+/**
+ * Bent by the car: x, z = which way × how far, y = how far down, 0..1. Nothing moves before the bodywork is there; the way
+ * it went stays flat (trodden.ts).
+ */
 export function carContact(xz: V2, y: N): V3 {
-  const d = xz.sub(U.carPos.xz);
-  const along = max(dot(d, carAxis).abs().sub(1.35), 0);
-  const across = max(d.x.mul(carAxis.y).sub(d.y.mul(carAxis.x)).abs().sub(.55), 0);
-  const press = float(1).sub(smoothstep(.12, 1.25, length(vec2(along, across))))
-    .mul(float(1).sub(smoothstep(.75, 1.95, U.carPos.y.sub(y))));
-  const away = d.div(max(length(d), .05));
-  return vec3(away.x.mul(press), press, away.y.mul(press)) as V3;
+  const d = xz.sub(U.carPos.xz), beside = d.x.mul(carAxis.y).sub(d.y.mul(carAxis.x)).toVar();
+  const over = vec2(dot(d, carAxis).abs().sub(NOSE), beside.abs().sub(FLANK)).toVar();
+  const gap = length(max(over, 0)).add(max(over.x, over.y).min(0));
+  const press = float(1).sub(smoothstep(-.28, .1, gap)).mul(float(1).sub(smoothstep(.75, 1.95, U.carPos.y.sub(y)))).mul(.8).toVar();
+  // under the car it is dragged along, at its flanks it is pushed aside
+  const aside = vec2(carAxis.y, carAxis.x.negate()).mul(sign(beside)), way = normalize(carGoing.add(aside.mul(smoothstep(-.4, 0, over.y)).mul(.9)).add(.001));
+  const was = troddenAt(xz).toVar(), lies = saturate(was.r.mul(1.6)).toVar();
+  return vec3(way.x.mul(press), press, way.y.mul(press)).add(vec3(was.g.mul(lies), 0, was.b.mul(lies)).mul(press.oneMinus())).max(vec3(-2, lies, -2)) as V3;
 }
+
+/** How high a plant may reach (m): what stands right before the lens ends below it. */
+export const belowLens = (distance: N, ground: N): N => mix(max(cameraPosition.y.sub(ground).sub(.14), 0), float(9), smoothstep(.9, 2.6, distance)) as N;
 
 /**
  * Horizontal lean of a plant's tip in plant heights: a steady set downwind, the gust, and the car.
@@ -121,7 +132,8 @@ export function plantLean(gust: N, contact: V3, supple: N | number): V2 {
 export function bent(lean: V2, t: N, height: N, contact: N): V3 {
   const reach = lean.mul(height).mul(t.mul(t));
   const drop = clamp(dot(lean, lean).mul(.42), 0, .55).mul(t.mul(t));
-  return vec3(reach.x, t.sub(drop).mul(height).mul(float(1).sub(contact.mul(.72))), reach.y) as V3;
+  // flat grass still lies on the ground, not in it
+  return vec3(reach.x, t.sub(drop).mul(height).mul(float(1).sub(contact.mul(.86))).add(contact.mul(saturate(t.mul(3))).mul(height.min(1)).mul(.045)), reach.y) as V3;
 }
 
 export const rotated = (v: V2, angle: N): V2 =>
